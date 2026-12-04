@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { totalmem, homedir } from 'node:os'
 import { app, dialog, ipcMain, screen, shell } from 'electron'
@@ -57,6 +58,40 @@ function buildContainer(): Container {
     store: createElectronStore(),
     fakeError: devFakeError(),
     updateState: () => updateService?.state() ?? { kind: 'idle' },
+  })
+}
+
+/** Local update test builds only (`--mode e2e`): auto-apply and window-only captures; inert in releases (the overrides it reads are always empty there). */
+function wireE2e(service: UpdateService): void {
+  if (!e2e.autoApply && !e2e.shotDir) return
+  const dir = e2e.shotDir
+  if (dir) mkdirSync(dir, { recursive: true })
+  let n = 0
+  let lastKind = ''
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const shoot = async (label: string): Promise<void> => {
+    if (!dir || !mainWindow) return
+    const img = await mainWindow.webContents.capturePage()
+    writeFileSync(join(dir, `${String(n++).padStart(2, '0')}-${label}.png`), img.toPNG())
+  }
+  const press = (keyCode: string, modifiers: ('meta')[] = []): void => {
+    mainWindow?.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+    mainWindow?.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+  }
+  service.subscribe((s) => {
+    if (s.kind === lastKind || s.kind === 'checking') return
+    lastKind = s.kind
+    if (dir) {
+      void (async () => {
+        await sleep(1000)
+        await shoot(`${s.kind}-play`)
+        press(',', ['meta'])
+        await sleep(700)
+        await shoot(`${s.kind}-settings`)
+        press('Escape')
+      })()
+    }
+    if (e2e.autoApply && s.kind === 'ready') setTimeout(() => void service.apply(), 5000)
   })
 }
 
@@ -196,6 +231,7 @@ if (!app.requestSingleInstanceLock()) {
       logger: c.logger,
     })
     c.controller.subscribe(() => updateService?.notifyGameState())
+    wireE2e(updateService)
     registerIpc(c, updateService)
     openMainWindow(container)
     deepLinks.onReady()
