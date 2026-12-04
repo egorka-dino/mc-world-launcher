@@ -18,11 +18,11 @@ describe('documentation stays true', () => {
     for (const code of ERROR_CODES) expect(text, code).toContain(`\`${code}\``)
   })
 
-  it('the README explains the Gatekeeper "Open Anyway" step and offline sessions', () => {
+  it('the README explains the Gatekeeper "Open Anyway" step and nickname login', () => {
     const text = read('README.md')
     expect(text).toContain('Всё равно открыть')
     expect(text).toContain('Конфиденциальность и безопасность')
-    expect(text).toContain('офлайн')
+    expect(text).toContain('Вход по нику')
   })
 
   it('the Russian error titles in the UI copy match the codes documented here', () => {

@@ -17,7 +17,7 @@ function make() {
   const launcherLog = join(logsDir, 'launcher.log')
   const logger = new FileLogger({ file: launcherLog, redact })
   let now = 1_700_000_000_000
-  const settings = defaultSettings({ totalMemoryMb: 16384, gameDir: `${HOME}/Library/Application Support/MC World Launcher/game` })
+  const settings = { ...defaultSettings({ totalMemoryMb: 16384, gameDir: `${HOME}/Library/Application Support/MC World Launcher/game` }), selectedVersion: '1.21.1' }
   const svc = new DiagnosticsServiceImpl({
     paths: { logsDir, launcherLog },
     redact,

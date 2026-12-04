@@ -18,7 +18,7 @@ import type { Unsubscribe } from '../../src/shared/ipc'
 import { settingsLimits } from '../../src/shared/settings'
 
 export class FakeSettings implements SettingsService {
-  value: Settings = defaultSettings({ totalMemoryMb: 16384, gameDir: '/g' })
+  value: Settings = { ...defaultSettings({ totalMemoryMb: 16384, gameDir: '/g' }), selectedVersion: '1.21.1' }
   private cbs = new Set<(s: Settings) => void>()
   get() { return structuredClone(this.value) }
   update(patch: Partial<Settings>) { this.value = { ...this.value, ...patch }; for (const cb of this.cbs) cb(this.get()); return this.get() }

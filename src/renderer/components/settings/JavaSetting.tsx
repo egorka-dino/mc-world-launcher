@@ -3,7 +3,7 @@ import type { PublicError } from '@shared/errors'
 import type { AppInfo, IpcResult, LauncherBridge } from '@shared/ipc'
 import type { JavaProbe } from '@shared/java'
 import type { JavaPreference } from '@shared/settings'
-import { DEFAULT_VERSION } from '@shared/versions'
+import { VERIFIED_JAVA_MAJOR } from '@shared/versions'
 import { toast } from 'sonner'
 import { invoke } from '../../bridge'
 import { t } from '../../i18n/t'
@@ -24,8 +24,9 @@ function useDetectedJava(bridge: LauncherBridge, info: AppInfo, selectedVersion:
     }
   }, [bridge])
   // The frozen bridge exposes probes, without a resolver or version requirements.
-  if (selectedVersion !== DEFAULT_VERSION) return undefined
-  return available.find((probe) => probe.arch === info.arch && probe.major === 21)
+  const major = VERIFIED_JAVA_MAJOR[selectedVersion]
+  if (major === undefined) return undefined
+  return available.find((probe) => probe.arch === info.arch && probe.major === major)
 }
 
 export function JavaSetting({

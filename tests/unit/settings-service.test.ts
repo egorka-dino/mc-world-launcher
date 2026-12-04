@@ -32,11 +32,17 @@ describe('SettingsService: unverified versions (review finding 10)', () => {
     const { svc } = make()
     svc.update({ showUnverified: true })
     svc.update({ selectedVersion: '1.20.4' })
-    expect(svc.update({ showUnverified: false })).toMatchObject({ showUnverified: false, selectedVersion: '1.21.1' })
+    expect(svc.update({ showUnverified: false })).toMatchObject({ showUnverified: false, selectedVersion: '26.3' })
+  })
+  it('a saved 1.21.1 stays 1.21.1 although the default is 26.3', () => {
+    const { svc } = make()
+    svc.update({ selectedVersion: '1.21.1' })
+    expect(svc.update({ showUnverified: false }).selectedVersion).toBe('1.21.1')
+    expect(svc.get().selectedVersion).toBe('1.21.1')
   })
   it('keeps the selection when it is verified or when the patch chooses a version itself', () => {
     const { svc } = make()
-    expect(svc.update({ showUnverified: false }).selectedVersion).toBe('1.21.1')
+    expect(svc.update({ showUnverified: false }).selectedVersion).toBe('26.3')
     svc.update({ showUnverified: true })
     expect(svc.update({ showUnverified: false, selectedVersion: '1.21.1' }).selectedVersion).toBe('1.21.1')
   })
@@ -45,7 +51,7 @@ describe('SettingsService: unverified versions (review finding 10)', () => {
 describe('SettingsService', () => {
   it('writes defaults on first start', () => {
     const { svc, store } = make()
-    expect(svc.get()).toMatchObject({ selectedVersion: '1.21.1', memoryMb: 4096, gameDir: GAME, profile: { username: '' } })
+    expect(svc.get()).toMatchObject({ selectedVersion: '26.3', memoryMb: 4096, gameDir: GAME, profile: { username: '' } })
     expect(store.get(SETTINGS_KEY)).toEqual(svc.get())
   })
 

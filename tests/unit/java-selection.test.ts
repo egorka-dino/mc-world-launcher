@@ -63,6 +63,7 @@ describe('JavaService (fake runtime)', () => {
   function make(opts: { fetchRequirement?: (id: string) => Promise<{ component: string; major: number }>; probes?: Record<string, JavaProbe>; scan?: JavaProbe[]; installError?: unknown; java?: object; approved?: string[] | 'all' } = {}) {
     const settings = new SettingsServiceImpl({ store: new MemoryStore(), system: system(16), defaultGameDir: '/g', logger: spyLogger() })
     const probeSpy = vi.fn()
+    settings.update({ selectedVersion: '1.21.1' }) // the fake runtime below is Java 21
     if (opts.java) settings.update({ java: opts.java as never })
     const probes = { ...opts.probes }
     const install = vi.fn(async (_c: string, dest: string) => {

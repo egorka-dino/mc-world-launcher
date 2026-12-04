@@ -25,7 +25,7 @@ describe('settings defaults', () => {
     const d = defaults(16 * GB)
     expect(d).toEqual({
       schemaVersion: 1,
-      selectedVersion: '1.21.1',
+      selectedVersion: '26.3',
       profile: { username: '' },
       memoryMb: 4096,
       java: { mode: 'auto' },

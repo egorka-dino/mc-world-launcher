@@ -90,11 +90,26 @@ it('labels the Java by the origin the service reports, not by a guess from its p
     const appInfo = { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb: 16384 } as const
     render(
       <SettingsScreen bridge={bridge} game={{ kind: 'idle', install: 'installed' }} appInfo={appInfo} appError={undefined}
-        settings={defaultSettings({ totalMemoryMb: 16384, gameDir: '/Users/Player/game' })} settingsError={undefined} session={undefined}
+        settings={{ ...defaultSettings({ totalMemoryMb: 16384, gameDir: '/Users/Player/game' }), selectedVersion: '1.21.1' }} settingsError={undefined} session={undefined}
         onBack={vi.fn()} onEditNickname={vi.fn()} updateSettings={bridge.settings.update} />,
     )
     expect(await screen.findByText(new RegExp(label))).toBeTruthy()
   }
+})
+
+it('Java display follows the selected version: 26.3 shows Java 25 and never Java 21', async () => {
+  const { bridge } = createFakeBridge()
+  const j = (major: number) => ({ path: `/j${major}/bin/java`, version: `${major}.0.1`, major, arch: 'arm64' as const, origin: 'managed' as const })
+  vi.spyOn(bridge.java, 'detect').mockResolvedValue({ ok: true, value: [j(21), j(25)] })
+  const appInfo = { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb: 16384 } as const
+  render(
+    <SettingsScreen bridge={bridge} game={{ kind: 'idle', install: 'installed' }} appInfo={appInfo} appError={undefined}
+      settings={defaultSettings({ totalMemoryMb: 16384, gameDir: '/Users/Player/game' })} settingsError={undefined} session={undefined}
+      onBack={vi.fn()} onEditNickname={vi.fn()} updateSettings={bridge.settings.update} />,
+  )
+  expect(await screen.findByText(/скачана лаунчером/)).toBeTruthy()
+  expect(screen.getByText(/25\.0\.1/)).toBeTruthy()
+  expect(screen.queryByText(/21\.0\.1/)).toBeNull()
 })
 
 it('the settings scroll area is a positioned box, so the visually hidden switch input cannot stretch the whole page (double scrollbar)', () => {
