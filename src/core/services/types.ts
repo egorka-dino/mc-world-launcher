@@ -107,6 +107,7 @@ export interface GameController {
   primary(): Promise<void>
   /** Like `primary()`, but the game connects to this MC-World server as soon as it starts. Throws INVALID_INPUT for an unknown id. */
   playOnServer(serverId: string): Promise<void>
+  cancelWake(): void
   install(): Promise<void>
   cancel(): void
   stop(): Promise<void>

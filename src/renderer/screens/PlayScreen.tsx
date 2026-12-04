@@ -100,6 +100,7 @@ export default function PlayScreen({
     game?.kind === 'idle' ? game.install : lastInstall === 'unknown' ? listedInstall : lastInstall
   const cached = versions?.source === 'cache'
   const canCheck = game?.kind === 'idle' || lifecycleError?.code === 'MANIFEST_UNAVAILABLE'
+  const waking = servers?.join?.kind === 'waking'
 
   useEffect(() => {
     function refreshOnFocus() {
@@ -233,6 +234,7 @@ export default function PlayScreen({
           onRefresh={() => refreshServers?.()}
           onPlay={(server) => void playServer(server)}
           onVersion={changeVersion}
+          onCancelWake={() => void perform(bridge.servers.cancelWake, false)}
         />
       </Hero>
       <PlayBar
@@ -242,7 +244,7 @@ export default function PlayScreen({
         selected={selected}
         draft={draft}
         invalid={invalid}
-        pending={pending && state?.kind !== 'installing' && state?.kind !== 'running'}
+        pending={(pending || waking) && state?.kind !== 'installing' && state?.kind !== 'running'}
         onDraft={(value) =>
           setEdit({ from: savedName, value, touched: edit.from === savedName && edit.touched })
         }

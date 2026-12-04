@@ -32,6 +32,7 @@ function deps(over: Partial<IpcDeps> = {}) {
     updateCheck: vi.fn(async () => undefined),
     updateApply: vi.fn(async () => undefined),
     playOnServer: vi.fn(async (id: string) => void id),
+    cancelWake: vi.fn(),
     serversRefresh: vi.fn(async () => ({ ...EMPTY_SERVER_LIST_STATE, source: 'network' as const })),
   }
   const session = new FakeSession()
@@ -43,6 +44,7 @@ function deps(over: Partial<IpcDeps> = {}) {
     state: () => state, subscribe: () => () => undefined, primary: spies.primary, install: vi.fn(async () => undefined), cancel: vi.fn(),
     stop: vi.fn(async () => undefined), retry: vi.fn(async () => undefined), refresh: vi.fn(async () => undefined),
     playOnServer: spies.playOnServer,
+    cancelWake: spies.cancelWake,
   } as unknown as GameController
   const d: IpcDeps = {
     appInfo: { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb: 16384 },
@@ -298,6 +300,7 @@ describe('preload bridge', () => {
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
     await b.update.state(); await b.update.check(); await b.update.apply()
     await b.game.playServer('srv-1'); await b.servers.state(); await b.servers.refresh()
+    await b.servers.cancelWake()
   }
 
   it('uses exactly the contract channels, with the right payload shapes', async () => {

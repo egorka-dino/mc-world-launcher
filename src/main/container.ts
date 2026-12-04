@@ -10,6 +10,7 @@ import { XmclGameLauncher } from '@adapters/xmcl/launcher'
 import { FileRunningGameRegistry, adoptGameProcess, inspectProcess } from '@adapters/xmcl/runningGame'
 import { FileServersDat } from '@adapters/minecraft/serversDat'
 import { FileServerListCache, HttpServerListSource } from '@adapters/servers/serverList'
+import { HttpServerWakeSource } from '@adapters/servers/serverWake'
 import { FileManifestCache, HttpVersionManifestSource, createJavaRequirementFetcher } from '@adapters/xmcl/versionManifest'
 import { GameControllerImpl } from '@core/GameController'
 import type { KeyValueStore, Logger, SystemInfo } from '@core/ports'
@@ -128,6 +129,7 @@ export function createContainer(input: ContainerInput): Container {
 
   const servers = new ServerServiceImpl({
     source: new HttpServerListSource(input.serversUrl),
+    wakeSource: new HttpServerWakeSource(input.serversUrl),
     cache: new FileServerListCache(join(paths.cacheDir, 'servers.json')),
     file: new FileServersDat(),
     store: input.store,
@@ -176,7 +178,11 @@ export function createContainer(input: ContainerInput): Container {
     redact,
     recover: () => launch.recover(),
     // The game folder is re-checked (guardedSettings) before servers.dat in it is written.
-    servers: { find: (id) => servers.find(id), syncGameDir: () => servers.syncGameDir(guardedSettings.get().gameDir) },
+    servers: {
+      find: (id) => servers.find(id),
+      prepareJoin: (server, signal) => servers.prepareJoin(server, signal),
+      syncGameDir: () => servers.syncGameDir(guardedSettings.get().gameDir),
+    },
   })
   return {
     paths,

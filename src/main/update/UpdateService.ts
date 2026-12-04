@@ -43,7 +43,7 @@ export interface UpdateServiceDeps {
   publicKey?: string
   updater: PlatformUpdater
   /** Kind of the game controller state, to decide whether restarting now is fine. */
-  gameKind: () => GameState['kind']
+  gameKind: () => GameState['kind'] | 'waking'
   quit: () => void
   logger: Logger
   firstCheckDelayMs?: number
@@ -53,7 +53,7 @@ export interface UpdateServiceDeps {
 export const FIRST_CHECK_DELAY_MS = 15_000
 export const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000
 /** An update is never installed while the game is being downloaded or started/stopped; a running game is fine. */
-const BLOCKING_KINDS: readonly GameState['kind'][] = ['installing', 'launching', 'stopping']
+const BLOCKING_KINDS = ['installing', 'launching', 'stopping', 'waking']
 const MAX_AUTO_ATTEMPTS = 2
 
 export class UpdateService implements UpdateController {

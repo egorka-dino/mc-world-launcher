@@ -7,6 +7,7 @@ export function TopBar({
   screen,
   onBack,
   onSettings,
+  settingsDisabled,
   onLogs,
   preview,
   mac,
@@ -14,6 +15,7 @@ export function TopBar({
   screen: 'play' | 'settings'
   onBack(): void
   onSettings(): void
+  settingsDisabled?: boolean
   onLogs(): void
   preview: boolean
   mac: boolean
@@ -46,7 +48,7 @@ export function TopBar({
         <List size={20} aria-hidden />
       </IconButton>
       {screen === 'play' && (
-        <IconButton label={t('top.settings')} shortcut={`${modifier},`} onClick={onSettings}>
+        <IconButton label={t('top.settings')} shortcut={`${modifier},`} onClick={onSettings} disabled={settingsDisabled}>
           <Settings size={20} aria-hidden />
         </IconButton>
       )}

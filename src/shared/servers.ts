@@ -17,8 +17,12 @@ export const DEFAULT_MINECRAFT_PORT = 25565
  */
 const HOST = /^(?=.{1,253}$)[A-Za-z0-9_][A-Za-z0-9_-]{0,62}(?:\.[A-Za-z0-9_][A-Za-z0-9_-]{0,62})*$/
 
-export const SERVER_STATUSES = ['online', 'offline', 'starting', 'unknown'] as const
+export const SERVER_STATUSES = ['online', 'offline', 'starting', 'stopping', 'unknown'] as const
 export type ServerStatus = (typeof SERVER_STATUSES)[number]
+
+export type ServerJoinState =
+  | { kind: 'waking'; id: string; startedAt: number }
+  | { kind: 'timeout' | 'fallback'; id: string }
 
 /** Control characters never reach the UI or servers.dat; long names are cut. */
 const cleanText = (max: number) =>
@@ -27,6 +31,15 @@ const cleanText = (max: number) =>
     // eslint-disable-next-line no-control-regex -- stripping control characters is the point
     .transform((s) => s.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max))
     .pipe(z.string().min(1))
+
+const serverPlayersSchema = z.object({ online: z.int().min(0), max: z.int().min(0) }).nullable()
+
+export const serverStatusSchema = z.object({
+  id: z.string(),
+  status: z.enum(SERVER_STATUSES),
+  players: serverPlayersSchema,
+})
+export type ServerStatusSnapshot = z.output<typeof serverStatusSchema>
 
 export const launcherServerSchema = z.object({
   id: z.string().min(1).max(128),
@@ -46,9 +59,7 @@ export const launcherServerSchema = z.object({
     .transform((v) => (v ? v : null)),
   // A status this launcher does not know yet (the site may add one) reads as `unknown` instead of dropping the server.
   status: z.string().optional().transform((s): ServerStatus => (SERVER_STATUSES as readonly string[]).includes(s ?? '') ? (s as ServerStatus) : 'unknown'),
-  players: z
-    .object({ online: z.int().min(0), max: z.int().min(0) })
-    .nullable()
+  players: serverPlayersSchema
     .optional()
     .transform((p) => p ?? null),
 })
@@ -70,6 +81,7 @@ export interface ServerListState {
   loading: boolean
   /** The last request failed (the list, if any, is the saved one). */
   failed: boolean
+  join?: ServerJoinState | undefined
 }
 
 export const EMPTY_SERVER_LIST_STATE: ServerListState = { servers: [], source: null, fetchedAt: null, loading: false, failed: false }

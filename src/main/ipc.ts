@@ -81,7 +81,8 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'settings:get': plain(() => d.settings.get()),
     'settings:update': guarded('settings:update', (patch: SettingsPatch) => {
       // Settings that decide what is installed or launched cannot change underneath a running install or game.
-      const busy = ['installing', 'launching', 'running', 'stopping'].includes(d.controller.state().kind)
+      const busy = d.servers.state().join?.kind === 'waking' ||
+        ['installing', 'launching', 'running', 'stopping'].includes(d.controller.state().kind)
       const locked = (['gameDir', 'java', 'selectedVersion'] as const).find((k) => patch[k] !== undefined)
       if (busy && locked) throw new LauncherError('SETTINGS_INVALID', { params: { field: locked, reason: 'busy' } })
       return d.settings.update(patch)
@@ -105,6 +106,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'game:playServer': guarded('game:playServer', (p: { serverId: string }) => notWhileUpdating(() => d.controller.playOnServer(p.serverId))),
     'servers:state': plain(() => d.servers.state()),
     'servers:refresh': plain(() => d.servers.refresh()),
+    'servers:cancelWake': plain(() => d.controller.cancelWake()),
     'java:detect': plain(() => d.java.detect()),
     'java:validate': guarded('java:validate', (p: { path: string }) => d.java.validateCustom(p.path)),
     'dialog:pickJava': plain(async () => {
