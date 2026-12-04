@@ -78,8 +78,12 @@ export class WindowsNsisUpdater implements PlatformUpdater {
       const exe = await realpath(this.d.execPath)
       if (relative(installDir, dirname(exe)) || basename(exe) !== WINDOWS_EXE) return false
       for (const dir of [this.d.userDataDir, ...this.d.protectedDirs()]) {
+        // Check the paths NSIS will see as well as their targets. Windows can represent an existing
+        // directory using both a long name and an 8.3 alias, including in the runner's temp directory.
+        if (contains(dir, installed) || contains(installed, dir)) return false
         const path = realish(dir)
-        if (contains(path, installDir) || contains(installDir, path)) return false
+        const canonicalInstall = realish(installed)
+        if (contains(path, canonicalInstall) || contains(canonicalInstall, path)) return false
       }
       await access(installDir, constants.W_OK)
       return true
