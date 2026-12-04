@@ -13,6 +13,7 @@ files:
   - package.json
   - '!**/*.map'
   - '!**/{README,CHANGELOG,LICENSE}*'
+afterSign: build/adhoc-sign.cjs
 mac:
   category: public.app-category.games
   icon: resources/icon.icns

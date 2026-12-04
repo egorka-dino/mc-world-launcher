@@ -104,3 +104,10 @@ Screen Recording is granted to this session now, so `screencapture` works; scree
 ## Still not verified after this run
 
 The Gatekeeper «Open Anyway» path (blocked by D1), the game's main menu past its first-run overlay, a side-by-side screenshot of launcher and game in one frame (windows were captured separately), the native file/folder pickers, a real Wi-Fi-off test, VoiceOver / full keyboard route / reduced motion, Intel Mac, Windows, Minecraft 26.3.
+
+## D1 fix and re-check (first open of the unsigned build)
+
+- **Fix:** `pnpm dist:mac` now sets `MCWL_ADHOC_SIGN=1`; the electron-builder `afterSign` hook `build/adhoc-sign.cjs` then runs `codesign --force --deep --sign -` on the `.app` and verifies it (`--deep --strict`) before the dmg and zip are built. Without that variable the hook does nothing, so `pnpm dist:mac:signed` and CI (real identity, hardened runtime, notarization) are unchanged; `CSC_IDENTITY_AUTO_DISCOVERY=false` still keeps the local Apple Development identity from being picked up.
+- **Check 1, signature:** `codesign --verify --deep --strict -vv` on the `.app` **inside the rebuilt dmg**: «valid on disk» and «satisfies its Designated Requirement» (before: «code has no resources but signature indicates they must be present»).
+- **Check 2, Finder first open** (copy from the mounted dmg, quarantine attribute added by hand, opened with Finder's `open`): Gatekeeper now shows **«"MC World Launcher" Not Opened — Apple could not verify "MC World Launcher" is free of malware that may harm your Mac or compromise your privacy.»** with «Done» and «Move to Bin». This is the normal unsigned-app dialog, not «damaged», and matches README step 3. Evidence: `/tmp/mcwl-acceptance-3/40-gatekeeper-adhoc-signed.png` (window-only capture of the dialog). Previous behaviour for comparison: `20-gatekeeper-first-open.png`.
+- **Check 3, System Settings → Privacy & Security → Open Anyway, then the app runs:** **not done, manual.** It needs real clicks and a password/Touch ID, and Accessibility is not granted to this session. (An unquarantined copy of the same build was already shown running in G1–G3.)

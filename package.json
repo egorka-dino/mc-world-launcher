@@ -18,9 +18,9 @@
     "test": "vitest run",
     "test:network": "MCWL_NETWORK=1 vitest run",
     "build": "electron-vite build",
-    "dist:mac": "pnpm build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --publish never",
+    "dist:mac": "pnpm build && MCWL_ADHOC_SIGN=1 CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --publish never",
     "spike": "tsx scripts/spike.ts",
-    "dist:mac:dir": "pnpm build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --dir --publish never",
+    "dist:mac:dir": "pnpm build && MCWL_ADHOC_SIGN=1 CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --dir --publish never",
     "dist:mac:signed": "pnpm build && electron-builder --mac --publish never"
   },
   "dependencies": {
