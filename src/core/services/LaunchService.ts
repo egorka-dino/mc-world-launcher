@@ -1,5 +1,6 @@
 import { LauncherError } from '@shared/errors'
 import type { ResolvedJava } from '@shared/java'
+import type { JoinTarget } from '@shared/servers'
 import type { LaunchSession } from '@shared/session'
 import type { GameProcessHandle, GameProcessLauncher, Logger } from '../ports'
 import type { LaunchService, SettingsService } from './types'
@@ -55,12 +56,12 @@ export class LaunchServiceImpl implements LaunchService {
     return this.handle !== null || this.starting
   }
 
-  async start(req: { versionId: string; java: ResolvedJava; session: LaunchSession }): Promise<GameProcessHandle> {
+  async start(req: { versionId: string; java: ResolvedJava; session: LaunchSession; server?: JoinTarget | undefined }): Promise<GameProcessHandle> {
     if (this.isRunning()) throw new LauncherError('ALREADY_RUNNING')
     this.starting = true
     try {
       const { gameDir, memoryMb } = this.d.settings.get()
-      const handle = await this.d.launcher.start({ gameDir, versionId: req.versionId, javaPath: req.java.path, memoryMb, session: req.session })
+      const handle = await this.d.launcher.start({ gameDir, versionId: req.versionId, javaPath: req.java.path, memoryMb, session: req.session, ...(req.server ? { server: req.server } : {}) })
       this.track(handle)
       void this.remember(handle, req.versionId, req.java.path, gameDir)
       return handle

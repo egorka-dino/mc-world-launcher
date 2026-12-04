@@ -13,7 +13,8 @@ import { LauncherError } from '../../src/shared/errors'
 import { INVOKE_CHANNELS, PUSH_CHANNELS } from '../../src/shared/ipc'
 import type { GameState } from '../../src/shared/lifecycle'
 import { FakeDiagnostics, FakeSession, FakeSettings } from '../helpers/fakeServices'
-import type { SettingsService, VersionService, JavaService, GameController } from '../../src/core/services/types'
+import type { SettingsService, VersionService, JavaService, GameController, ServerService } from '../../src/core/services/types'
+import { EMPTY_SERVER_LIST_STATE } from '../../src/shared/servers'
 
 function deps(over: Partial<IpcDeps> = {}) {
   const gameDir = mkdtempSync(join(tmpdir(), 'mcwl-ipc-'))
@@ -30,6 +31,8 @@ function deps(over: Partial<IpcDeps> = {}) {
     approveJava: vi.fn(),
     updateCheck: vi.fn(async () => undefined),
     updateApply: vi.fn(async () => undefined),
+    playOnServer: vi.fn(async (id: string) => void id),
+    serversRefresh: vi.fn(async () => ({ ...EMPTY_SERVER_LIST_STATE, source: 'network' as const })),
   }
   const session = new FakeSession()
   session.setNickname = (n: string) => { spies.setNickname(n); return { nickname: n, uuid: 'u' } }
@@ -39,12 +42,14 @@ function deps(over: Partial<IpcDeps> = {}) {
   const controller = {
     state: () => state, subscribe: () => () => undefined, primary: spies.primary, install: vi.fn(async () => undefined), cancel: vi.fn(),
     stop: vi.fn(async () => undefined), retry: vi.fn(async () => undefined), refresh: vi.fn(async () => undefined),
+    playOnServer: spies.playOnServer,
   } as unknown as GameController
   const d: IpcDeps = {
     appInfo: { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb: 16384 },
     settings, session, diagnostics, controller,
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
+    servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined } as ServerService,
     platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, openPath: spies.openPath },
     update: { state: () => ({ kind: 'idle' as const }), check: spies.updateCheck, apply: spies.updateApply, subscribe: () => () => undefined, isApplying: () => false },
     redact: (s) => s.replaceAll('/Users/kid', '~'),
@@ -60,6 +65,26 @@ describe('IPC handlers: no new game work while an update is handed over', () => 
     for (const c of ['game:primary', 'game:install', 'game:retry'] as const) expect(await handlers[c](undefined)).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
     expect(spies.primary).not.toHaveBeenCalled()
     expect(await handlers['game:stop'](undefined)).toMatchObject({ ok: true })
+  })
+})
+
+describe('IPC handlers: MC-World servers', () => {
+  it('game:playServer validates the id and starts the server launch; servers:* read and refresh the list', async () => {
+    const { handlers, spies } = deps()
+    for (const bad of [undefined, {}, { serverId: '' }, { serverId: 1 }, { serverId: 'x'.repeat(129) }, { serverId: 'a', extra: 1 }]) {
+      expect(await handlers['game:playServer'](bad)).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
+    }
+    expect(spies.playOnServer).not.toHaveBeenCalled()
+    expect(await handlers['game:playServer']({ serverId: 'srv-1' })).toEqual({ ok: true, value: undefined })
+    expect(spies.playOnServer).toHaveBeenCalledWith('srv-1')
+    expect(await handlers['servers:state'](undefined)).toEqual({ ok: true, value: EMPTY_SERVER_LIST_STATE })
+    expect(await handlers['servers:refresh'](undefined)).toMatchObject({ ok: true, value: { source: 'network' } })
+  })
+
+  it('game:playServer is refused while an update is handed over', async () => {
+    const { handlers, spies } = deps({ update: { state: () => ({ kind: 'idle' as const }), check: async () => undefined, apply: async () => undefined, subscribe: () => () => undefined, isApplying: () => true } })
+    expect(await handlers['game:playServer']({ serverId: 'srv-1' })).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
+    expect(spies.playOnServer).not.toHaveBeenCalled()
   })
 })
 
@@ -272,6 +297,7 @@ describe('preload bridge', () => {
     await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
     await b.update.state(); await b.update.check(); await b.update.apply()
+    await b.game.playServer('srv-1'); await b.servers.state(); await b.servers.refresh()
   }
 
   it('uses exactly the contract channels, with the right payload shapes', async () => {
@@ -283,12 +309,13 @@ describe('preload bridge', () => {
     expect(payload['java:validate']).toEqual({ path: '/x' })
     expect(payload['versions:list']).toEqual({ includeUnverified: false })
     expect(payload['diag:recentLog']).toEqual({ lines: 5 })
+    expect(payload['game:playServer']).toEqual({ serverId: 'srv-1' })
     expect(payload['game:primary']).toBeUndefined()
   })
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'on', 'session', 'settings', 'shell', 'update', 'versions'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 
@@ -296,7 +323,7 @@ describe('preload bridge', () => {
     const { ipc, listeners } = fakeIpc()
     const b = createBridge(ipc)
     const got: unknown[] = []
-    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s))]
+    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s))]
     expect([...listeners.keys()].sort()).toEqual([...PUSH_CHANNELS].sort())
     for (const l of listeners.get('game:log')!) l({}, ['a'] as never)
     expect(got).toEqual([['a']])

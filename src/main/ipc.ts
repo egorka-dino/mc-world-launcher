@@ -6,7 +6,7 @@ import { INVOKE_CHANNELS, ipcPayloadSchemas } from '@shared/ipc'
 import type { AppInfo, InvokeChannel, IpcPayloadChannel, IpcResult } from '@shared/ipc'
 import type { SettingsPatch } from '@shared/settings'
 import type { UpdateController } from '@shared/update'
-import type { GameController, DiagnosticsService, JavaService, SessionService, SettingsService, VersionService } from '@core/services/types'
+import type { GameController, DiagnosticsService, JavaService, ServerService, SessionService, SettingsService, VersionService } from '@core/services/types'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
 export interface PlatformApi {
@@ -21,6 +21,7 @@ export interface IpcDeps {
   session: SessionService
   versions: VersionService
   java: JavaService
+  servers: ServerService
   controller: GameController
   diagnostics: DiagnosticsService
   update: UpdateController
@@ -101,6 +102,9 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'game:stop': plain(() => d.controller.stop()),
     'game:retry': plain(() => notWhileUpdating(() => d.controller.retry())),
     'game:refresh': plain(() => d.controller.refresh()),
+    'game:playServer': guarded('game:playServer', (p: { serverId: string }) => notWhileUpdating(() => d.controller.playOnServer(p.serverId))),
+    'servers:state': plain(() => d.servers.state()),
+    'servers:refresh': plain(() => d.servers.refresh()),
     'java:detect': plain(() => d.java.detect()),
     'java:validate': guarded('java:validate', (p: { path: string }) => d.java.validateCustom(p.path)),
     'dialog:pickJava': plain(async () => {

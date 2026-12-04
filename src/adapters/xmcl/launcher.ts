@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { launch } from '@xmcl/core'
-import type { LaunchOption } from '@xmcl/core'
+import { Version, launch } from '@xmcl/core'
+import type { LaunchOption, ResolvedVersion } from '@xmcl/core'
 import { LauncherError } from '@shared/errors'
 import type { GameProcessHandle, GameProcessLauncher, LaunchRequest, Logger } from '@core/ports'
 import { GameLogLineParser } from './gameLog'
@@ -9,12 +9,27 @@ import { GameLogLineParser } from './gameLog'
 export const LAUNCHER_NAME = 'mc-world-launcher'
 export const LAUNCHER_BRAND = 'MC World'
 
-/** Pure: the XMCL launch options for a request (ARCHITECTURE §6.5). */
-export function buildLaunchOptions(req: LaunchRequest, platform = process.platform): LaunchOption {
+/**
+ * Whether a version understands `--quickPlayMultiplayer` (1.20+): its version JSON declares the `is_quick_play_multiplayer`
+ * feature, exactly what the official launcher checks. Older versions get `--server`/`--port` instead.
+ */
+export function supportsQuickPlay(version: Pick<ResolvedVersion, 'arguments'>): boolean {
+  return JSON.stringify(version.arguments.game).includes('is_quick_play_multiplayer')
+}
+
+/** Pure: the XMCL launch options for a request (ARCHITECTURE §6.5). `version` is the resolved version when a server is joined. */
+export function buildLaunchOptions(req: LaunchRequest, platform: string = process.platform, version: string | ResolvedVersion = req.versionId): LaunchOption {
+  const join =
+    req.server === undefined
+      ? {}
+      : typeof version !== 'string' && !supportsQuickPlay(version)
+        ? { server: { ip: req.server.host, port: req.server.port } }
+        : { quickPlayMultiplayer: `${req.server.host}:${req.server.port}` }
   return {
+    ...join,
     gamePath: req.gameDir,
     resourcePath: req.gameDir,
-    version: req.versionId,
+    version,
     javaPath: req.javaPath,
     minMemory: Math.min(1024, req.memoryMb),
     maxMemory: req.memoryMb,
@@ -81,7 +96,7 @@ export function spawnGameProcess(command: string, args: string[], cwd?: string):
 }
 
 const SAFE_JVM = [/^-Xm[sx]\d+[KMGkmg]?$/, /^-XX:/, /^-XstartOnFirstThread$/, /^-Xdock:name=/, /^-Dminecraft\.launcher\./]
-const SAFE_GAME_ARGS = new Set(['--username', '--version', '--gameDir', '--assetsDir', '--assetIndex', '--uuid', '--userType', '--versionType'])
+const SAFE_GAME_ARGS = new Set(['--username', '--version', '--gameDir', '--assetsDir', '--assetIndex', '--uuid', '--userType', '--versionType', '--quickPlayMultiplayer', '--server', '--port'])
 
 /**
  * What goes into the launcher log about a started game: an allow-list (Java, memory and GC flags, main class and the harmless game
@@ -109,7 +124,9 @@ export class XmclGameLauncher implements GameProcessLauncher {
   async start(req: LaunchRequest): Promise<GameProcessHandle> {
     let child: ChildProcess
     try {
-      child = await launch(buildLaunchOptions(req))
+      // Joining a server needs to know which argument the version understands; otherwise XMCL resolves the version itself.
+      const version = req.server ? await Version.parse(req.gameDir, req.versionId) : req.versionId
+      child = await launch(buildLaunchOptions(req, process.platform, version))
     } catch (e) {
       throw new LauncherError('LAUNCH_FAILED', { cause: e, details: e instanceof Error ? e.message : String(e) })
     }

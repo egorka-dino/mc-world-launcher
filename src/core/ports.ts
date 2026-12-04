@@ -1,6 +1,7 @@
 import type { JavaProbe, JavaRequirement } from '@shared/java'
 import type { InstallProgress } from '@shared/lifecycle'
 import type { LaunchSession } from '@shared/session'
+import type { JoinTarget, ServerList } from '@shared/servers'
 import type { MinecraftVersionMeta, RawVersionManifest } from '@shared/versions'
 
 /** Ports implemented by adapters (ARCHITECTURE §4). `src/core` depends on these, never on Electron or XMCL directly. */
@@ -74,6 +75,8 @@ export interface LaunchRequest {
   javaPath: string
   memoryMb: number
   session: LaunchSession
+  /** Connect to this server right after the game starts (quick play). */
+  server?: JoinTarget | undefined
 }
 
 export interface GameProcessHandle {
@@ -86,4 +89,24 @@ export interface GameProcessHandle {
 export interface GameProcessLauncher {
   /** Rejects with LauncherError(LAUNCH_FAILED) when the process cannot be started. */
   start(opts: LaunchRequest): Promise<GameProcessHandle>
+}
+
+/** The MC-World server list on the site (`GET /api/launcher/servers`). Rejects when it cannot be fetched or parsed. */
+export interface ServerListSource {
+  fetch(signal?: AbortSignal): Promise<ServerList>
+}
+
+/** One server as the game's Multiplayer list stores it. `ip` is `host` or `host:port`. */
+export interface ServersDatEntry {
+  name: string
+  ip: string
+}
+
+/** `<gameDir>/servers.dat`: the game's Multiplayer list. */
+export interface ServersDatFile {
+  /**
+   * Write `wanted` into the list, keep the player's own servers, remove the ones in `previouslyManaged` that are no longer
+   * wanted. Returns the addresses now managed by the launcher. Rejects (and writes nothing) when the file cannot be read.
+   */
+  sync(gameDir: string, wanted: readonly ServersDatEntry[], previouslyManaged: readonly string[]): Promise<{ managed: string[]; changed: boolean }>
 }

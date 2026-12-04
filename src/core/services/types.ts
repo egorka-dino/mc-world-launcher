@@ -12,6 +12,7 @@ import type { LaunchSession, Profile, SessionSummary } from '@shared/session'
 import type { Settings, SettingsLimits, SettingsPatch } from '@shared/settings'
 import type { MinecraftVersionMeta, VersionList } from '@shared/versions'
 import type { Unsubscribe } from '@shared/ipc'
+import type { JoinTarget, LauncherServer, ServerListState } from '@shared/servers'
 
 export interface SettingsService {
   get(): Settings
@@ -54,7 +55,7 @@ export interface InstallationService {
 
 export interface LaunchService {
   /** Throws ALREADY_RUNNING when a game process is alive, LAUNCH_FAILED when it cannot start. */
-  start(req: { versionId: string; java: ResolvedJava; session: LaunchSession }): Promise<GameProcessHandle>
+  start(req: { versionId: string; java: ResolvedJava; session: LaunchSession; server?: JoinTarget | undefined }): Promise<GameProcessHandle>
   stop(): Promise<void>
   isRunning(): boolean
 }
@@ -87,12 +88,25 @@ export interface DiagnosticsService {
   collect(state: GameState | null): Promise<string>
 }
 
+/** MC-World servers from the site (item #61). */
+export interface ServerService {
+  state(): ServerListState
+  onChange(cb: (state: ServerListState) => void): Unsubscribe
+  /** Fetch the list now; on failure the saved list stays (`failed: true`). Never rejects. */
+  refresh(): Promise<ServerListState>
+  find(id: string): LauncherServer | undefined
+  /** Put the current list into `<gameDir>/servers.dat` (the game's Multiplayer list), keeping the player's own servers. */
+  syncGameDir(gameDir: string): Promise<void>
+}
+
 /** The only place lifecycle transitions happen. The UI drives it; services never call each other. */
 export interface GameController {
   state(): GameState
   subscribe(cb: (state: GameState) => void): Unsubscribe
   /** Install if needed, then launch. Concurrent calls start one install. */
   primary(): Promise<void>
+  /** Like `primary()`, but the game connects to this MC-World server as soon as it starts. Throws INVALID_INPUT for an unknown id. */
+  playOnServer(serverId: string): Promise<void>
   install(): Promise<void>
   cancel(): void
   stop(): Promise<void>

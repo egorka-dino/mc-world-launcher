@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GameControllerImpl } from '../../src/core/GameController'
 import { LauncherError } from '../../src/shared/errors'
 import type { GameState } from '../../src/shared/lifecycle'
@@ -315,5 +315,64 @@ describe('GameController', () => {
       expect(launch.startCalls).toBe(0)
       expect(c.state()).toEqual({ kind: 'idle', install: 'installed' })
     })
+  })
+})
+
+describe('GameController: MC-World servers', () => {
+  const server = { id: 'survival', name: 'MC', address: 'play.mc-world.example', port: null, version: '26.3', status: 'online' as const, players: null }
+  function withServers(sync: () => Promise<void> = async () => undefined) {
+    settings = new FakeSettings(); installation = new FakeInstallation(); java = new FakeJava(); launch = new FakeLaunch()
+    session = new FakeSession(); diagnostics = new FakeDiagnostics()
+    installation.state = 'installed'; java.installed = true
+    const logger = spyLogger()
+    const syncGameDir = vi.fn(sync)
+    const c = new GameControllerImpl({
+      settings, installation, java, launch, session, diagnostics, logger, clock: { now: () => 1 },
+      servers: { find: (id) => (id === server.id ? server : undefined), syncGameDir },
+    })
+    return { c, syncGameDir, logger }
+  }
+
+  it('playOnServer launches straight into the server (default port filled in) after writing servers.dat', async () => {
+    const { c, syncGameDir } = withServers()
+    await ready(c)
+    await c.playOnServer('survival')
+    await c.settled()
+    expect(c.state().kind).toBe('running')
+    expect(syncGameDir).toHaveBeenCalledTimes(1)
+    expect(launch.requests[0]!.server).toEqual({ host: 'play.mc-world.example', port: 25565 })
+  })
+
+  it('plain Play also updates servers.dat but joins nothing, even after a server launch', async () => {
+    const { c, syncGameDir } = withServers()
+    await ready(c)
+    await c.playOnServer('survival'); await c.settled()
+    await c.stop(); await c.settled()
+    await c.primary(); await c.settled()
+    expect(syncGameDir).toHaveBeenCalledTimes(2)
+    expect(launch.requests[1]!.server).toBeUndefined()
+  })
+
+  it('an unknown server id is refused without starting anything', async () => {
+    const { c } = withServers()
+    await ready(c)
+    await expect(c.playOnServer('nope')).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    expect(launch.startCalls).toBe(0)
+  })
+
+  it('a broken servers.dat never stops the game from starting', async () => {
+    const { c, logger } = withServers(async () => { throw new Error('bad nbt') })
+    await ready(c)
+    await c.playOnServer('survival'); await c.settled()
+    expect(c.state().kind).toBe('running')
+    expect(logger.entries.some((e) => e.msg === 'could not update servers.dat')).toBe(true)
+  })
+
+  it('while the game runs a server join is refused (ALREADY_RUNNING)', async () => {
+    const { c } = withServers()
+    await ready(c)
+    await c.primary(); await c.settled()
+    await expect(c.playOnServer('survival')).rejects.toMatchObject({ code: 'ALREADY_RUNNING' })
+    expect(launch.startCalls).toBe(1)
   })
 })

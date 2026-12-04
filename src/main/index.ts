@@ -14,7 +14,7 @@ import { createContainer } from './container'
 import type { Container } from './container'
 import { createIpcHandlers, isTrustedSender } from './ipc'
 import { UpdateService } from './update/UpdateService'
-import { e2eOverrides, resolveFeedUrl } from './update/feedUrl'
+import { e2eOverrides, resolveFeedUrl, resolveServersUrl } from './update/feedUrl'
 import { MacZipUpdater } from './update/macZipUpdater'
 import { manualUpdater } from './update/manualUpdater'
 import { createLogBatcher, createStatePusher } from './throttle'
@@ -59,6 +59,7 @@ function buildContainer(): Container {
     store: createElectronStore(),
     fakeError: devFakeError(),
     updateState: () => updateService?.state() ?? { kind: 'idle' },
+    serversUrl: resolveServersUrl(process.env),
   })
 }
 
@@ -140,6 +141,7 @@ function registerIpc(c: Container, update: UpdateService): void {
     session: c.session,
     versions: c.versions,
     java: c.java,
+    servers: c.servers,
     controller: c.controller,
     diagnostics: c.diagnostics,
     update,
@@ -186,6 +188,7 @@ function wirePushes(c: Container, win: BrowserWindow): void {
   const unsubscribers = [
     c.controller.subscribe(createStatePusher((s) => send('game:state', s))),
     c.session.onChange((s) => send('session:changed', s)),
+    c.servers.onChange((s) => send('servers:state', s)),
     ...(updateService ? [updateService.subscribe((s) => send('update:state', s))] : []),
   ]
   const batcher = createLogBatcher((lines) => send('game:log', lines))
@@ -293,6 +296,7 @@ if (!app.requestSingleInstanceLock()) {
     openMainWindow(container)
     deepLinks.onReady()
     void updateService.start()
+    void c.servers.refresh()
     void container.controller
       .adoptRunning()
       .then((adopted) => (adopted ? undefined : container?.controller.refresh()))

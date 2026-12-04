@@ -32,7 +32,9 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       stop: () => call('game:stop'),
       retry: () => call('game:retry'),
       refresh: () => call('game:refresh'),
+      playServer: (serverId) => call('game:playServer', { serverId }),
     },
+    servers: { state: () => call('servers:state'), refresh: () => call('servers:refresh') },
     java: { detect: () => call('java:detect'), validate: (path) => call('java:validate', { path }) },
     dialog: { pickJava: () => call('dialog:pickJava'), pickGameDir: () => call('dialog:pickGameDir') },
     shell: { openGameDir: () => call('shell:openGameDir'), openLogsDir: () => call('shell:openLogsDir') },
@@ -46,6 +48,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       gameLog: (cb) => subscribe('game:log', cb),
       sessionChanged: (cb) => subscribe('session:changed', cb),
       updateState: (cb) => subscribe('update:state', cb),
+      serversState: (cb) => subscribe('servers:state', cb),
     },
   }
 }

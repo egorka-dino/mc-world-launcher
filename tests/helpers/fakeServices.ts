@@ -99,11 +99,13 @@ export class FakeHandle implements GameProcessHandle {
 export class FakeLaunch implements LaunchService {
   handle = new FakeHandle()
   startCalls = 0
+  requests: Parameters<LaunchService['start']>[0][] = []
   failStart: Error | undefined
   private running = false
   isRunning() { return this.running }
-  async start() {
+  async start(req: Parameters<LaunchService['start']>[0]) {
     this.startCalls++
+    this.requests.push(req)
     if (this.failStart) throw this.failStart
     this.running = true
     this.handle.onExit(() => { this.running = false })

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { PublicError } from './errors'
 import type { JavaProbe } from './java'
 import type { GameState } from './lifecycle'
+import type { ServerListState } from './servers'
 import type { SessionSummary } from './session'
 import type { Settings, SettingsPatch } from './settings'
 import type { UpdateState } from './update'
@@ -34,6 +35,9 @@ export const INVOKE_CHANNELS = [
   'game:stop',
   'game:retry',
   'game:refresh',
+  'game:playServer',
+  'servers:state',
+  'servers:refresh',
   'java:detect',
   'java:validate',
   'dialog:pickJava',
@@ -49,7 +53,7 @@ export const INVOKE_CHANNELS = [
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
 
 /** Push channels (main → renderer). */
-export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed', 'update:state'] as const
+export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed', 'update:state', 'servers:state'] as const
 export type PushChannel = (typeof PUSH_CHANNELS)[number]
 
 export const MAX_LOG_LINES = 2000
@@ -59,6 +63,7 @@ export const ipcPayloadSchemas = {
   'settings:update': settingsPatchSchema,
   'session:setNickname': z.object({ nickname: usernameSchema }).strict(),
   'versions:list': z.object({ includeUnverified: z.boolean() }).strict(),
+  'game:playServer': z.object({ serverId: z.string().min(1).max(128) }).strict(),
   'java:validate': z.object({ path: absolutePathSchema }).strict(),
   'diag:recentLog': z
     .object({
@@ -103,6 +108,13 @@ export interface LauncherBridge {
     retry(): Promise<IpcResult<void>>
     /** Re-run the install check (also dismisses an error banner). */
     refresh(): Promise<IpcResult<void>>
+    /** "Играть на сервере": like `primary()`, and the game connects to this MC-World server as soon as it starts. */
+    playServer(serverId: string): Promise<IpcResult<void>>
+  }
+  servers: {
+    state(): Promise<IpcResult<ServerListState>>
+    /** Fetch the list from the site now; resolves with the new state (failure is `failed: true`, not an error). */
+    refresh(): Promise<IpcResult<ServerListState>>
   }
   java: {
     detect(): Promise<IpcResult<JavaProbe[]>>
@@ -134,6 +146,7 @@ export interface LauncherBridge {
     gameLog(cb: (lines: string[]) => void): Unsubscribe
     sessionChanged(cb: (session: SessionSummary) => void): Unsubscribe
     updateState(cb: (state: UpdateState) => void): Unsubscribe
+    serversState(cb: (state: ServerListState) => void): Unsubscribe
   }
 }
 

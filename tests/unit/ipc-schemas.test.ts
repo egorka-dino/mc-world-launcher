@@ -7,6 +7,7 @@ const valid: Record<IpcPayloadChannel, unknown> = {
   'settings:update': { memoryMb: 4096 },
   'session:setNickname': { nickname: 'Steve' },
   'versions:list': { includeUnverified: false },
+  'game:playServer': { serverId: 'srv-1' },
   'java:validate': { path: '/Library/Java/bin/java' },
   'diag:recentLog': { lines: 100 },
 }

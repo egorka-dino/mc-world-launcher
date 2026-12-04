@@ -1,0 +1,134 @@
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { GameState } from '@shared/lifecycle'
+import { EMPTY_SERVER_LIST_STATE } from '@shared/servers'
+import type { ServerListState } from '@shared/servers'
+import { ServersPanel } from '@renderer/components/ServersPanel'
+import { createFakeBridge } from '@renderer/dev/fakeBridge'
+import PlayScreen from '@renderer/screens/PlayScreen'
+
+afterEach(cleanup)
+
+const list: ServerListState = {
+  servers: [
+    { id: 'survival', name: 'MC World: Выживание', address: 'play.mc-world.example', port: null, version: '26.3', status: 'online', players: { online: 3, max: 20 } },
+    { id: 'creative', name: 'Креатив', address: 'creative.mc-world.example', port: 25570, version: '1.21.1', status: 'starting', players: null },
+    { id: 'mini', name: 'Мини-игры', address: 'mini.mc-world.example', port: null, version: null, status: 'offline', players: null },
+  ],
+  source: 'network',
+  fetchedAt: 1,
+  loading: false,
+  failed: false,
+}
+
+function panel(state: ServerListState | undefined, over: Partial<Parameters<typeof ServersPanel>[0]> = {}) {
+  const props = { state, gameVersion: '26.3', versions: ['26.3', '1.21.1'], disabled: false, onRefresh: vi.fn(), onPlay: vi.fn(), onVersion: vi.fn(), ...over }
+  render(<ServersPanel {...props} />)
+  return props
+}
+
+describe('ServersPanel', () => {
+  it('lists each server with its status, players and a play button that names the server', async () => {
+    const user = userEvent.setup()
+    const props = panel(list)
+    const region = screen.getByRole('region', { name: 'Серверы MC World' })
+    const rows = within(region).getAllByRole('listitem')
+    expect(rows).toHaveLength(3)
+    expect(rows[0]!.textContent).toContain('Работает')
+    expect(rows[0]!.textContent).toContain('3 из 20 игроков')
+    expect(rows[1]!.textContent).toContain('Запускается')
+    expect(rows[2]!.textContent).toContain('Выключен')
+    await user.click(screen.getByRole('button', { name: 'Играть на сервере MC World: Выживание' }))
+    expect(props.onPlay).toHaveBeenCalledExactlyOnceWith(list.servers[0])
+  })
+
+  it('an offline server cannot be joined; a busy game disables every join', () => {
+    panel(list)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Играть на сервере Мини-игры' }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Играть на сервере Креатив' }).disabled).toBe(false)
+    cleanup()
+    panel(list, { disabled: true })
+    for (const b of screen.getAllByRole<HTMLButtonElement>('button', { name: /^Играть на сервере/ })) expect(b.disabled).toBe(true)
+  })
+
+  it('warns when the server runs another version and offers to switch to it', async () => {
+    const user = userEvent.setup()
+    const props = panel(list)
+    expect(screen.getByText(/Сервер на версии 1\.21\.1, а у тебя 26\.3/)).toBeTruthy()
+    expect(screen.queryByText(/Сервер на версии 26\.3/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Выбрать 1.21.1' }))
+    expect(props.onVersion).toHaveBeenCalledExactlyOnceWith('1.21.1')
+  })
+
+  it('no switch link for a version the launcher does not offer', () => {
+    panel(list, { versions: ['26.3'] })
+    expect(screen.getByText(/Сервер на версии 1\.21\.1/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Выбрать 1.21.1' })).toBeNull()
+  })
+
+  it('loading, failed without a saved list (with retry), saved list after a failure, empty list', async () => {
+    const user = userEvent.setup()
+    panel({ ...EMPTY_SERVER_LIST_STATE, loading: true })
+    expect(screen.getByText('Загружаем серверы…')).toBeTruthy()
+    cleanup()
+    const failed = panel({ ...EMPTY_SERVER_LIST_STATE, failed: true })
+    expect(screen.getByText('Не получилось загрузить серверы. Проверь интернет.')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Повторить' }))
+    expect(failed.onRefresh).toHaveBeenCalledTimes(1)
+    cleanup()
+    panel({ ...list, source: 'cache', failed: true })
+    expect(screen.getByText('Нет связи с сайтом. Показываем сохранённый список.')).toBeTruthy()
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    cleanup()
+    panel({ ...list, servers: [] })
+    expect(screen.getByText('Сейчас серверов нет. Загляни позже!')).toBeTruthy()
+  })
+
+  it('the refresh button calls refresh and is disabled while loading', async () => {
+    const user = userEvent.setup()
+    const props = panel(list)
+    await user.click(screen.getByRole('button', { name: 'Обновить список серверов' }))
+    expect(props.onRefresh).toHaveBeenCalledTimes(1)
+    cleanup()
+    panel({ ...list, loading: true })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Обновить список серверов' }).disabled).toBe(true)
+  })
+})
+
+describe('PlayScreen with servers', () => {
+  function screenWith(game: GameState, over: Record<string, unknown> = {}) {
+    const { bridge } = createFakeBridge(game.kind === 'idle' ? game : { kind: 'idle', install: 'installed' })
+    const playServer = vi.spyOn(bridge.game, 'playServer')
+    const onNeedNickname = vi.fn()
+    render(
+      <PlayScreen
+        bridge={bridge} game={game} gameError={undefined} lastInstall="installed"
+        session={{ nickname: 'Steve', uuid: 'u' }} settings={undefined} versions={undefined} versionsError={undefined}
+        updateSettings={bridge.settings.update} saveNickname={bridge.session.setNickname} refreshVersions={vi.fn()}
+        onOpenLogs={vi.fn()} onSettings={vi.fn()} onNeedNickname={onNeedNickname} servers={list} refreshServers={vi.fn()} {...over}
+      />,
+    )
+    return { playServer, onNeedNickname }
+  }
+
+  it('"Играть на сервере" starts the game into that server', async () => {
+    const user = userEvent.setup()
+    const { playServer } = screenWith({ kind: 'idle', install: 'installed' })
+    await user.click(screen.getByRole('button', { name: 'Играть на сервере Креатив' }))
+    expect(playServer).toHaveBeenCalledExactlyOnceWith('creative')
+  })
+
+  it('without a nickname it asks for one and remembers the server', async () => {
+    const user = userEvent.setup()
+    const { playServer, onNeedNickname } = screenWith({ kind: 'idle', install: 'installed' }, { session: { nickname: '', uuid: null } })
+    await user.click(screen.getByRole('button', { name: 'Играть на сервере Креатив' }))
+    expect(playServer).not.toHaveBeenCalled()
+    expect(onNeedNickname).toHaveBeenCalledExactlyOnceWith('', 'creative')
+  })
+
+  it('server joins are disabled while the game runs', () => {
+    screenWith({ kind: 'running', pid: 1, startedAt: Date.now() })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Играть на сервере Креатив' }).disabled).toBe(true)
+  })
+})

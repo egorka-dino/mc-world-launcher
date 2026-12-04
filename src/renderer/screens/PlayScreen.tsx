@@ -3,6 +3,7 @@ import { publicError } from '@shared/errors'
 import type { ErrorCode, PublicError } from '@shared/errors'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { GameState, InstallStatus } from '@shared/lifecycle'
+import type { LauncherServer, ServerListState } from '@shared/servers'
 import type { SessionSummary } from '@shared/session'
 import type { UpdateState } from '@shared/update'
 import { usernameSchema } from '@shared/settings'
@@ -14,6 +15,7 @@ import { ErrorBanner } from '../components/ErrorBanner'
 import { Hero } from '../components/Hero'
 import { OfflineBanner } from '../components/OfflineBanner'
 import { PlayBar } from '../components/PlayBar'
+import { ServersPanel } from '../components/ServersPanel'
 import { UpdateBanner, updateBannerState } from '../components/UpdateBanner'
 
 interface PlayScreenProps {
@@ -29,8 +31,12 @@ interface PlayScreenProps {
   saveNickname(name: string): Promise<IpcResult<SessionSummary>>
   refreshVersions(): void
   onSettings(): void
-  onNeedNickname(draft: string): void
+  /** `serverId`: the nickname was asked for by "Играть на сервере"; the dialog then joins that server. */
+  onNeedNickname(draft: string, serverId?: string): void
   onOpenLogs(): void
+  /** MC-World servers (item #61). */
+  servers?: ServerListState | undefined
+  refreshServers?(): void
   /** Launcher update (v0.2); the banner shows only for a ready or manual update and only when nothing more urgent is shown. */
   update?: UpdateState | undefined
   updateDismissed?: boolean
@@ -65,6 +71,8 @@ export default function PlayScreen({
   update,
   updateDismissed = false,
   onDismissUpdate,
+  servers,
+  refreshServers,
 }: PlayScreenProps) {
   const savedName = session?.nickname ?? ''
   const [edit, setEdit] = useState({ from: savedName, value: savedName, touched: false })
@@ -125,7 +133,7 @@ export default function PlayScreen({
     return result
   }
 
-  async function perform(action: () => Promise<IpcResult<unknown>>, lock = true) {
+  async function perform(action: () => Promise<IpcResult<unknown>>, lock = true, serverId?: string) {
     if (lock && operation.current) return
     if (lock) {
       operation.current = true
@@ -135,7 +143,7 @@ export default function PlayScreen({
     try {
       const result = await invoke(action)
       if (!result.ok) {
-        if (nicknameErrors.has(result.error.code)) onNeedNickname(draft)
+        if (nicknameErrors.has(result.error.code)) onNeedNickname(draft, serverId)
         else setLocalError(result.error)
       }
     } finally {
@@ -164,6 +172,23 @@ export default function PlayScreen({
       if (!saved.ok) return saved
       return state?.kind === 'error' ? bridge.game.retry() : bridge.game.primary()
     })
+  }
+
+  function playServer(server: LauncherServer) {
+    if (!valid) {
+      setEdit({ from: savedName, value: draft, touched: true })
+      onNeedNickname(draft, server.id)
+      return
+    }
+    return perform(
+      async () => {
+        const saved = await persistNickname()
+        if (!saved.ok) return saved
+        return bridge.game.playServer(server.id)
+      },
+      true,
+      server.id,
+    )
   }
 
   function recover() {
@@ -199,7 +224,17 @@ export default function PlayScreen({
 
   return (
     <main className="flex min-h-0 flex-1 flex-col">
-      <Hero />
+      <Hero>
+        <ServersPanel
+          state={servers}
+          gameVersion={selected}
+          versions={emptyManifest ? [] : (versions?.items.map((item) => item.id) ?? [])}
+          disabled={pending || !(state?.kind === 'idle' || state?.kind === 'error')}
+          onRefresh={() => refreshServers?.()}
+          onPlay={(server) => void playServer(server)}
+          onVersion={changeVersion}
+        />
+      </Hero>
       <PlayBar
         game={state}
         install={install}

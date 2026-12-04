@@ -8,6 +8,8 @@ import { FileValidationCache } from '@adapters/xmcl/validationCache'
 import { XmclJavaRuntime, managedJavaPath } from '@adapters/xmcl/javaRuntime'
 import { XmclGameLauncher } from '@adapters/xmcl/launcher'
 import { FileRunningGameRegistry, adoptGameProcess, inspectProcess } from '@adapters/xmcl/runningGame'
+import { FileServersDat } from '@adapters/minecraft/serversDat'
+import { FileServerListCache, HttpServerListSource } from '@adapters/servers/serverList'
 import { FileManifestCache, HttpVersionManifestSource, createJavaRequirementFetcher } from '@adapters/xmcl/versionManifest'
 import { GameControllerImpl } from '@core/GameController'
 import type { KeyValueStore, Logger, SystemInfo } from '@core/ports'
@@ -18,9 +20,10 @@ import { JavaServiceImpl } from '@core/services/JavaService'
 import { LaunchServiceImpl } from '@core/services/LaunchService'
 import { ProfileServiceImpl } from '@core/services/ProfileService'
 import { SessionServiceImpl } from '@core/services/SessionService'
+import { ServerServiceImpl } from '@core/services/ServerService'
 import { SettingsServiceImpl } from '@core/services/SettingsService'
 import { VersionServiceImpl } from '@core/services/VersionService'
-import type { DiagnosticsService, SessionService, SettingsService, VersionService, JavaService } from '@core/services/types'
+import type { DiagnosticsService, ServerService, SessionService, SettingsService, VersionService, JavaService } from '@core/services/types'
 import { LauncherError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo } from '@shared/ipc'
@@ -39,6 +42,8 @@ export interface ContainerInput {
   fakeError?: ErrorCode | undefined
   /** Current state of the launcher self-update, for the diagnostics report (the service is built after the container). */
   updateState?: (() => UpdateState) | undefined
+  /** Where the MC-World server list comes from (the site's API unless a local test build overrides it). */
+  serversUrl?: string | undefined
 }
 
 export interface Container {
@@ -50,6 +55,7 @@ export interface Container {
   session: SessionService
   versions: VersionService
   java: JavaService
+  servers: ServerService
   diagnostics: DiagnosticsService
   controller: GameControllerImpl
   /** Call with a path that came out of the native file dialog (and nothing else). */
@@ -120,6 +126,15 @@ export function createContainer(input: ContainerInput): Container {
     clock,
   })
 
+  const servers = new ServerServiceImpl({
+    source: new HttpServerListSource(input.serversUrl),
+    cache: new FileServerListCache(join(paths.cacheDir, 'servers.json')),
+    file: new FileServersDat(),
+    store: input.store,
+    clock,
+    logger,
+  })
+
   const diagnostics = new DiagnosticsServiceImpl({
     paths: { logsDir: paths.logsDir, launcherLog: paths.launcherLog },
     redact,
@@ -148,7 +163,21 @@ export function createContainer(input: ContainerInput): Container {
     },
   })
 
-  const controller = new GameControllerImpl({ settings, installation, java, launch, session, diagnostics, logger, clock, fakeError: input.fakeError, redact, recover: () => launch.recover() })
+  const controller = new GameControllerImpl({
+    settings,
+    installation,
+    java,
+    launch,
+    session,
+    diagnostics,
+    logger,
+    clock,
+    fakeError: input.fakeError,
+    redact,
+    recover: () => launch.recover(),
+    // The game folder is re-checked (guardedSettings) before servers.dat in it is written.
+    servers: { find: (id) => servers.find(id), syncGameDir: () => servers.syncGameDir(guardedSettings.get().gameDir) },
+  })
   return {
     paths,
     logger,
@@ -158,6 +187,7 @@ export function createContainer(input: ContainerInput): Container {
     session,
     versions,
     java,
+    servers,
     diagnostics,
     controller,
     approveJava: (path) => approvedJava.approve(path),

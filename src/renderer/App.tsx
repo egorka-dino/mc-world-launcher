@@ -9,7 +9,7 @@ import { LogDrawer } from './components/LogDrawer'
 import type { LogSource } from './components/LogDrawer'
 import { NicknameDialog } from './components/NicknameDialog'
 import { TopBar } from './components/TopBar'
-import { useAppInfo, useGameState, useSession, useSettings, useUpdateState, useVersions } from './hooks/useLauncher'
+import { useAppInfo, useGameState, useServers, useSession, useSettings, useUpdateState, useVersions } from './hooks/useLauncher'
 import { t } from './i18n/t'
 import PlayScreen from './screens/PlayScreen'
 import SettingsScreen from './screens/SettingsScreen'
@@ -33,11 +33,12 @@ function Launcher({
   const { appInfo, appError } = useAppInfo(bridge)
   const mac = (appInfo?.platform ?? (preview ? 'darwin' : undefined)) === 'darwin'
   const update = useUpdateState(bridge)
+  const { servers, refreshServers } = useServers(bridge)
   // The X on the ready banner hides it until the next start (the update still installs on quit).
   const [updateDismissed, setUpdateDismissed] = useState(false)
   const { versions, versionsError } = useVersions(bridge, settings?.showUnverified ?? false, versionRevision)
 
-  const [nickname, setNickname] = useState<{ draft: string; play: boolean }>()
+  const [nickname, setNickname] = useState<{ draft: string; play: boolean; serverId?: string | undefined }>()
   const [playFailure, setPlayFailure] = useState<{ game: GameState | undefined; error: PublicError }>()
   const playState =
     playFailure && playFailure.game === game && game?.kind !== 'error'
@@ -86,7 +87,9 @@ function Launcher({
           updateSettings={updateSettings}
           refreshVersions={refreshVersions}
           onSettings={openSettings}
-          onNeedNickname={(draft) => setNickname({ draft, play: true })}
+          onNeedNickname={(draft, serverId) => setNickname({ draft, play: true, serverId })}
+          servers={servers}
+          refreshServers={() => void refreshServers()}
           onOpenLogs={() => setLogs('launcher')}
           update={update}
           updateDismissed={updateDismissed}
@@ -111,6 +114,7 @@ function Launcher({
         <NicknameDialog
           initialName={nickname.draft}
           play={nickname.play}
+          serverId={nickname.serverId}
           bridge={bridge}
           saveNickname={saveNickname}
           onDismiss={() => setNickname(undefined)}
