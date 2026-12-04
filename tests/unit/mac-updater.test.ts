@@ -16,7 +16,9 @@ const EXEC = '/Applications/MC World Launcher.app/Contents/MacOS/MC World Launch
 const BUNDLE = '/Applications/MC World Launcher.app'
 const signal = () => new AbortController().signal
 
-describe('bundleOf / inPlaceBlocker', () => {
+const describeMac = describe.skipIf(process.platform === 'win32')
+
+describeMac('bundleOf / inPlaceBlocker', () => {
   const ok = async () => true
   it('derives the bundle from <bundle>.app/Contents/MacOS/<executable> only', () => {
     expect(bundleOf(EXEC)).toBe(BUNDLE)
@@ -131,7 +133,7 @@ function make(opts: Opts = {}) {
   return { opts, updater: new MacZipUpdater(deps), deps, userData, calls, spawned, updates: join(userData, 'updates') }
 }
 
-describe('MacZipUpdater.canUpdateInPlace', () => {
+describeMac('MacZipUpdater.canUpdateInPlace', () => {
   it('true for the real launcher bundle, in a writable place', async () => {
     expect(await make().updater.canUpdateInPlace()).toBe(true)
   })
@@ -149,7 +151,7 @@ describe('MacZipUpdater.canUpdateInPlace', () => {
   })
 })
 
-describe('MacZipUpdater.download', () => {
+describeMac('MacZipUpdater.download', () => {
   it('downloads, verifies size and SHA-512, inspects, extracts with ditto and checks the bundle', async () => {
     const t = make()
     const progress: number[] = []
@@ -250,7 +252,7 @@ describe('MacZipUpdater.download', () => {
   })
 })
 
-describe('MacZipUpdater.apply', () => {
+describeMac('MacZipUpdater.apply', () => {
   const staged = async (t: ReturnType<typeof make>) => t.updater.download(entry(), () => undefined, signal())
 
   it('re-checks, takes the lock, writes the marker, copies the script and starts the helper with fixed arguments', async () => {
@@ -320,7 +322,7 @@ describe('MacZipUpdater.apply', () => {
   })
 })
 
-describe('MacZipUpdater.startup / confirmHealthy', () => {
+describeMac('MacZipUpdater.startup / confirmHealthy', () => {
   const pending = { txid: 'tx-1', from: '0.2.0', to: '0.2.1', bundle: BUNDLE }
   const withMarker = (t: ReturnType<typeof make>, marker: object) => {
     mkdirSync(t.updates, { recursive: true })

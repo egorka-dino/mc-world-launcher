@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { LauncherError } from '@shared/errors'
 import { rawVersionEntrySchema } from '@shared/versions'
@@ -42,6 +42,8 @@ export class HttpVersionManifestSource implements VersionManifestSource {
 
 /** `cache/version_manifest_v2.json` holding `{ fetchedAt, manifest }`; written atomically. */
 export class FileManifestCache implements ManifestCache {
+  private pendingWrite = Promise.resolve()
+
   constructor(private readonly file: string) {}
 
   async read(): Promise<CachedManifest | undefined> {
@@ -54,12 +56,23 @@ export class FileManifestCache implements ManifestCache {
     }
   }
 
-  async write(entry: CachedManifest): Promise<void> {
+  write(entry: CachedManifest): Promise<void> {
+    // Windows can reject concurrent replacements of the same destination.
+    const write = this.pendingWrite.then(() => this.replace(entry))
+    this.pendingWrite = write.catch(() => undefined)
+    return write
+  }
+
+  private async replace(entry: CachedManifest): Promise<void> {
     await mkdir(dirname(this.file), { recursive: true })
     // Unique per write: two writers must never share a temp file (one would rename it away from under the other).
     const tmp = `${this.file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-    await writeFile(tmp, JSON.stringify(entry))
-    await rename(tmp, this.file)
+    try {
+      await writeFile(tmp, JSON.stringify(entry))
+      await rename(tmp, this.file)
+    } finally {
+      await rm(tmp, { force: true }).catch(() => undefined)
+    }
   }
 }
 

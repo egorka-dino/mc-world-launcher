@@ -37,7 +37,7 @@ describe('game folder is checked on every use, not only when saved (review findi
     await c.controller.refresh()
     await c.controller.settled()
     expect(c.controller.state().kind).not.toBe('error')
-    symlinkSync(join(home, 'Library', 'Application Support', 'minecraft'), join(game, 'versions'))
+    symlinkSync(join(home, 'Library', 'Application Support', 'minecraft'), join(game, 'versions'), process.platform === 'win32' ? 'junction' : 'dir')
     await c.controller.refresh()
     await c.controller.settled()
     expect(c.controller.state()).toMatchObject({ kind: 'error', error: { code: 'GAME_DIR_FORBIDDEN' } })

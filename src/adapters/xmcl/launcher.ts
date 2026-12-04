@@ -10,7 +10,7 @@ export const LAUNCHER_NAME = 'mc-world-launcher'
 export const LAUNCHER_BRAND = 'MC World'
 
 /** Pure: the XMCL launch options for a request (ARCHITECTURE §6.5). */
-export function buildLaunchOptions(req: LaunchRequest): LaunchOption {
+export function buildLaunchOptions(req: LaunchRequest, platform = process.platform): LaunchOption {
   return {
     gamePath: req.gameDir,
     resourcePath: req.gameDir,
@@ -23,7 +23,8 @@ export function buildLaunchOptions(req: LaunchRequest): LaunchOption {
     userType: req.session.userType,
     launcherName: LAUNCHER_NAME,
     launcherBrand: LAUNCHER_BRAND,
-    extraExecOption: { detached: false },
+    // On Windows a non-detached child belongs to a job that ends when the launcher exits.
+    extraExecOption: { detached: platform === 'win32', windowsHide: true },
   }
 }
 

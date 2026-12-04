@@ -9,7 +9,7 @@ import { errorCodeSchema } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { INVOKE_CHANNELS } from '@shared/ipc'
 import { DOWNLOAD_PAGE_URL } from '@shared/release'
-import { createDeepLinkHandler } from './deepLink'
+import { createDeepLinkHandler, parseDeepLink } from './deepLink'
 import { createContainer } from './container'
 import type { Container } from './container'
 import { createIpcHandlers, isTrustedSender } from './ipc'
@@ -24,6 +24,7 @@ import { attachWindowPrefs, restoreBounds } from './windowPrefs'
 
 // Must run before app.getPath('userData') is read anywhere (ARCHITECTURE §7).
 app.setName('MC World Launcher')
+if (process.platform === 'win32') app.setAppUserModelId('fun.egorka.mcworld.launcher')
 // Local update test builds only (`--mode e2e`): an isolated data folder and a DevTools port; both are removed from releases.
 const e2e = e2eOverrides(process.env)
 if (e2e.userDataDir) app.setPath('userData', e2e.userDataDir)
@@ -146,7 +147,11 @@ function registerIpc(c: Container, update: UpdateService): void {
     approveJava: c.approveJava,
     platform: {
       async pickJava() {
-        const opts = { title: 'Java', properties: ['openFile' as const] }
+        const opts = {
+          title: 'Java',
+          properties: ['openFile' as const],
+          ...(process.platform === 'win32' ? { filters: [{ name: 'Java', extensions: ['exe'] }] } : {}),
+        }
         const r = await (mainWindow ? dialog.showOpenDialog(mainWindow, opts) : dialog.showOpenDialog(opts))
         return r.canceled ? null : (r.filePaths[0] ?? null)
       },
@@ -228,14 +233,20 @@ app.on('open-url', (event, url) => {
   deepLinks.onUrl(url)
 })
 
+function handleDeepLinkArgs(argv: string[]): boolean {
+  const url = argv.find(parseDeepLink)
+  if (!url) return false
+  deepLinks.onUrl(url)
+  return true
+}
+
 if (!app.requestSingleInstanceLock()) {
   // First layer of duplicate-launch prevention: the running instance handles it.
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    if (!mainWindow) return
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.focus()
+  if (process.platform === 'win32') handleDeepLinkArgs(process.argv)
+  app.on('second-instance', (_event, argv) => {
+    if (!handleDeepLinkArgs(argv)) revealMainWindow()
   })
   app.on('window-all-closed', () => app.quit())
   // A downloaded update is installed when the launcher quits (no relaunch). One controlled path: pause the quit once, let the

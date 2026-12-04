@@ -31,6 +31,7 @@ function Launcher({
   const { game, gameError, lastInstall } = useGameState(bridge)
   const { session, saveNickname } = useSession(bridge)
   const { appInfo, appError } = useAppInfo(bridge)
+  const mac = (appInfo?.platform ?? (preview ? 'darwin' : undefined)) === 'darwin'
   const update = useUpdateState(bridge)
   // The X on the ready banner hides it until the next start (the update still installs on quit).
   const [updateDismissed, setUpdateDismissed] = useState(false)
@@ -48,7 +49,7 @@ function Launcher({
 
   useEffect(() => {
     function shortcuts(event: KeyboardEvent) {
-      if (event.defaultPrevented || !event.metaKey || nickname) return
+      if (event.defaultPrevented || !(mac ? event.metaKey : event.ctrlKey) || nickname) return
       if (event.key.toLowerCase() === 'l') {
         event.preventDefault()
         toggleLogs()
@@ -59,7 +60,7 @@ function Launcher({
     }
     window.addEventListener('keydown', shortcuts)
     return () => window.removeEventListener('keydown', shortcuts)
-  }, [logs, nickname, openSettings, toggleLogs])
+  }, [logs, mac, nickname, openSettings, toggleLogs])
 
   return (
     <>
@@ -69,6 +70,7 @@ function Launcher({
         onSettings={openSettings}
         onLogs={toggleLogs}
         preview={preview}
+        mac={mac}
       />
       {screen === 'play' ? (
         <PlayScreen

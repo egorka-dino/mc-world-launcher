@@ -159,7 +159,7 @@ export const errorsRu = {
   ],
   JAVA_INVALID: [
     'Этот файл не похож на Java',
-    'Выбери файл java (обычно …/Contents/Home/bin/java) или включи «Автоматически».',
+    'Выбери файл bin/java.exe на Windows или bin/java на macOS либо включи «Автоматически».',
     'Открыть настройки',
   ],
   JAVA_WRONG_VERSION: [

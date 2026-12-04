@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { javaMajor, managedJavaPath, mojangPlatformKey, normalizeArch, parseJavaProbeOutput } from '../../src/adapters/xmcl/javaRuntime'
 import { JavaServiceImpl, selectJava } from '../../src/core/services/JavaService'
@@ -54,8 +55,9 @@ describe('probe parsing and helpers', () => {
     expect(() => mojangPlatformKey('freebsd', 'x64')).toThrow(LauncherError)
   })
   it('knows the java path inside a managed runtime', () => {
-    expect(managedJavaPath('/r/java-runtime-delta', 'darwin')).toBe('/r/java-runtime-delta/jre.bundle/Contents/Home/bin/java')
-    expect(managedJavaPath('/r/x', 'linux')).toBe('/r/x/bin/java')
+    expect(managedJavaPath(join('/r', 'java-runtime-delta'), 'darwin')).toBe(join('/r', 'java-runtime-delta', 'jre.bundle', 'Contents', 'Home', 'bin', 'java'))
+    expect(managedJavaPath(join('/r', 'x'), 'linux')).toBe(join('/r', 'x', 'bin', 'java'))
+    expect(managedJavaPath(join('/r', 'x'), 'win32')).toBe(join('/r', 'x', 'bin', 'java.exe'))
   })
 })
 
@@ -68,7 +70,7 @@ describe('JavaService (fake runtime)', () => {
     const probes = { ...opts.probes }
     const install = vi.fn(async (_c: string, dest: string) => {
       if (opts.installError) throw opts.installError
-      const p = `${dest}/jre.bundle/Contents/Home/bin/java`
+      const p = managedJavaPath(dest, 'darwin')
       probes[p] = { path: p, version: '21.0.13.1', major: 21, arch: 'arm64' }
       return p
     })
@@ -82,7 +84,7 @@ describe('JavaService (fake runtime)', () => {
       installer: { javaRequirement: async () => null },
       ...(opts.fetchRequirement ? { fetchRequirement: opts.fetchRequirement } : {}),
       isApprovedCustom: (path) => opts.approved === undefined || opts.approved === 'all' || opts.approved.includes(path),
-      managedJavaPath: (d) => `${d}/jre.bundle/Contents/Home/bin/java`,
+      managedJavaPath: (d) => managedJavaPath(d, 'darwin'),
     })
     return { svc, install, probeSpy }
   }
@@ -98,7 +100,7 @@ describe('JavaService (fake runtime)', () => {
     const { svc, install } = make()
     expect(await svc.resolve('1.21.1')).toEqual({ missing: REQ })
     const j1 = await svc.ensure('1.21.1', () => undefined, new AbortController().signal)
-    expect(j1).toMatchObject({ source: 'managed', major: 21, path: '/rt/java-runtime-delta/jre.bundle/Contents/Home/bin/java' })
+    expect(j1).toMatchObject({ source: 'managed', major: 21, path: managedJavaPath(join('/rt', REQ.component), 'darwin') })
     expect(install).toHaveBeenCalledTimes(1)
     // a second ensure finds the managed runtime and does not download again
     await svc.ensure('1.21.1', () => undefined, new AbortController().signal)
@@ -156,7 +158,7 @@ describe('JavaService (fake runtime)', () => {
   })
 
   it('detect() lists the managed runtime first once it is installed', async () => {
-    const managedPath = '/rt/java-runtime-delta/jre.bundle/Contents/Home/bin/java'
+    const managedPath = managedJavaPath(join('/rt', REQ.component), 'darwin')
     const none = make({ scan: [p('/sys/java21', 21)] })
     expect((await none.svc.detect()).map((x) => x.path)).toEqual(['/sys/java21'])
     const withManaged = make({ scan: [p('/sys/java21', 21), p(managedPath, 21)], probes: { [managedPath]: p(managedPath, 21) } })

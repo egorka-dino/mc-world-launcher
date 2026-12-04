@@ -1,7 +1,6 @@
 /**
  * Links of the form `mcworld-launcher://...` only open or focus the launcher (v0.2, D7): a web page must not start a
- * game or change settings, so nothing in the link is read beyond its scheme. Platform-free: the registration of the
- * scheme itself is `CFBundleURLTypes` in Info.plist (electron-builder `protocols`).
+ * game or change settings, so nothing in the link is read beyond its scheme.
  */
 export const SCHEME = 'mcworld-launcher'
 

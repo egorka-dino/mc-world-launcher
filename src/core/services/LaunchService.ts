@@ -11,7 +11,7 @@ export interface RunningGameRecord {
   versionId: string
   javaPath: string
   gameDir: string
-  /** `ps lstart` of the process: together with the command it tells the game from an unrelated process that reuses the pid. */
+  /** OS process creation time, used with the command line to identify the game after a restart. */
   processStart: string
 }
 
@@ -22,6 +22,13 @@ export interface RunningGameRegistry {
 }
 
 export type ProcessInspector = (pid: number) => Promise<{ started: string; command: string } | null>
+
+function commandIncludesPath(command: string, path: string): boolean {
+  if (!/^(?:[a-z]:[\\/]|\\\\)/i.test(path)) return command.includes(path)
+  // XMCL can change Windows path separators when constructing the Java arguments.
+  const normalize = (value: string): string => value.replaceAll('\\', '/').toLowerCase()
+  return normalize(command).includes(normalize(path))
+}
 
 export interface LaunchServiceDeps {
   launcher: GameProcessLauncher
@@ -95,9 +102,9 @@ export class LaunchServiceImpl implements LaunchService {
     const info = await inspect(record.pid).catch(() => null)
     const same =
       info !== null &&
-      info.command.includes(record.javaPath) &&
+      commandIncludesPath(info.command, record.javaPath) &&
       info.command.includes('--gameDir') &&
-      info.command.includes(record.gameDir) &&
+      commandIncludesPath(info.command, record.gameDir) &&
       (record.processStart === '' || info.started === record.processStart)
     if (!same) {
       registry.clear()

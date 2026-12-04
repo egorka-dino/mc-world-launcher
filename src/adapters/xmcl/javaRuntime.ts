@@ -16,7 +16,7 @@ import type { JavaRuntimeInstaller } from '@core/ports'
 
 export const PROBE_TIMEOUT_MS = 10_000
 
-/** Mojang's runtime platform keys (ARCHITECTURE §6.4). Windows/Linux entries exist for later ports. */
+/** Mojang's runtime platform keys (ARCHITECTURE §6.4). */
 export function mojangPlatformKey(platform: NodeJS.Platform, arch: string): string {
   if (platform === 'darwin') return arch === 'arm64' ? 'mac-os-arm64' : 'mac-os'
   if (platform === 'win32' && arch === 'x64') return 'windows-x64'
@@ -68,7 +68,7 @@ export function probeJava(javaPath: string, timeoutMs = PROBE_TIMEOUT_MS): Promi
       clearTimeout(timer)
       fn()
     }
-    const child = spawn(javaPath, ['-XshowSettings:properties', '-version'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(javaPath, ['-XshowSettings:properties', '-version'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
       done(() => reject(new LauncherError('JAVA_INVALID', { details: `${javaPath} did not answer within ${timeoutMs} ms` })))
