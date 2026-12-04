@@ -1,0 +1,82 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { GameState } from '@shared/lifecycle'
+import { defaultSettings } from '@shared/settings'
+import { createFakeBridge } from '@renderer/dev/fakeBridge'
+import SettingsScreen from '@renderer/screens/SettingsScreen'
+
+afterEach(cleanup)
+
+function show(totalMemoryMb: number, game: GameState = { kind: 'idle', install: 'installed' }) {
+  const { bridge } = createFakeBridge()
+  const updateSettings = vi.spyOn(bridge.settings, 'update')
+  const onBack = vi.fn()
+  const appInfo = { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb } as const
+  const settings = defaultSettings({ totalMemoryMb, gameDir: '/Users/Player/game' })
+  render(
+    <SettingsScreen
+      bridge={bridge}
+      game={game}
+      appInfo={appInfo}
+      appError={undefined}
+      settings={settings}
+      settingsError={undefined}
+      session={undefined}
+      onBack={onBack}
+      onEditNickname={vi.fn()}
+      updateSettings={bridge.settings.update}
+    />,
+  )
+  return { bridge, onBack, updateSettings }
+}
+
+it.each([
+  [8192, '6144'],
+  [32768, '16384'],
+])('honors the memory ceiling on a machine with %s MB', (total, max) => {
+  show(total)
+  const slider = screen.getByRole<HTMLInputElement>('slider', { name: 'Память для игры' })
+  expect(slider.max).toBe(max)
+  expect(slider.step).toBe('512')
+})
+
+it('saves half-GB arrow-key steps and a full GB for PageUp', async () => {
+  const { updateSettings } = show(8192)
+  const slider = screen.getByRole('slider')
+  fireEvent.keyDown(slider, { key: 'ArrowRight' })
+  fireEvent.change(slider, { target: { value: '2560' } })
+  expect(updateSettings).not.toHaveBeenCalled()
+  fireEvent.keyUp(slider, { key: 'ArrowRight' })
+  await waitFor(() => expect(updateSettings).toHaveBeenLastCalledWith({ memoryMb: 2560 }))
+  fireEvent.keyDown(slider, { key: 'PageUp' })
+  fireEvent.keyUp(slider, { key: 'PageUp' })
+  await waitFor(() => expect(updateSettings).toHaveBeenLastCalledWith({ memoryMb: 3072 }))
+})
+
+it('preserves an invalid custom Java path without saving it', async () => {
+  const { bridge, updateSettings } = show(8192)
+  const user = userEvent.setup()
+  vi.spyOn(bridge.dialog, 'pickJava').mockResolvedValue({ ok: true, value: '/jdk-17/bin/java' })
+  await user.click(screen.getByRole('radio', { name: 'Свой файл Java' }))
+  await user.click(screen.getByRole('button', { name: 'Выбрать…' }))
+  const error = await screen.findByRole('alert')
+  expect(error.textContent).toContain('Нужна Java 21, а выбрана Java 17')
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Свой файл Java' }).value).toBe(
+    '/jdk-17/bin/java',
+  )
+  expect(updateSettings).not.toHaveBeenCalled()
+})
+
+it('locks settings that affect the game while running and supports Esc to go back', async () => {
+  const { onBack } = show(8192, { kind: 'running', pid: 1, startedAt: Date.now() })
+  const user = userEvent.setup()
+  expect(screen.getByRole<HTMLInputElement>('slider').matches(':disabled')).toBe(true)
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Свой файл Java' }).matches(':disabled')).toBe(
+    true,
+  )
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Папка игры' }).disabled).toBe(true)
+  expect(screen.getByRole<HTMLInputElement>('switch').disabled).toBe(false)
+  await user.keyboard('{Escape}')
+  expect(onBack).toHaveBeenCalledOnce()
+})

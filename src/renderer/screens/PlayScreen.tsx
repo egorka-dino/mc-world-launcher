@@ -1,0 +1,231 @@
+import { useEffect, useRef, useState } from 'react'
+import { publicError } from '@shared/errors'
+import type { ErrorCode, PublicError } from '@shared/errors'
+import type { IpcResult, LauncherBridge } from '@shared/ipc'
+import type { GameState, InstallStatus } from '@shared/lifecycle'
+import type { SessionSummary } from '@shared/session'
+import { usernameSchema } from '@shared/settings'
+import type { Settings, SettingsPatch } from '@shared/settings'
+import { DEFAULT_VERSION } from '@shared/versions'
+import type { VersionList } from '@shared/versions'
+import { invoke } from '../bridge'
+import { ErrorBanner } from '../components/ErrorBanner'
+import { Hero } from '../components/Hero'
+import { OfflineBanner } from '../components/OfflineBanner'
+import { PlayBar } from '../components/PlayBar'
+
+interface PlayScreenProps {
+  bridge: LauncherBridge
+  settings: Settings | undefined
+  session: SessionSummary | undefined
+  game: GameState | undefined
+  gameError: ErrorCode | undefined
+  lastInstall: InstallStatus
+  versions: VersionList | undefined
+  versionsError: ErrorCode | undefined
+  updateSettings(patch: SettingsPatch): Promise<IpcResult<Settings>>
+  saveNickname(name: string): Promise<IpcResult<SessionSummary>>
+  refreshVersions(): void
+  onSettings(): void
+  onNeedNickname(draft: string): void
+  onOpenLogs(): void
+}
+
+const settingsErrors = new Set<ErrorCode>([
+  'PERMISSION_DENIED',
+  'JAVA_NOT_FOUND',
+  'JAVA_INVALID',
+  'JAVA_WRONG_VERSION',
+  'JAVA_WRONG_ARCH',
+])
+const nicknameErrors = new Set<ErrorCode>(['NICKNAME_REQUIRED', 'NICKNAME_INVALID'])
+const lastFocusRefresh = new WeakMap<LauncherBridge, number>()
+
+export default function PlayScreen({
+  bridge,
+  settings,
+  session,
+  game,
+  gameError,
+  lastInstall,
+  versions,
+  versionsError,
+  updateSettings,
+  saveNickname,
+  refreshVersions,
+  onSettings,
+  onNeedNickname,
+  onOpenLogs,
+}: PlayScreenProps) {
+  const savedName = session?.nickname ?? ''
+  const [edit, setEdit] = useState({ from: savedName, value: savedName, touched: false })
+  const draft = edit.from === savedName ? edit.value : savedName
+  const valid = usernameSchema.safeParse(draft).success
+  const invalid = edit.from === savedName && edit.touched && !valid
+  const [localError, setLocalError] = useState<PublicError>()
+  const [pending, setPending] = useState(false)
+  const operation = useRef(false)
+  const saving = useRef<{ name: string; promise: Promise<IpcResult<SessionSummary>> } | undefined>(undefined)
+
+  const emptyManifest = versionsError === 'MANIFEST_UNAVAILABLE'
+  const lifecycleError = game?.kind === 'error' ? game.error : undefined
+  const error =
+    localError ??
+    lifecycleError ??
+    (versionsError ? publicError(versionsError) : gameError ? publicError(gameError) : undefined)
+  const state =
+    game?.kind === 'idle' && emptyManifest && error
+      ? ({ kind: 'error', retry: 'check', error } as const)
+      : game
+  const selected = settings?.selectedVersion ?? DEFAULT_VERSION
+  const listedInstall = versions?.items.find((item) => item.id === selected)?.install ?? 'unknown'
+  const install =
+    game?.kind === 'idle' ? game.install : lastInstall === 'unknown' ? listedInstall : lastInstall
+  const cached = versions?.source === 'cache'
+  const canCheck = game?.kind === 'idle' || lifecycleError?.code === 'MANIFEST_UNAVAILABLE'
+
+  useEffect(() => {
+    function refreshOnFocus() {
+      if (
+        !(cached || emptyManifest) ||
+        !canCheck ||
+        Date.now() - (lastFocusRefresh.get(bridge) ?? 0) < 30_000
+      )
+        return
+      lastFocusRefresh.set(bridge, Date.now())
+      refreshVersions()
+      void invoke(bridge.game.refresh)
+    }
+    window.addEventListener('focus', refreshOnFocus)
+    return () => window.removeEventListener('focus', refreshOnFocus)
+  }, [bridge, cached, canCheck, emptyManifest, refreshVersions])
+
+  async function persistNickname() {
+    if (draft === savedName) return { ok: true as const, value: undefined }
+    if (saving.current?.name !== draft) {
+      const previous = saving.current?.promise
+      const promise = previous ? previous.then(() => saveNickname(draft)) : saveNickname(draft)
+      saving.current = { name: draft, promise }
+    }
+    const task = saving.current
+    const result = await task.promise
+    if (saving.current === task) {
+      saving.current = undefined
+      if (!result.ok) setLocalError(result.error)
+    }
+    return result
+  }
+
+  async function perform(action: () => Promise<IpcResult<unknown>>, lock = true) {
+    if (lock && operation.current) return
+    if (lock) {
+      operation.current = true
+      setPending(true)
+    }
+    setLocalError(undefined)
+    try {
+      const result = await invoke(action)
+      if (!result.ok) {
+        if (nicknameErrors.has(result.error.code)) onNeedNickname(draft)
+        else setLocalError(result.error)
+      }
+    } finally {
+      if (lock) {
+        operation.current = false
+        setPending(false)
+      }
+    }
+  }
+
+  function primary() {
+    if (state?.kind === 'installing') return perform(bridge.game.cancel, false)
+    if (state?.kind === 'running') return perform(bridge.game.stop, false)
+    if (state?.kind === 'error' && state.retry === 'check') {
+      refreshVersions()
+      return perform(bridge.game.refresh)
+    }
+    if (state?.kind === 'error' && state.retry === 'install') return perform(bridge.game.retry)
+    if (!valid) {
+      setEdit({ from: savedName, value: draft, touched: true })
+      onNeedNickname(draft)
+      return
+    }
+    return perform(async () => {
+      const saved = await persistNickname()
+      if (!saved.ok) return saved
+      return state?.kind === 'error' ? bridge.game.retry() : bridge.game.primary()
+    })
+  }
+
+  function recover() {
+    if (!error) return
+    if (settingsErrors.has(error.code)) onSettings()
+    else if (nicknameErrors.has(error.code)) onNeedNickname(draft)
+    else if (error.code === 'GAME_DIR_FORBIDDEN') {
+      void perform(async () => {
+        const picked = await bridge.dialog.pickGameDir()
+        if (!picked.ok || picked.value === null) return picked
+        return updateSettings({ gameDir: picked.value })
+      })
+    } else if (lifecycleError || emptyManifest) void primary()
+    else {
+      refreshVersions()
+      void perform(bridge.game.refresh)
+    }
+  }
+
+  function changeVersion(selectedVersion: string) {
+    // The controller observes settings changes and checks the new version.
+    void perform(() => updateSettings({ selectedVersion }))
+  }
+
+  const showRecovery = Boolean(
+    error &&
+    (settingsErrors.has(error.code) ||
+      nicknameErrors.has(error.code) ||
+      error.code === 'GAME_DIR_FORBIDDEN' ||
+      (!lifecycleError && !emptyManifest) ||
+      (state?.kind === 'error' && !state.retry)),
+  )
+
+  return (
+    <main className="flex min-h-0 flex-1 flex-col">
+      <Hero />
+      <PlayBar
+        game={state}
+        install={install}
+        items={emptyManifest ? [] : (versions?.items ?? [])}
+        selected={selected}
+        draft={draft}
+        invalid={invalid}
+        pending={pending && state?.kind !== 'installing' && state?.kind !== 'running'}
+        onDraft={(value) =>
+          setEdit({ from: savedName, value, touched: edit.from === savedName && edit.touched })
+        }
+        onBlur={() => {
+          setEdit({ from: savedName, value: draft, touched: true })
+          if (valid) void persistNickname()
+        }}
+        onVersion={changeVersion}
+        onPrimary={() => {
+          void primary()
+        }}
+      />
+      {error ? (
+        <ErrorBanner
+          key={error.code}
+          bridge={bridge}
+          error={error}
+          showRecovery={showRecovery}
+          onRecover={recover}
+          onDetails={onOpenLogs}
+          onDismiss={() => {
+            void perform(bridge.game.refresh)
+          }}
+        />
+      ) : (
+        cached && <OfflineBanner />
+      )}
+    </main>
+  )
+}

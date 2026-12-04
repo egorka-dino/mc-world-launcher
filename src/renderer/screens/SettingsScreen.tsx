@@ -1,0 +1,182 @@
+import { useEffect, useId, useState } from 'react'
+import { publicError } from '@shared/errors'
+import type { ErrorCode, PublicError } from '@shared/errors'
+import type { AppInfo, IpcResult, LauncherBridge } from '@shared/ipc'
+import { BUSY_KINDS } from '@shared/lifecycle'
+import type { GameState } from '@shared/lifecycle'
+import type { SessionSummary } from '@shared/session'
+import type { Settings, SettingsPatch } from '@shared/settings'
+import { invoke } from '../bridge'
+import { copyDiagnostics } from '../components/ErrorBanner'
+import { GameDirectorySetting } from '../components/settings/GameDirectorySetting'
+import { JavaSetting } from '../components/settings/JavaSetting'
+import { MemorySetting } from '../components/settings/MemorySetting'
+import { SettingError } from '../components/settings/SettingError'
+import { Button } from '../components/ui/Button'
+import { t } from '../i18n/t'
+
+interface SettingsScreenProps {
+  bridge: LauncherBridge
+  settings: Settings | undefined
+  settingsError: ErrorCode | undefined
+  appInfo: AppInfo | undefined
+  appError: ErrorCode | undefined
+  game: GameState | undefined
+  session: SessionSummary | undefined
+  updateSettings(patch: SettingsPatch): Promise<IpcResult<Settings>>
+  onBack(): void
+  onEditNickname(): void
+}
+
+export default function SettingsScreen({
+  bridge,
+  settings,
+  settingsError,
+  appInfo,
+  appError,
+  game,
+  session,
+  updateSettings,
+  onBack,
+  onEditNickname,
+}: SettingsScreenProps) {
+  const id = useId()
+  const locked = !game || BUSY_KINDS.includes(game.kind)
+  const [settingsIssue, setSettingsIssue] = useState<PublicError>()
+  const [diagnosticsIssue, setDiagnosticsIssue] = useState<PublicError>()
+  const [copyFailed, setCopyFailed] = useState(false)
+  const [savingFilter, setSavingFilter] = useState(false)
+
+  useEffect(() => {
+    function back(event: KeyboardEvent) {
+      if (event.defaultPrevented || document.querySelector('dialog[open]')) return
+      if (event.key === 'Escape' || (event.metaKey && event.key === '[')) {
+        event.preventDefault()
+        onBack()
+      }
+    }
+    window.addEventListener('keydown', back)
+    return () => window.removeEventListener('keydown', back)
+  }, [onBack])
+
+  if (!settings || !appInfo) {
+    const error = settingsError ?? appError
+    return (
+      <main className="mx-auto w-full max-w-[688px] px-6 py-5">
+        {error ? <SettingError error={publicError(error)} /> : <p role="status">{t('app.load')}</p>}
+      </main>
+    )
+  }
+
+  async function saveSetting(patch: SettingsPatch) {
+    setSettingsIssue(undefined)
+    const result = await updateSettings(patch)
+    if (!result.ok) setSettingsIssue(result.error)
+    return result.ok
+  }
+
+  return (
+    <main className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-[688px] px-6 pb-6">
+        {locked && (
+          <p role="status" className="pt-4 text-sm text-accent-2">
+            {t('settings.busyLock')}
+          </p>
+        )}
+        <MemorySetting
+          memory={settings.memoryMb}
+          total={appInfo.totalMemoryMb}
+          disabled={locked}
+          onSave={(memoryMb) => saveSetting({ memoryMb })}
+        />
+        <JavaSetting
+          bridge={bridge}
+          preference={settings.java}
+          info={appInfo}
+          selectedVersion={settings.selectedVersion}
+          disabled={locked}
+          onSave={(java) => updateSettings({ java })}
+        />
+        <GameDirectorySetting
+          bridge={bridge}
+          path={settings.gameDir}
+          disabled={locked}
+          onSave={(gameDir) => updateSettings({ gameDir })}
+        />
+        <section className="border-b border-border py-5">
+          <h2 className="text-lg font-semibold">{t('settings.versions')}</h2>
+          <label className="flex min-h-11 items-center gap-3">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={settings.showUnverified}
+              disabled={savingFilter}
+              aria-describedby={id}
+              className="peer sr-only"
+              onChange={async (event) => {
+                setSavingFilter(true)
+                try {
+                  await saveSetting({ showUnverified: event.target.checked })
+                } finally {
+                  setSavingFilter(false)
+                }
+              }}
+            />
+            <span
+              aria-hidden
+              className="relative h-6 w-10 shrink-0 rounded-full bg-panel-3 outline-offset-2 transition-colors peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-accent-3 peer-checked:[&>i]:translate-x-4"
+            >
+              <i className="absolute top-1 left-1 size-4 rounded-full bg-text transition-transform" />
+            </span>
+            {t('settings.unverified')}
+          </label>
+          <p id={id} className="text-[13px] text-text-soft">
+            {t('settings.unverifiedHint')}
+          </p>
+          <SettingError error={settingsIssue} />
+        </section>
+        <dl className="grid grid-cols-[7rem_1fr] items-center gap-y-2 py-4">
+          <dt className="font-semibold">{t('settings.nickname')}</dt>
+          <dd className="flex flex-wrap items-center gap-3">
+            <span>{session?.nickname ?? t('common.empty')}</span>
+            <Button variant="ghost" aria-label={t('error.editNickname')} onClick={onEditNickname}>
+              {t('settings.change')}
+            </Button>
+          </dd>
+          <dt className="font-semibold">{t('settings.logs')}</dt>
+          <dd className="flex flex-wrap gap-2">
+            <Button
+              onClick={async () => {
+                setDiagnosticsIssue(undefined)
+                const result = await invoke(bridge.shell.openLogsDir)
+                if (!result.ok) setDiagnosticsIssue(result.error)
+              }}
+            >
+              {t('settings.openLogs')}
+            </Button>
+            <Button
+              onClick={async () => {
+                setDiagnosticsIssue(undefined)
+                const result = await copyDiagnostics(bridge)
+                setCopyFailed(result === null)
+                if (result && !result.ok) setDiagnosticsIssue(result.error)
+              }}
+            >
+              {t('diag.copy')}
+            </Button>
+            <SettingError error={diagnosticsIssue} />
+            {copyFailed && (
+              <p role="alert" className="text-sm text-danger-text">
+                {t('diag.failed')}
+              </p>
+            )}
+          </dd>
+          <dt className="font-semibold">{t('settings.launcher')}</dt>
+          <dd className="text-text-soft">
+            {t('app.title')} {appInfo.version}
+          </dd>
+        </dl>
+      </div>
+    </main>
+  )
+}
