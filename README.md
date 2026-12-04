@@ -10,7 +10,7 @@
 
 Скачай `MC-World-Launcher-windows-x64-setup.exe` со страницы лаунчера на сайте: <https://mc-world.egorka.fun/launcher> (или со страницы [Releases](https://github.com/egorka-dino/mc-world-launcher/releases); постоянная ссылка на свежую версию: <https://github.com/egorka-dino/mc-world-launcher/releases/latest/download/MC-World-Launcher-windows-x64-setup.exe>), запусти и следуй шагам мастера установки. Установщик без подписи Authenticode, поэтому Windows SmartScreen может показать предупреждение: «Подробнее» → «Выполнить в любом случае». Контрольная сумма — в `SHA256SUMS.txt` рядом. После установки лаунчер открывается из меню «Пуск» и по ссылкам `mcworld-launcher://`.
 
-Чтобы обновить лаунчер, запусти новую версию установщика. В настройках можно выбрать другую папку игры или указать свой `java.exe`.
+Установи v0.2.4 вручную, если у тебя v0.2.3 или более ранняя версия. Начиная с v0.2.4, установка для текущего пользователя скачивает и проверяет обновления в фоне, а затем устанавливает их при закрытии лаунчера. Можно установить обновление сразу через настройки. Запущенная игра продолжит работать. Для установки «для всех пользователей» обновление скачивается вручную со страницы релиза. В настройках можно выбрать другую папку игры или указать свой `java.exe`.
 
 ## Установка на macOS
 
@@ -124,7 +124,7 @@ pnpm dev          # лаунчер с горячей перезагрузкой
 
 ## Сборка и релиз
 
-`pnpm dist:mac` собирает универсальное приложение и кладёт в `dist/` файлы `MC-World-Launcher-mac-universal.dmg`, `MC-World-Launcher-mac-universal.zip` (его берёт автообновление) и `latest-mac.yml` (версия, размер и SHA-512; из него лаунчер узнаёт о новой версии); к релизу CI добавляет подписанный манифест `update-manifest.json` и `update-manifest.json.sig`, а также установщик Windows `MC-World-Launcher-windows-x64-setup.exe` (`pnpm dist:win`). Имена без номера версии: ссылка `…/releases/latest/download/<имя>` всегда ведёт на свежий выпуск. Без Developer ID приложение подписывается ad-hoc (`build/adhoc-sign.cjs`); подпись и нотаризация включаются в GitHub Actions, только если заданы секреты `CSC_LINK`, `CSC_KEY_PASSWORD` и `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
+`pnpm dist:mac` собирает универсальное приложение и кладёт в `dist/` файлы `MC-World-Launcher-mac-universal.dmg`, `MC-World-Launcher-mac-universal.zip` и `latest-mac.yml`. `pnpm dist:win` собирает установщик `MC-World-Launcher-windows-x64-setup.exe` и `latest.yml`. CI добавляет к релизу манифесты `update-manifest.json` для macOS и `update-manifest-windows.json` для Windows, каждый со своей подписью `.sig`. Ссылка `…/releases/latest/download/<имя>` всегда ведёт на свежий выпуск. Без Developer ID приложение macOS подписывается ad-hoc (`build/adhoc-sign.cjs`). Подпись и нотаризация включаются в GitHub Actions, только если заданы секреты `CSC_LINK`, `CSC_KEY_PASSWORD` и `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
 
 Выпустить версию:
 

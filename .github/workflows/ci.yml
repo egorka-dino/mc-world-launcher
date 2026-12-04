@@ -49,11 +49,20 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm dist:win
+      - run: node scripts/verify-release-assets.mjs dist (node -p "require('./package.json').version") --windows
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: windows-x64
           path: dist/MC-World-Launcher-windows-x64-setup.exe
           if-no-files-found: error
+      - name: Package the older launcher fixture for the Windows update test
+        shell: bash
+        run: |
+          pnpm exec electron-vite build --mode e2e
+          pnpm exec electron-builder --win nsis --x64 --publish never --config.extraMetadata.version=0.2.3 --config.directories.output=dist/e2e-old
+      - name: Verify the signed Windows update end to end
+        timeout-minutes: 8
+        run: node scripts/test-windows-update.mjs dist/e2e-old dist
 
   # Real Mojang endpoints: allowed to fail on transient network errors, never blocks a merge.
   network:

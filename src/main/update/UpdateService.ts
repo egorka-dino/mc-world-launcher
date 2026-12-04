@@ -3,11 +3,12 @@ import type { GameState } from '@shared/lifecycle'
 import type { UpdateController, UpdateState } from '@shared/update'
 import { fetchFeed, isNewer } from './feed'
 import { fetchSignedManifest } from './manifest'
-import type { Feed, FeedFile } from './feed'
+import type { Feed, FeedFile, UpdatePlatform } from './feed'
 
 /** The release the updater should install: the platform file of a newer feed. */
 export interface UpdateEntry extends FeedFile {
   version: string
+  sha256?: string
 }
 
 /** The installed copy can no longer replace itself (permissions changed, the app was moved): offer the manual path instead. */
@@ -15,6 +16,7 @@ export class UpdateBlockedError extends Error {}
 
 /** Platform half of the update: how a downloaded release is verified, staged and swapped in. */
 export interface PlatformUpdater {
+  platform?: UpdatePlatform
   /** Can this installation replace itself? When false the service offers the manual path. */
   canUpdateInPlace(): Promise<boolean> | boolean
   /** The file of the feed this platform installs (e.g. the zip on macOS); undefined = none, treat as manual. */
@@ -85,7 +87,7 @@ export class UpdateService implements UpdateController {
       const { failed } = await this.d.updater.startup()
       this.failed = failed
       if (failed) {
-        this.d.logger.warn('the previous update was rolled back', { version: failed.version, attempts: failed.attempts })
+        this.d.logger.warn('the previous update did not finish', { version: failed.version, attempts: failed.attempts })
         this.set({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
       }
     } catch (e) {
@@ -143,9 +145,9 @@ export class UpdateService implements UpdateController {
       await this.d.updater.apply({ relaunch })
     } catch (e) {
       this.applying = false
+      this.readyVersion = undefined
       if (e instanceof UpdateBlockedError) {
         // Permissions or the location changed since the check: keep the old version usable and offer the manual download.
-        this.readyVersion = undefined
         this.d.logger.warn('the update cannot be installed in place any more; offering the manual download', { error: e.message })
         this.set({ kind: 'manual', version, url: this.d.downloadPageUrl })
         throw e
@@ -188,7 +190,7 @@ export class UpdateService implements UpdateController {
     this.set({ kind: 'checking' })
     let feed: Feed
     try {
-      feed = await fetchFeed(this.d.feedUrl, this.d.fetch)
+      feed = await fetchFeed(this.d.feedUrl, this.d.fetch, this.d.updater.platform)
     } catch (e) {
       this.running = false
       this.d.logger.warn('update check failed', { error: e instanceof Error ? e.message : String(e) })
@@ -223,8 +225,12 @@ export class UpdateService implements UpdateController {
     // The feed alone is not trusted: a manifest signed with the release key must describe this exact file before anything is downloaded.
     let entry: UpdateEntry
     try {
-      const m = await fetchSignedManifest(this.d.feedUrl, feed, file, { ...(this.d.fetch ? { fetch: this.d.fetch } : {}), ...(this.d.publicKey ? { publicKey: this.d.publicKey } : {}) })
-      entry = { url: file.url, sha512: m.sha512, size: m.size, version: m.version }
+      const m = await fetchSignedManifest(this.d.feedUrl, feed, file, {
+        ...(this.d.fetch ? { fetch: this.d.fetch } : {}),
+        ...(this.d.publicKey ? { publicKey: this.d.publicKey } : {}),
+        ...(this.d.updater.platform ? { platform: this.d.updater.platform } : {}),
+      })
+      entry = { url: file.url, sha512: m.sha512, size: m.size, version: m.version, ...(m.sha256 ? { sha256: m.sha256 } : {}) }
     } catch (e) {
       this.d.logger.warn('update refused: the signed manifest is missing or invalid', { version: feed.version, error: e instanceof Error ? e.message : String(e) })
       this.set({ kind: 'error', code: 'UPDATE_CHECK_FAILED' })

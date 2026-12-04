@@ -17,6 +17,7 @@ import { UpdateService } from './update/UpdateService'
 import { e2eOverrides, resolveFeedUrl, resolveServersUrl } from './update/feedUrl'
 import { MacZipUpdater } from './update/macZipUpdater'
 import { manualUpdater } from './update/manualUpdater'
+import { WindowsNsisUpdater } from './update/windowsNsisUpdater'
 import { createLogBatcher, createStatePusher } from './throttle'
 import { attachCloseGuard } from './closeGuard'
 import { createMainWindow } from './window'
@@ -98,7 +99,7 @@ async function uiCheck(dir: string): Promise<void> {
 /** Local update test builds only (`--mode e2e`): auto-apply and window-only captures; inert in releases (the overrides it reads are always empty there). */
 function wireE2e(service: UpdateService): void {
   if (e2e.uiShotDir) void uiCheck(e2e.uiShotDir)
-  if (!e2e.autoApply && !e2e.shotDir) return
+  if (!e2e.autoApply && !e2e.quitAfterCheck && !e2e.shotDir) return
   const dir = e2e.shotDir
   if (dir) mkdirSync(dir, { recursive: true })
   let n = 0
@@ -129,6 +130,7 @@ function wireE2e(service: UpdateService): void {
       })()
     }
     if (e2e.autoApply && s.kind === 'ready') setTimeout(() => void service.apply(), 5000)
+    if (e2e.quitAfterCheck && (s.kind === 'ready' || s.kind === 'error')) setImmediate(() => app.quit())
   })
 }
 
@@ -256,12 +258,17 @@ if (!app.requestSingleInstanceLock()) {
   // A downloaded update is installed when the launcher quits (no relaunch). One controlled path: pause the quit once, let the
   // handoff (marker written, helper started or failed) finish, then quit for real. Later before-quit events pass straight through.
   let quitHandled = false
+  let quitPending = false
   app.on('before-quit', (event) => {
     container?.controller.cancelWake()
-    if (quitHandled || !updateService?.hasReady()) return
+    if (quitHandled || (!quitPending && !updateService?.hasReady())) return
     event.preventDefault()
-    quitHandled = true
-    void updateService.applyOnQuit().finally(() => app.quit())
+    if (quitPending) return
+    quitPending = true
+    void updateService?.applyOnQuit().finally(() => {
+      quitHandled = true
+      app.quit()
+    })
   })
   app.on('activate', () => {
     if (!mainWindow && container) openMainWindow(container)
@@ -273,6 +280,7 @@ if (!app.requestSingleInstanceLock()) {
       enabled: app.isPackaged,
       currentVersion: app.getVersion(),
       feedUrl: resolveFeedUrl(process.env),
+      ...(e2e.updatePublicKey ? { publicKey: e2e.updatePublicKey } : {}),
       downloadPageUrl: DOWNLOAD_PAGE_URL,
       updater:
         process.platform === 'darwin'
@@ -287,7 +295,18 @@ if (!app.requestSingleInstanceLock()) {
               protectedDirs: () => [c.settings.get().gameDir],
               logger: c.logger,
             })
-          : manualUpdater,
+          : process.platform === 'win32'
+            ? new WindowsNsisUpdater({
+                execPath: process.execPath,
+                userDataDir: app.getPath('userData'),
+                currentVersion: app.getVersion(),
+                protectedDirs: () => {
+                  const { gameDir, java } = c.settings.get()
+                  return java.mode === 'custom' ? [gameDir, java.path] : [gameDir]
+                },
+                logger: c.logger,
+              })
+            : manualUpdater,
       gameKind: () => c.servers.state().join?.kind === 'waking' ? 'waking' : c.controller.state().kind,
       quit: () => app.quit(),
       logger: c.logger,
