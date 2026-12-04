@@ -2,11 +2,12 @@ import { createPublicKey, verify } from 'node:crypto'
 import { posix } from 'node:path'
 import { z } from 'zod'
 import { UPDATE_PUBLIC_KEYS } from '@shared/updateKey'
-import type { Feed, FeedFile } from './feed'
+import type { Feed, FeedFile, UpdatePlatform } from './feed'
 import { readLimited, safeFetch } from './net'
 
 export const MANIFEST_FILE = 'update-manifest.json'
 export const MANIFEST_SIGNATURE_FILE = 'update-manifest.json.sig'
+export const WINDOWS_MANIFEST_FILE = 'update-manifest-windows.json'
 export const MANIFEST_PRODUCT = 'mc-world-launcher'
 const MAX_MANIFEST_BYTES = 16 * 1024
 const MAX_SIGNATURE_BYTES = 1024
@@ -25,6 +26,7 @@ const manifestSchema = z.object({
   file: z.string().min(1),
   size: z.number().int().positive(),
   sha512: z.string().min(1),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
 })
 export type Manifest = z.infer<typeof manifestSchema>
 
@@ -67,16 +69,18 @@ export async function fetchSignedManifest(
   feedUrl: string,
   feed: Feed,
   file: FeedFile,
-  opts: { fetch?: typeof fetch; publicKey?: string } = {},
+  opts: { fetch?: typeof fetch; publicKey?: string; platform?: UpdatePlatform } = {},
 ): Promise<Manifest> {
   const base = feedUrl.replace(/\/+$/, '')
+  const name = opts.platform === 'windows' ? WINDOWS_MANIFEST_FILE : MANIFEST_FILE
   const get = async (name: string, max: number): Promise<Uint8Array> => {
     const res = await safeFetch(`${base}/${name}`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }, opts.fetch)
     if (!res.ok) throw new ManifestError(`${name} answered ${res.status}`)
     return readLimited(res, max)
   }
-  const [bytes, sig] = await Promise.all([get(MANIFEST_FILE, MAX_MANIFEST_BYTES), get(MANIFEST_SIGNATURE_FILE, MAX_SIGNATURE_BYTES)])
+  const [bytes, sig] = await Promise.all([get(name, MAX_MANIFEST_BYTES), get(`${name}.sig`, MAX_SIGNATURE_BYTES)])
   const manifest = verifyManifest(bytes, Buffer.from(sig).toString('utf8'), opts.publicKey)
+  if (opts.platform === 'windows' && !manifest.sha256) throw new ManifestError('the Windows manifest has no SHA-256')
   checkAgainstFeed(manifest, feed, file)
   return manifest
 }

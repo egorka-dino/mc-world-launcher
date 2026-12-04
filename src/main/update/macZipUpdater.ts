@@ -1,16 +1,13 @@
 import { execFile, spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
-import { access, constants, copyFile, mkdir, readFile, readdir, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { access, constants, copyFile, mkdir, readFile, readdir, readlink, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
-import { Readable, Transform } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import semver from 'semver'
 import type { Logger } from '@core/ports'
 import type { Feed, FeedFile } from './feed'
 import { stripQuery } from './feed'
-import { safeFetch } from './net'
+import { downloadVerified } from './verifiedDownload'
 import type { PlatformUpdater, UpdateEntry } from './UpdateService'
 import { UpdateBlockedError } from './UpdateService'
 
@@ -20,7 +17,6 @@ export const BUNDLE_ID = 'fun.egorka.mcworld.launcher'
 export const MAX_ZIP_BYTES = 1024 * 1024 * 1024
 export const MAX_EXTRACTED_BYTES = 4 * 1024 * 1024 * 1024
 export const MAX_ZIP_ENTRIES = 100_000
-const DOWNLOAD_TIMEOUT_MS = 30 * 60_000
 
 const execFileP = promisify(execFile)
 export type Exec = (file: string, args: string[]) => Promise<{ stdout: string }>
@@ -186,7 +182,8 @@ export class MacZipUpdater implements PlatformUpdater {
     await mkdir(dir, { recursive: true })
     try {
       const zip = join(dir, 'update.zip')
-      await this.fetchTo(entry, zip, onProgress, signal)
+      this.d.logger.info('downloading update', { version: entry.version, url: stripQuery(entry.url), size: entry.size })
+      await downloadVerified(entry, zip, onProgress, signal, this.d.fetch)
       await this.checkArchive(zip)
       const extracted = join(dir, 'extracted')
       await mkdir(extracted)
@@ -215,34 +212,6 @@ export class MacZipUpdater implements PlatformUpdater {
     for (const name of names) {
       if (name !== keep && name !== pending && semver.valid(name)) await this.rm(join(this.updatesDir, name)).catch(() => undefined)
     }
-  }
-
-  private async fetchTo(entry: UpdateEntry, file: string, onProgress: (p: number) => void, signal: AbortSignal): Promise<void> {
-    this.d.logger.info('downloading update', { version: entry.version, url: stripQuery(entry.url), size: entry.size })
-    const res = await safeFetch(entry.url, { signal: AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]) }, this.d.fetch)
-    if (!res.ok || !res.body) throw new Error(`the download answered ${res.status}`)
-    const declared = Number(res.headers.get('content-length') ?? '0')
-    if (declared > entry.size) throw new Error('the download is larger than announced')
-    const hash = createHash('sha512')
-    let received = 0
-    const meter = new Transform({
-      transform(chunk: Buffer, _enc, cb) {
-        received += chunk.length
-        if (received > entry.size) return cb(new Error('the download is larger than announced'))
-        hash.update(chunk)
-        onProgress((received / entry.size) * 100)
-        cb(null, chunk)
-      },
-    })
-    try {
-      // pipeline closes both ends on any error (disk full included) and rejects instead of crashing main with an unhandled 'error'
-      await pipeline(Readable.fromWeb(res.body as never), meter, createWriteStream(file), { signal })
-    } catch (e) {
-      await rm(file, { force: true }).catch(() => undefined)
-      throw e
-    }
-    if (received !== entry.size) throw new Error(`size mismatch: got ${received}, expected ${entry.size}`)
-    if (hash.digest('base64') !== entry.sha512) throw new Error('SHA-512 mismatch')
   }
 
   /** Cheap look inside the (already authentic) zip before extracting: how many entries and how large they become. */

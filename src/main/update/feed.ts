@@ -3,7 +3,8 @@ import { parse } from 'yaml'
 import { z } from 'zod'
 import { readLimited, safeFetch } from './net'
 
-const FEED_FILE = 'latest-mac.yml'
+export type UpdatePlatform = 'mac' | 'windows'
+const FEED_FILES = { mac: 'latest-mac.yml', windows: 'latest.yml' }
 export const FEED_TIMEOUT_MS = 15_000
 
 const feedSchema = z.object({
@@ -62,8 +63,8 @@ export function isNewer(remote: string, current: string): boolean {
 
 const MAX_FEED_BYTES = 256 * 1024
 
-export async function fetchFeed(feedUrl: string, fetchImpl: typeof fetch = fetch): Promise<Feed> {
-  const url = `${feedUrl.replace(/\/+$/, '')}/${FEED_FILE}`
+export async function fetchFeed(feedUrl: string, fetchImpl: typeof fetch = fetch, platform: UpdatePlatform = 'mac'): Promise<Feed> {
+  const url = `${feedUrl.replace(/\/+$/, '')}/${FEED_FILES[platform]}`
   const res = await safeFetch(url, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }, fetchImpl)
   if (!res.ok) throw new FeedError(`the update feed answered ${res.status}`)
   let bytes: Uint8Array

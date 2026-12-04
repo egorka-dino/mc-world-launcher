@@ -26,6 +26,7 @@ const E2E_ENV = {
   MCWL_E2E_AUTO_APPLY: '1',
   MCWL_E2E_SHOTS: '/tmp/mcwl-shots',
   MCWL_E2E_UISHOTS: '/tmp/mcwl-uishots',
+  MCWL_E2E_UPDATE_PUBLIC_KEY: 'test-key',
   MCWL_FAKE_ERROR: 'UNKNOWN',
 }
 

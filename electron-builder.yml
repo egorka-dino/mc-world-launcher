@@ -45,6 +45,8 @@ nsis:
   artifactName: MC-World-Launcher-windows-${arch}-setup.${ext}
   oneClick: false
   perMachine: false
+  # Same GUID electron-builder already derived from appId. The updater checks this HKCU installation.
+  guid: 65c7ffed-a0cc-5c3a-b6d9-f6cad732a529
   include: build/installer.nsh
 # Opening the launcher from a link (mcworld-launcher://...): becomes CFBundleURLTypes in Info.plist.
 protocols:

@@ -44,7 +44,7 @@ export function forbiddenGameDirs(home: string, appData?: string): string[] {
 }
 
 /** realpath of the deepest existing ancestor plus the not-yet-existing remainder. */
-function realish(p: string): string {
+export function realish(p: string): string {
   const abs = resolve(p)
   const tail: string[] = []
   let cur = abs
