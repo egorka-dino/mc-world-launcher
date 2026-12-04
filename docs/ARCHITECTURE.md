@@ -402,8 +402,8 @@ Messages per code are in DESIGN.md §6.3.
 
 `electron-builder.yml`:
 
-- `appId: fun.egorka.mcworld.launcher`, `productName: MC World Launcher`, `artifactName: MC-World-Launcher-${version}-${os}-${arch}.${ext}`.
-- macOS: targets `dmg` and `zip`, `arch: [arm64, x64]` (two separate builds; no universal binary to keep size down), `category: public.app-category.games`, `hardenedRuntime: true`, entitlements allowing JIT for Electron. Signing and notarization run only if `CSC_LINK` / `APPLE_ID` secrets exist (Question 3); notarization comes later via CI secrets; otherwise unsigned with README instructions. As built in S16: `pnpm dist:mac` sets `CSC_IDENTITY_AUTO_DISCOVERY=false` (otherwise electron-builder signs with any Apple Development identity in the developer's keychain), `pnpm dist:mac:signed` leaves discovery on; only `@xmcl/*`, `electron-store` and `zod` are runtime `dependencies` (everything the renderer needs is bundled by Vite, so it is a devDependency and stays out of the app); the release workflow builds arm64 and x64 on the same arm64 runner (no native modules) and creates a draft release.
+- `appId: fun.egorka.mcworld.launcher`, `productName: MC World Launcher`, `artifactName: MC-World-Launcher-${os}-${arch}.${ext}` (v0.2: stable names without a version, e.g. `MC-World-Launcher-mac-universal.dmg`; v0.1 had the version in the name).
+- macOS (as built in v0.2): targets `dmg` and `zip`, both `arch: universal` (one app with arm64 + x86_64 code, about 220 MB; v0.1 built two separate arm64/x64 packages, which is no longer so), `category: public.app-category.games`, `hardenedRuntime: true`, entitlements allowing JIT for Electron. Signing and notarization run only if `CSC_LINK` / `APPLE_ID` secrets exist; otherwise the `afterSign` hook ad-hoc signs the whole bundle (`MCWL_ADHOC_SIGN=1`, set by `pnpm dist:mac` and by CI when no certificate exists). `pnpm dist:mac` sets `CSC_IDENTITY_AUTO_DISCOVERY=false`, `pnpm dist:mac:signed` leaves discovery on. Only `@xmcl/*`, `electron-store`, `semver`, `yaml` and `zod` are runtime `dependencies`; `build/mac-apply-update.sh` ships in Resources (`extraResources`).
 - Windows and Linux targets are not configured in v0.1 (owner: macOS first). Adding them later is a packaging + CI change plus a manual smoke test; the code does not need restructuring.
 - `asar: true`; `@xmcl/*` are pure JS, so no `asarUnpack` is expected; verify in step 16.
 - Icons generated from MC World's `public/mc-world-icon.png` (512×512) into `resources/icon.icns`, `resources/icon.ico`.
@@ -411,7 +411,7 @@ Messages per code are in DESIGN.md §6.3.
 CI (`.github/workflows/`):
 
 - `ci.yml` on pull request and push to `main`: runner `macos-14` (arm64); `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`. Network integration tests run in a separate job allowed to fail on transient network errors.
-- `release.yml` on tag `v*`: `macos-14` builds `--mac --arm64` and `--mac --x64` (macos-13 runners are retired); uploads artifacts to a GitHub Release (v0.2 publishes it directly, see §10 below).
+- `release.yml` on tag `v*` (v0.2): one `macos-latest` job builds the universal app, checks it and uploads the four release files; a second job publishes the release (see §14.1). The v0.1 two-architecture matrix is gone.
 
 Distribution: GitHub Releases of the launcher repository; MC World's MC-Launcher button would later link to a download page (MC World change is out of scope for this phase; Question 6).
 
@@ -449,7 +449,7 @@ Each has a recommended default; the plan is written with the default.
 - `MinecraftInstaller` adapter: Fabric/Forge/NeoForge use XMCL's `createFabricInstallWorkflow` etc. behind the same interface.
 - `SUPPORTED_VERSIONS` + `gameDir` per profile: multiple instances later turn the single profile into a list.
 - `GameController` methods are plain async functions: CLI/MCP/AI control can call them without the UI.
-- Launcher updates: `electron-updater` on the same GitHub Releases.
+- Launcher updates: built in v0.2 as a small purpose-built updater (§14.3), not electron-updater (ad-hoc signatures cannot satisfy Squirrel.Mac).
 
 No code for these exists in v0.1.
 
@@ -472,3 +472,9 @@ No code for these exists in v0.1.
 - **Why not electron-updater on macOS:** it hands the download to Squirrel.Mac, which requires the new bundle to satisfy the running app's designated requirement; for an ad-hoc signature that is the bundle's own hash, so every update fails.
 - **`macZipUpdater`:** downloads the zip, checks size and SHA-512, extracts with `ditto`, checks the bundle id, version, signature validity and architectures, then a detached script swaps the bundle after the launcher quits, with rollback and a log in `logs/update.log`. Not possible when the app runs translocated, from the dmg, or from a folder the user cannot write: then the state is `manual` and the button opens `https://mc-world.egorka.fun/launcher`. Nothing removes quarantine; the launcher's own downloads are not quarantined. With a Developer ID later, macOS can switch to electron-updater with no UI change.
 
+### 14.4 As built (v0.2)
+
+- Files: `src/shared/{release,update}.ts` (constants, `UpdateState`, `UPDATE_*` codes), `src/main/update/{feed,UpdateService,manualUpdater,macZipUpdater,feedUrl}.ts`, `build/mac-apply-update.sh`; IPC `update:state|check|apply` and push `update:state`; UI in `UpdateBanner.tsx` and the Settings «Лаунчер» row. Dependencies added: `yaml` and `semver` (exact versions).
+- The feed file URLs must be on the feed's own origin; a prerelease or a not newer version is never offered. After a rollback the same version is retried automatically at most twice (state in `<userData>/updates/state.json`).
+- The swap script waits for the old process, moves the bundle to `updates/previous/`, moves (same volume) or `ditto`-copies (other volume) the new one in, runs `codesign --verify --deep --strict`, and rolls back on any failure; it logs to `logs/update.log`. On the next start the launcher logs `update applied A → B` and deletes the leftovers, or reports `UPDATE_APPLY_FAILED`.
+- **Local update test.** `electron-vite build --mode e2e` defines `__MCWL_E2E__`; only then `MCWL_UPDATE_FEED_URL` (feed), `MCWL_E2E_USER_DATA`, `MCWL_E2E_DEBUG_PORT`, `MCWL_E2E_AUTO_APPLY=1` and `MCWL_E2E_SHOTS=<dir>` are read (`src/main/update/feedUrl.ts`). A release build contains none of these names (`production-bundle.test.ts` checks). Procedure: package 0.2.0 and 0.2.1 with `electron-builder --mac --universal -c.directories.output=<dir> -c.extraMetadata.version=<v>`, unzip 0.2.0 into a scratch "Applications" folder, serve the 0.2.1 output folder with any static HTTP server, set the variables with `launchctl setenv` (so a relaunch through `open` inherits them), open the app and watch `logs/launcher.log` and `logs/update.log`.

@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { ERROR_CODES } from '../../src/shared/errors'
+import { UPDATE_ERROR_CODES } from '../../src/shared/update'
+import { DOWNLOAD_PAGE_URL } from '../../src/shared/release'
+import { SCHEME } from '../../src/main/deepLink'
 
 const read = (p: string): string => readFileSync(p, 'utf8')
 const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> }).scripts
@@ -16,6 +19,20 @@ describe('documentation stays true', () => {
   it('TROUBLESHOOTING lists every error code', () => {
     const text = read('docs/TROUBLESHOOTING.md')
     for (const code of ERROR_CODES) expect(text, code).toContain(`\`${code}\``)
+  })
+
+  it('TROUBLESHOOTING lists every UPDATE_* code and update.log', () => {
+    const text = read('docs/TROUBLESHOOTING.md')
+    for (const code of UPDATE_ERROR_CODES) expect(text, code).toContain(`\`${code}\``)
+    expect(text).toContain('update.log')
+  })
+
+  it('the README names the URL scheme, the download page and the universal artifact', () => {
+    const text = read('README.md')
+    expect(text).toContain(`${SCHEME}://open`)
+    expect(text).toContain(DOWNLOAD_PAGE_URL)
+    expect(text).toContain('MC-World-Launcher-mac-universal.dmg')
+    expect(text).not.toMatch(/mac-arm64\.dmg|mac-x64\.dmg/)
   })
 
   it('the README explains the Gatekeeper "Open Anyway" step and nickname login', () => {

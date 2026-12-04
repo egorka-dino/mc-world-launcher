@@ -87,6 +87,8 @@ function wireE2e(service: UpdateService): void {
         await shoot(`${s.kind}-play`)
         press(',', ['meta'])
         await sleep(700)
+        await mainWindow?.webContents.executeJavaScript("document.querySelector('main')?.scrollTo(0, 99999)")
+        await sleep(300)
         await shoot(`${s.kind}-settings`)
         press('Escape')
       })()

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { access, constants, copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { access, constants, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -30,6 +30,8 @@ export interface MacUpdaterDeps {
   logger: Logger
   fetch?: typeof fetch
   exec?: Exec
+  /** Delete a folder tree. Default: `/bin/rm -rf` as a child process (see `removeTree`). */
+  remove?: (path: string) => Promise<void>
   access?: (path: string, mode: number) => Promise<void>
   spawnDetached?: (file: string, args: string[]) => void
 }
@@ -50,6 +52,12 @@ export async function inPlaceBlocker(bundle: string | undefined, canWrite: (path
   return undefined
 }
 
+/**
+ * Removes a folder tree with the system `rm`. Not `fs.rm`: inside Electron `fs` treats `*.asar` files as folders, so deleting
+ * an app bundle (which contains `app.asar`) fails half-way with ENOTEMPTY (seen in the first real update test).
+ */
+export const removeTree = (path: string): Promise<void> => execFileP('/bin/rm', ['-rf', path]).then(() => undefined)
+
 const archName = (nodeArch: string): string => (nodeArch === 'arm64' ? 'arm64' : 'x86_64')
 
 interface Marker {
@@ -60,10 +68,12 @@ interface Marker {
 export class MacZipUpdater implements PlatformUpdater {
   private staged: { version: string; app: string } | undefined
   private readonly exec: Exec
+  private readonly rm: (path: string) => Promise<void>
   private readonly updatesDir: string
 
   constructor(private readonly d: MacUpdaterDeps) {
     this.exec = d.exec ?? defaultExec
+    this.rm = d.remove ?? removeTree
     this.updatesDir = join(d.userDataDir, 'updates')
   }
 
@@ -94,7 +104,7 @@ export class MacZipUpdater implements PlatformUpdater {
 
   async download(entry: UpdateEntry, onProgress: (percent: number) => void, signal: AbortSignal): Promise<void> {
     const dir = join(this.updatesDir, entry.version)
-    await rm(dir, { recursive: true, force: true })
+    await this.rm(dir)
     await mkdir(dir, { recursive: true })
     try {
       const zip = join(dir, 'update.zip')
@@ -109,7 +119,7 @@ export class MacZipUpdater implements PlatformUpdater {
       this.staged = { version: entry.version, app: appPath }
       this.d.logger.info('update verified', { version: entry.version })
     } catch (e) {
-      await rm(dir, { recursive: true, force: true })
+      await this.rm(dir)
       throw e
     }
   }
@@ -169,6 +179,7 @@ export class MacZipUpdater implements PlatformUpdater {
   async startup(): Promise<{ failed?: { version: string; attempts: number } }> {
     const marker = await this.readMarker()
     let changed = false
+    let cleanup: string[] = []
     if (marker.pending) {
       const { from, to } = marker.pending
       if (this.d.currentVersion === to) {
@@ -183,8 +194,8 @@ export class MacZipUpdater implements PlatformUpdater {
       }
       delete marker.pending
       changed = true
-      await rm(join(this.updatesDir, 'previous'), { recursive: true, force: true })
-      await rm(join(this.updatesDir, to), { recursive: true, force: true })
+      // Best effort and after the marker is saved below: leftovers must not make the next start think it is still pending.
+      cleanup = [join(this.updatesDir, 'previous'), join(this.updatesDir, to)]
     }
     // A failure only matters while the running version is still older than the one that failed.
     if (marker.failed && !semver.gt(marker.failed.version, this.d.currentVersion)) {
@@ -192,6 +203,13 @@ export class MacZipUpdater implements PlatformUpdater {
       changed = true
     }
     if (changed) await this.writeMarker(marker)
+    for (const path of cleanup) {
+      try {
+        await this.rm(path)
+      } catch (e) {
+        this.d.logger.warn('could not delete update leftovers', { error: String(e) })
+      }
+    }
     return marker.failed ? { failed: marker.failed } : {}
   }
 

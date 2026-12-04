@@ -331,6 +331,8 @@ The update banner uses the banner slot above the play bar (§4) with tone `info`
 
 Settings, row **Лаунчер** (replaces the plain version line): `MC World Launcher {version}` · status text (`update.upToDate`, `update.checking`, `update.downloading` with percent, `update.readyShort`, `update.error`) · ghost button `update.check` (disabled while checking/downloading), or primary `update.apply` when ready.
 
+As built (v0.2): the dismiss state of the ready banner lives in `App.tsx` (it survives going to Settings and back, and resets on the next start); the `manual` state also appears in the Settings row as the text `update.manualTitle` with a «Скачать» button; the download button opens the page with `window.open`, which the main process allows only for `mc-world.egorka.fun` over https. `pnpm dev:ui` has a second selector, «Состояние обновления», and accepts `?update=<state>`.
+
 ### 5.7 Window close
 
 - During `installing`: confirm dialog "Остановить скачивание? Скачанные файлы сохранятся, продолжим в следующий раз." [Продолжить скачивание] [Закрыть]. Default focus: continue.
