@@ -264,6 +264,8 @@ Invoke channels (renderer → main). Every payload has a Zod schema; handlers ca
 
 Push channels (main → renderer): `game:state` (`GameState`), `game:log` (batched `string[]`, ≤ 4 batches/s), `session:changed` (`SessionSummary`).
 
+`game:log` lines are final text: the game's log4j events arrive as `[LEVEL] logger: message` and every stderr line is prefixed with `[stderr] ` (the log drawer colours by that marker and by `[WARN]`/`[ERROR]`); lines are already redacted.
+
 The preload exposes exactly the object typed as `LauncherBridge` in `shared/ipc.ts` (e.g. `launcher.game.primary()`, `launcher.on.gameState(cb) → unsubscribe`). It never exposes `ipcRenderer` itself.
 
 ## 6. Authentication, download and launch

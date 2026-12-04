@@ -1,0 +1,317 @@
+import { mkdtempSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { createIpcHandlers, isTrustedSender } from '../../src/main/ipc'
+import type { IpcDeps } from '../../src/main/ipc'
+import { createBridge } from '../../src/preload/bridge'
+import { createLogBatcher, createStatePusher } from '../../src/main/throttle'
+import type { Timers } from '../../src/main/throttle'
+import { restoreBounds } from '../../src/main/windowPrefs'
+import { attachCloseGuard, CLOSE_COPY } from '../../src/main/closeGuard'
+import { LauncherError } from '../../src/shared/errors'
+import { INVOKE_CHANNELS, PUSH_CHANNELS } from '../../src/shared/ipc'
+import type { GameState } from '../../src/shared/lifecycle'
+import { FakeDiagnostics, FakeSession, FakeSettings } from '../helpers/fakeServices'
+import type { SettingsService, VersionService, JavaService, GameController } from '../../src/core/services/types'
+
+function deps(over: Partial<IpcDeps> = {}) {
+  const gameDir = mkdtempSync(join(tmpdir(), 'mcwl-ipc-'))
+  const settings = new FakeSettings()
+  settings.value.gameDir = join(gameDir, 'game')
+  const spies = {
+    settingsUpdate: vi.spyOn(settings as SettingsService, 'update'),
+    setNickname: vi.fn(),
+    list: vi.fn(async () => ({ items: [{ id: '1.21.1', releaseTime: 't', supported: true, install: 'unknown' as const }, { id: '1.20.4', releaseTime: 't', supported: false, install: 'unknown' as const }], source: 'network' as const, fetchedAt: 1 })),
+    validateCustom: vi.fn(async (p: string) => ({ path: p, version: '21', major: 21, arch: 'arm64' as const })),
+    primary: vi.fn(async () => undefined),
+    recentLog: vi.fn(() => ['l1']),
+    openPath: vi.fn(async () => undefined),
+  }
+  const session = new FakeSession()
+  session.setNickname = (n: string) => { spies.setNickname(n); return { nickname: n, uuid: 'u' } }
+  const diagnostics = new FakeDiagnostics()
+  diagnostics.recentLog = spies.recentLog as never
+  let state: GameState = { kind: 'idle', install: 'installed' }
+  const controller = {
+    state: () => state, subscribe: () => () => undefined, primary: spies.primary, install: vi.fn(async () => undefined), cancel: vi.fn(),
+    stop: vi.fn(async () => undefined), retry: vi.fn(async () => undefined), refresh: vi.fn(async () => undefined),
+  } as unknown as GameController
+  const d: IpcDeps = {
+    appInfo: { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb: 16384 },
+    settings, session, diagnostics, controller,
+    versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
+    java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
+    platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, openPath: spies.openPath },
+    redact: (s) => s.replaceAll('/Users/kid', '~'),
+    ...over,
+  }
+  return { d, handlers: createIpcHandlers(d), spies, setState: (s: GameState) => (state = s) }
+}
+
+describe('IPC handlers: validation happens before any service is called', () => {
+  it('settings:update with bad payloads → SETTINGS_INVALID, service not called', async () => {
+    const { handlers, spies } = deps()
+    for (const bad of [{ memoryMb: -1 }, { memoryMb: '4096' }, { nope: 1 }, { java: { mode: 'custom', path: 'rel' } }, null, 'x']) {
+      const r = await handlers['settings:update'](bad)
+      expect(r).toMatchObject({ ok: false, error: { code: 'SETTINGS_INVALID' } })
+    }
+    expect(spies.settingsUpdate).not.toHaveBeenCalled()
+  })
+
+  it('settings:update reports the failing field', async () => {
+    const { handlers } = deps()
+    expect(await handlers['settings:update']({ memoryMb: -1 })).toMatchObject({ error: { params: { field: 'memoryMb' } } })
+  })
+
+  it.each([
+    ['session:setNickname', { nickname: 'ab' }],
+    ['session:setNickname', { nickname: 'Игорь' }],
+    ['session:setNickname', {}],
+    ['versions:list', { includeUnverified: 'yes' }],
+    ['versions:list', undefined],
+    ['java:validate', { path: 'java' }],
+    ['java:validate', { path: '/' + 'a'.repeat(2000) }],
+    ['diag:recentLog', { lines: 0 }],
+    ['diag:recentLog', { lines: 99999 }],
+    ['diag:recentLog', { lines: 5, source: 'x' }],
+  ] as const)('%s %j → INVALID_INPUT without calling the service', async (channel, payload) => {
+    const { handlers, spies } = deps()
+    expect(await handlers[channel](payload)).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
+    expect(spies.setNickname).not.toHaveBeenCalled()
+    expect(spies.list).not.toHaveBeenCalled()
+    expect(spies.validateCustom).not.toHaveBeenCalled()
+    expect(spies.recentLog).not.toHaveBeenCalled()
+  })
+
+  it('does not echo home paths in validation details', async () => {
+    const { handlers } = deps()
+    const r = await handlers['java:validate']({ path: 'relative' })
+    expect(JSON.stringify(r)).not.toContain('/Users/kid')
+  })
+})
+
+describe('IPC handlers: happy paths and error mapping', () => {
+  it('every invoke channel has a handler', () => {
+    expect(Object.keys(deps().handlers).sort()).toEqual([...INVOKE_CHANNELS].sort())
+  })
+
+  it('settings, session, app info', async () => {
+    const { handlers, spies } = deps()
+    expect(await handlers['app:info'](undefined)).toEqual({ ok: true, value: expect.objectContaining({ version: '0.1.0' }) })
+    expect(await handlers['settings:update']({ memoryMb: 3072 })).toMatchObject({ ok: true })
+    expect(spies.settingsUpdate).toHaveBeenCalledWith({ memoryMb: 3072 })
+    expect(await handlers['session:setNickname']({ nickname: 'Steve' })).toEqual({ ok: true, value: { nickname: 'Steve', uuid: 'u' } })
+    expect(spies.setNickname).toHaveBeenCalledWith('Steve')
+  })
+
+  it('service errors become { ok: false, error } with the mapped code and redacted details', async () => {
+    const { handlers, d } = deps()
+    d.settings.update = () => { throw new LauncherError('GAME_DIR_FORBIDDEN', { details: 'bad /Users/kid/x' }) }
+    const r = await createIpcHandlers(d)['settings:update']({ gameDir: '/Users/kid/Library/Application Support/minecraft' })
+    expect(r).toMatchObject({ ok: false, error: { code: 'GAME_DIR_FORBIDDEN', details: 'bad ~/x' } })
+    d.java.validateCustom = async () => { throw Object.assign(new Error('boom'), { code: 'EACCES' }) }
+    expect(await createIpcHandlers(d)['java:validate']({ path: '/x/java' })).toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } })
+    expect(handlers).toBeTruthy()
+  })
+
+  it('versions:list fills in the install status of the selected version from the controller', async () => {
+    const { handlers, setState } = deps()
+    const r = (await handlers['versions:list']({ includeUnverified: true })) as { value: { items: { id: string; install: string }[] } }
+    expect(r.value.items.map((i) => [i.id, i.install])).toEqual([['1.21.1', 'installed'], ['1.20.4', 'unknown']])
+    setState({ kind: 'installing', thenPlay: true, step: 'game', phase: 'assets', doneBytes: 0, totalBytes: null, doneFiles: 0, totalFiles: null })
+    const r2 = (await handlers['versions:list']({ includeUnverified: true })) as { value: { items: { install: string }[] } }
+    expect(r2.value.items[0]?.install).toBe('unknown')
+  })
+
+  it('game controls call the controller; a rejection becomes ALREADY_RUNNING', async () => {
+    const { handlers, spies, d } = deps()
+    expect(await handlers['game:primary'](undefined)).toEqual({ ok: true, value: undefined })
+    expect(spies.primary).toHaveBeenCalledTimes(1)
+    spies.primary.mockRejectedValueOnce(new LauncherError('ALREADY_RUNNING'))
+    expect(await handlers['game:primary'](undefined)).toMatchObject({ ok: false, error: { code: 'ALREADY_RUNNING' } })
+    await handlers['game:cancel'](undefined); await handlers['game:stop'](undefined); await handlers['game:retry'](undefined); await handlers['game:refresh'](undefined)
+    expect(d.controller.cancel).toHaveBeenCalled()
+    expect(d.controller.stop).toHaveBeenCalled()
+  })
+
+  it('diag:recentLog defaults to the game log; diag:collect passes the state', async () => {
+    const { handlers, spies } = deps()
+    await handlers['diag:recentLog']({ lines: 10 })
+    expect(spies.recentLog).toHaveBeenCalledWith('game', 10)
+    await handlers['diag:recentLog']({ lines: 10, source: 'launcher' })
+    expect(spies.recentLog).toHaveBeenLastCalledWith('launcher', 10)
+    expect(await handlers['diag:collect'](undefined)).toEqual({ ok: true, value: 'report' })
+  })
+
+  it('opening the game and logs folders creates them first and hands them to the host', async () => {
+    const { handlers, spies, d } = deps()
+    await handlers['shell:openGameDir'](undefined)
+    expect(spies.openPath).toHaveBeenCalledWith(d.settings.get().gameDir)
+    expect(existsSync(d.settings.get().gameDir)).toBe(true)
+  })
+
+  it('native dialogs return the picked path or null', async () => {
+    const { handlers } = deps()
+    expect(await handlers['dialog:pickJava'](undefined)).toEqual({ ok: true, value: '/x/java' })
+    expect(await handlers['dialog:pickGameDir'](undefined)).toEqual({ ok: true, value: null })
+  })
+})
+
+describe('trusted senders', () => {
+  it('accepts the dev server and the packaged renderer only', () => {
+    expect(isTrustedSender('http://localhost:5173/', 'http://localhost:5173')).toBe(true)
+    expect(isTrustedSender('file:///Applications/MC%20World%20Launcher.app/Contents/Resources/app.asar/out/renderer/index.html', undefined)).toBe(true)
+    expect(isTrustedSender('https://evil.example/', undefined)).toBe(false)
+    expect(isTrustedSender('http://localhost:5173/', undefined)).toBe(false)
+    expect(isTrustedSender('file:///tmp/evil.html', undefined)).toBe(false)
+    expect(isTrustedSender('', undefined)).toBe(false)
+  })
+})
+
+describe('preload bridge', () => {
+  function fakeIpc() {
+    const calls: [string, unknown[]][] = []
+    const listeners = new Map<string, Set<(e: unknown, v: never) => void>>()
+    return {
+      calls, listeners,
+      ipc: {
+        invoke: async (c: string, ...a: unknown[]) => { calls.push([c, a]); return { ok: true, value: null } },
+        on: (c: string, l: (e: unknown, v: never) => void) => { (listeners.get(c) ?? listeners.set(c, new Set()).get(c)!).add(l) },
+        removeListener: (c: string, l: (e: unknown, v: never) => void) => void listeners.get(c)?.delete(l),
+      },
+    }
+  }
+  async function exerciseAll(b: ReturnType<typeof createBridge>) {
+    await b.app.info(); await b.settings.get(); await b.settings.update({ memoryMb: 1 }); await b.session.get(); await b.session.setNickname('Steve')
+    await b.versions.list({ includeUnverified: false }); await b.game.state(); await b.game.primary(); await b.game.install(); await b.game.cancel()
+    await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()
+    await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
+  }
+
+  it('uses exactly the contract channels, with the right payload shapes', async () => {
+    const { ipc, calls } = fakeIpc()
+    await exerciseAll(createBridge(ipc))
+    expect(calls.map(([c]) => c).sort()).toEqual([...INVOKE_CHANNELS].sort())
+    const payload = Object.fromEntries(calls.map(([c, a]) => [c, a[0]]))
+    expect(payload['session:setNickname']).toEqual({ nickname: 'Steve' })
+    expect(payload['java:validate']).toEqual({ path: '/x' })
+    expect(payload['versions:list']).toEqual({ includeUnverified: false })
+    expect(payload['diag:recentLog']).toEqual({ lines: 5 })
+    expect(payload['game:primary']).toBeUndefined()
+  })
+
+  it('exposes only the bridge namespaces and no ipcRenderer', () => {
+    const b = createBridge(fakeIpc().ipc)
+    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'on', 'session', 'settings', 'shell', 'versions'])
+    expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
+  })
+
+  it('subscriptions use the push channels, deliver values and unsubscribe', () => {
+    const { ipc, listeners } = fakeIpc()
+    const b = createBridge(ipc)
+    const got: unknown[] = []
+    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s))]
+    expect([...listeners.keys()].sort()).toEqual([...PUSH_CHANNELS].sort())
+    for (const l of listeners.get('game:log')!) l({}, ['a'] as never)
+    expect(got).toEqual([['a']])
+    offs.forEach((off) => off())
+    for (const set of listeners.values()) expect(set.size).toBe(0)
+  })
+})
+
+describe('push throttling', () => {
+  function clock(): Timers & { tick(ms: number): void } {
+    let t = 0
+    const jobs: { at: number; fn: () => void; id: number }[] = []
+    let n = 0
+    return {
+      now: () => t,
+      setTimeout: (fn, ms) => { const id = ++n; jobs.push({ at: t + ms, fn, id }); return id },
+      clearTimeout: (h) => { const i = jobs.findIndex((j) => j.id === h); if (i >= 0) jobs.splice(i, 1) },
+      tick(ms) { t += ms; for (const j of jobs.filter((x) => x.at <= t).sort((a, b) => a.at - b.at)) { jobs.splice(jobs.indexOf(j), 1); j.fn() } },
+    }
+  }
+  const prog = (n: number): GameState => ({ kind: 'installing', thenPlay: false, step: 'game', phase: 'assets', doneBytes: n, totalBytes: 100, doneFiles: n, totalFiles: 100 })
+
+  it('sends non-progress states immediately and limits progress to 10/s with a trailing send', () => {
+    const c = clock(); const sent: GameState[] = []
+    const push = createStatePusher((s) => sent.push(s), c)
+    push({ kind: 'checking', thenPlay: false, verify: false })
+    push(prog(1)) // immediate
+    for (let i = 2; i < 30; i++) { c.tick(1); push(prog(i)) } // 28 events within 28 ms
+    expect(sent.length).toBe(2) // checking + the first progress
+    c.tick(100)
+    expect(sent.at(-1)).toMatchObject({ doneBytes: 29 }) // trailing: the latest value is not lost
+    expect(sent.length).toBe(3)
+    for (let s = 0; s < 10; s++) { for (let i = 0; i < 10; i++) { c.tick(10); push(prog(100 + i)) } }
+    expect(sent.length).toBeLessThanOrEqual(3 + 11) // ~10 per second over 1 s
+  })
+
+  it('a non-installing state flushes at once and cancels pending progress', () => {
+    const c = clock(); const sent: GameState[] = []
+    const push = createStatePusher((s) => sent.push(s), c)
+    push(prog(1)); push(prog(2))
+    push({ kind: 'idle', install: 'installed' })
+    c.tick(500)
+    expect(sent.map((s) => s.kind)).toEqual(['installing', 'idle'])
+  })
+
+  it('log lines are batched at most every 250 ms (4 batches per second)', () => {
+    const c = clock(); const batches: string[][] = []
+    const b = createLogBatcher((l) => batches.push(l), c)
+    for (let i = 0; i < 100; i++) { b.push(`l${i}`); c.tick(10) } // 1 s
+    c.tick(300)
+    expect(batches.length).toBeLessThanOrEqual(5)
+    expect(batches.flat()).toHaveLength(100)
+    expect(batches.flat()[0]).toBe('l0')
+    b.push('x'); b.flush()
+    expect(batches.at(-1)).toEqual(['x'])
+  })
+})
+
+describe('window preferences and close guard', () => {
+  const display = { workArea: { x: 0, y: 25, width: 1440, height: 875 } }
+  it('restores size and position, enforces the minimum and drops off-screen positions', () => {
+    expect(restoreBounds({ width: 1200, height: 700, x: 50, y: 60, maximized: false }, [display])).toEqual({ width: 1200, height: 700, x: 50, y: 60 })
+    expect(restoreBounds({ width: 300, height: 300, maximized: false }, [display])).toEqual({ width: 800, height: 550 })
+    expect(restoreBounds({ width: 1000, height: 650, x: 5000, y: 60, maximized: false }, [display])).toEqual({ width: 1000, height: 650 })
+    expect(restoreBounds({ width: 1000, height: 650, x: -900, y: 60, maximized: false }, [display, { workArea: { x: -1920, y: 0, width: 1920, height: 1080 } }])).toMatchObject({ x: -900 })
+  })
+
+  function fakeWindow() {
+    const handlers = new Map<string, (e: { preventDefault(): void }) => void>()
+    return { win: { on: (ev: string, h: never) => void handlers.set(ev, h), close: vi.fn(() => handlers.get('close')?.({ preventDefault() { /* noop */ } })) }, handlers }
+  }
+  it('asks before closing during an install, defaults to "continue", and cancels the install on confirm', async () => {
+    const { win, handlers } = fakeWindow()
+    const controller = { state: () => ({ kind: 'installing' }) as GameState, cancel: vi.fn() }
+    const box = vi.fn(async () => ({ response: 1, checkboxChecked: false }))
+    attachCloseGuard(win as never, controller, box as never)
+    const prevented = vi.fn()
+    handlers.get('close')!({ preventDefault: prevented })
+    expect(prevented).toHaveBeenCalled()
+    expect((box.mock.calls as unknown[][])[0]![1]).toMatchObject({ message: CLOSE_COPY.title, buttons: [CLOSE_COPY.keep, CLOSE_COPY.quit], defaultId: 0 })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(controller.cancel).toHaveBeenCalled()
+    expect(win.close).toHaveBeenCalled()
+  })
+  it('keeps the window (and the download) when the player chooses to continue', async () => {
+    const { win, handlers } = fakeWindow()
+    const controller = { state: () => ({ kind: 'installing' }) as GameState, cancel: vi.fn() }
+    attachCloseGuard(win as never, controller, (async () => ({ response: 0, checkboxChecked: false })) as never)
+    handlers.get('close')!({ preventDefault() { /* noop */ } })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(controller.cancel).not.toHaveBeenCalled()
+    expect(win.close).not.toHaveBeenCalled()
+  })
+  it.each(['idle', 'running', 'checking', 'error'])('closes without asking in state %s', (kind) => {
+    const { win, handlers } = fakeWindow()
+    const box = vi.fn()
+    attachCloseGuard(win as never, { state: () => ({ kind }) as GameState, cancel: vi.fn() }, box as never)
+    const prevented = vi.fn()
+    handlers.get('close')!({ preventDefault: prevented })
+    expect(prevented).not.toHaveBeenCalled()
+    expect(box).not.toHaveBeenCalled()
+  })
+})

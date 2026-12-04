@@ -271,7 +271,7 @@ States: pristine (input focused, primary disabled until valid); invalid (inline 
 
 ### 5.5 Log drawer
 
-Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Игра** (default while running) / **Лаунчер**. Body: `code-bg`, JetBrains Mono 13/1.5, selectable text, auto-scroll to bottom; scrolling up pauses auto-scroll and shows a "Вниз ↓" pill. stderr lines in `danger-text`, lines containing `WARN` in `accent-2`. Footer: "Скопировать диагностику", "Открыть папку журналов". Empty state (no game run yet): "Здесь появятся сообщения игры после запуска." Shortcut ⌘L toggles the drawer (shown in the icon tooltip).
+Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Игра** (default while running) / **Лаунчер**. Body: `code-bg`, JetBrains Mono 13/1.5, selectable text, auto-scroll to bottom; scrolling up pauses auto-scroll and shows a "Вниз ↓" pill. lines starting with `[stderr] ` (the main process marks stderr this way) and `[ERROR]` in `danger-text`, lines starting with `[WARN]` in `accent-2`; keep or strip the `[stderr] ` marker when rendering. Footer: "Скопировать диагностику", "Открыть папку журналов". Empty state (no game run yet): "Здесь появятся сообщения игры после запуска." Shortcut ⌘L toggles the drawer (shown in the icon tooltip).
 
 ### 5.6 Settings screen
 

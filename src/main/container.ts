@@ -1,0 +1,123 @@
+import { mkdirSync } from 'node:fs'
+import { FileLogger } from '@adapters/log/fileLogger'
+import { assertAllowedGameDir, resolvePaths } from '@adapters/paths'
+import type { LauncherPaths } from '@adapters/paths'
+import { XmclInstaller } from '@adapters/xmcl/installer'
+import { XmclJavaRuntime, managedJavaPath } from '@adapters/xmcl/javaRuntime'
+import { XmclGameLauncher } from '@adapters/xmcl/launcher'
+import { FileManifestCache, HttpVersionManifestSource } from '@adapters/xmcl/versionManifest'
+import { GameControllerImpl } from '@core/GameController'
+import type { KeyValueStore, Logger, SystemInfo } from '@core/ports'
+import { DiagnosticsServiceImpl } from '@core/services/DiagnosticsService'
+import { InstallationServiceImpl } from '@core/services/InstallationService'
+import { JavaServiceImpl } from '@core/services/JavaService'
+import { LaunchServiceImpl } from '@core/services/LaunchService'
+import { ProfileServiceImpl } from '@core/services/ProfileService'
+import { SessionServiceImpl } from '@core/services/SessionService'
+import { SettingsServiceImpl } from '@core/services/SettingsService'
+import { VersionServiceImpl } from '@core/services/VersionService'
+import type { DiagnosticsService, SessionService, SettingsService, VersionService, JavaService } from '@core/services/types'
+import type { ErrorCode } from '@shared/errors'
+import type { AppInfo } from '@shared/ipc'
+import { createRedactor } from '@shared/redact'
+
+export interface ContainerInput {
+  /** `app.getPath('userData')` after `app.setName('MC World Launcher')`. */
+  userDataDir: string
+  home: string
+  appVersion: string
+  system: SystemInfo
+  /** The persistent store (electron-store in production). */
+  store: KeyValueStore
+  /** Dev only: the next `primary()` fails with this code. The caller passes it only in development builds. */
+  fakeError?: ErrorCode | undefined
+}
+
+export interface Container {
+  paths: LauncherPaths
+  logger: Logger & { tail(lines: number): string[] }
+  redact: (text: string) => string
+  appInfo: AppInfo
+  settings: SettingsService
+  session: SessionService
+  versions: VersionService
+  java: JavaService
+  diagnostics: DiagnosticsService
+  controller: GameControllerImpl
+}
+
+/** Composition root: builds adapters and services (ARCHITECTURE §3). Electron-free so tests can build it with a temp dir. */
+export function createContainer(input: ContainerInput): Container {
+  const paths = resolvePaths(input.userDataDir)
+  mkdirSync(paths.logsDir, { recursive: true })
+  const clock = { now: Date.now }
+  const redact = createRedactor({ home: input.home })
+  const logger = new FileLogger({ file: paths.launcherLog, redact, clock })
+  logger.info('launcher starting', { version: input.appVersion, platform: input.system.platform, arch: input.system.arch, memoryMb: input.system.totalMemoryMb })
+
+  const settings = new SettingsServiceImpl({
+    store: input.store,
+    system: input.system,
+    defaultGameDir: paths.defaultGameDir,
+    logger,
+    clock,
+    assertGameDir: (dir) => void assertAllowedGameDir(dir, input.home, process.env['APPDATA']),
+  })
+  const session = new SessionServiceImpl(new ProfileServiceImpl(settings))
+
+  const versions = new VersionServiceImpl({
+    source: new HttpVersionManifestSource(),
+    cache: new FileManifestCache(paths.manifestCache),
+    clock,
+    logger,
+  })
+  const installer = new XmclInstaller()
+  const installation = new InstallationServiceImpl({ installer, versions, settings, logger })
+  const java = new JavaServiceImpl({
+    settings,
+    installer,
+    runtime: new XmclJavaRuntime(),
+    system: input.system,
+    runtimesDir: paths.runtimesDir,
+    managedJavaPath: (dir) => managedJavaPath(dir, input.system.platform),
+    logger,
+  })
+  const launch = new LaunchServiceImpl({ launcher: new XmclGameLauncher({ logger, redact }), settings, logger })
+
+  const diagnostics = new DiagnosticsServiceImpl({
+    paths: { logsDir: paths.logsDir, launcherLog: paths.launcherLog },
+    redact,
+    clock,
+    logger,
+    launcherTail: (n) => logger.tail(n),
+    appVersion: input.appVersion,
+    system: input.system,
+    settings,
+    snapshot: async () => {
+      const id = settings.get().selectedVersion
+      const installStatus = await installation.status(id).catch(() => 'unknown')
+      const resolution = await java.resolve(id).catch((e: unknown) => `unavailable (${e instanceof Error ? e.message : String(e)})`)
+      const javaLine =
+        typeof resolution === 'string'
+          ? resolution
+          : 'found' in resolution
+            ? `${resolution.found.path} ${resolution.found.version} ${resolution.found.arch} (${resolution.found.source})`
+            : `not installed yet (needs ${resolution.missing.component}, Java ${resolution.missing.major})`
+      return { installStatus, java: javaLine }
+    },
+  })
+
+  const controller = new GameControllerImpl({ settings, installation, java, launch, session, diagnostics, logger, clock, fakeError: input.fakeError, redact })
+  return {
+    paths,
+    logger,
+    redact,
+    appInfo: { version: input.appVersion, platform: input.system.platform, arch: input.system.arch, totalMemoryMb: input.system.totalMemoryMb },
+    settings,
+    session,
+    versions,
+    java,
+    diagnostics,
+    controller,
+  }
+}

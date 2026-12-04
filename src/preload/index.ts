@@ -1,4 +1,5 @@
-import { contextBridge } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
+import { createBridge } from './bridge'
 
-// Stub (S00). S11 replaces this with the typed LauncherBridge from @shared/ipc.
-contextBridge.exposeInMainWorld('launcher', Object.freeze({ stub: true }))
+// Exactly the typed LauncherBridge; ipcRenderer itself is never exposed.
+contextBridge.exposeInMainWorld('launcher', createBridge(ipcRenderer as never))

@@ -1,0 +1,49 @@
+import type { LauncherBridge } from '@shared/ipc'
+
+/** The slice of `ipcRenderer` the bridge needs. */
+export interface IpcRendererLike {
+  invoke(channel: string, ...args: unknown[]): Promise<unknown>
+  on(channel: string, listener: (event: unknown, ...args: never[]) => void): void
+  removeListener(channel: string, listener: (event: unknown, ...args: never[]) => void): void
+}
+
+/**
+ * Build the object exposed as `window.launcher`: a fixed set of functions, each tied to one channel. Channel names are
+ * literals on purpose (the sandboxed preload must not pull zod in through `@shared/ipc` values); a unit test checks them
+ * against `INVOKE_CHANNELS` / `PUSH_CHANNELS`.
+ */
+export function createBridge(ipc: IpcRendererLike): LauncherBridge {
+  const call = <T>(channel: string, payload?: unknown): Promise<T> => (payload === undefined ? ipc.invoke(channel) : ipc.invoke(channel, payload)) as Promise<T>
+  const subscribe = <T>(channel: string, cb: (value: T) => void): (() => void) => {
+    const listener = (_e: unknown, value: T): void => cb(value)
+    ipc.on(channel, listener as never)
+    return () => ipc.removeListener(channel, listener as never)
+  }
+  return {
+    app: { info: () => call('app:info') },
+    settings: { get: () => call('settings:get'), update: (patch) => call('settings:update', patch) },
+    session: { get: () => call('session:get'), setNickname: (nickname) => call('session:setNickname', { nickname }) },
+    versions: { list: (opts) => call('versions:list', { includeUnverified: opts.includeUnverified }) },
+    game: {
+      state: () => call('game:state'),
+      primary: () => call('game:primary'),
+      install: () => call('game:install'),
+      cancel: () => call('game:cancel'),
+      stop: () => call('game:stop'),
+      retry: () => call('game:retry'),
+      refresh: () => call('game:refresh'),
+    },
+    java: { detect: () => call('java:detect'), validate: (path) => call('java:validate', { path }) },
+    dialog: { pickJava: () => call('dialog:pickJava'), pickGameDir: () => call('dialog:pickGameDir') },
+    shell: { openGameDir: () => call('shell:openGameDir'), openLogsDir: () => call('shell:openLogsDir') },
+    diag: {
+      collect: () => call('diag:collect'),
+      recentLog: (req) => call('diag:recentLog', req.source === undefined ? { lines: req.lines } : { lines: req.lines, source: req.source }),
+    },
+    on: {
+      gameState: (cb) => subscribe('game:state', cb),
+      gameLog: (cb) => subscribe('game:log', cb),
+      sessionChanged: (cb) => subscribe('session:changed', cb),
+    },
+  }
+}

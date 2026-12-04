@@ -155,7 +155,7 @@ export class XmclInstaller implements MinecraftInstaller {
     // 2. asset index (hash layout; diagnoseInstallation expects it, see docs/SPIKE.md problem 4)
     const assetOpts = { useHashForAssetsIndex: true, ...(this.opts.hosts?.assetsHost ? { assetsHost: this.opts.hosts.assetsHost } : {}) }
     plannedFiles += 1
-    await stage('asset-index', 'assets', resolveAssetMetadataInstallManifest(resolved, folder, assetOpts))
+    await stage('asset-index', 'version', resolveAssetMetadataInstallManifest(resolved, folder, assetOpts))
     resolved = await Version.parse(folder, meta.id)
 
     // 3. client jar + libraries, then asset objects

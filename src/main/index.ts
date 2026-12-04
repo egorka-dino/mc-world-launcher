@@ -1,7 +1,18 @@
-import { app } from 'electron'
+import { totalmem, homedir } from 'node:os'
+import { app, dialog, ipcMain, screen, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { fileURLToPath } from 'node:url'
+import { createElectronStore } from '@adapters/store/electronStore'
+import { errorCodeSchema } from '@shared/errors'
+import type { ErrorCode } from '@shared/errors'
+import { INVOKE_CHANNELS } from '@shared/ipc'
+import { createContainer } from './container'
+import type { Container } from './container'
+import { createIpcHandlers, isTrustedSender } from './ipc'
+import { createLogBatcher, createStatePusher } from './throttle'
+import { attachCloseGuard } from './closeGuard'
 import { createMainWindow } from './window'
+import { attachWindowPrefs, restoreBounds } from './windowPrefs'
 
 // Must run before app.getPath('userData') is read anywhere (ARCHITECTURE §7).
 app.setName('MC World Launcher')
@@ -10,11 +21,96 @@ const preloadPath = fileURLToPath(new URL('../preload/index.cjs', import.meta.ur
 const rendererFile = fileURLToPath(new URL('../renderer/index.html', import.meta.url))
 
 let mainWindow: BrowserWindow | null = null
+let container: Container | null = null
+let ipcRegistered = false
 
-function openMainWindow(): void {
+/** Dev only. The whole branch (and the variable name) is removed from production bundles. */
+function devFakeError(): ErrorCode | undefined {
+  if (!import.meta.env.DEV) return undefined
+  const parsed = errorCodeSchema.safeParse(process.env['MCWL_FAKE_ERROR'])
+  return parsed.success ? parsed.data : undefined
+}
+
+function buildContainer(): Container {
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+  const platform = process.platform === 'win32' || process.platform === 'linux' ? process.platform : 'darwin'
+  return createContainer({
+    userDataDir: app.getPath('userData'),
+    home: homedir(),
+    appVersion: app.getVersion(),
+    system: { platform, arch, totalMemoryMb: Math.round(totalmem() / 1024 / 1024) },
+    store: createElectronStore(),
+    fakeError: devFakeError(),
+  })
+}
+
+function registerIpc(c: Container): void {
+  if (ipcRegistered) return
+  ipcRegistered = true
+  const handlers = createIpcHandlers({
+    appInfo: c.appInfo,
+    settings: c.settings,
+    session: c.session,
+    versions: c.versions,
+    java: c.java,
+    controller: c.controller,
+    diagnostics: c.diagnostics,
+    redact: c.redact,
+    platform: {
+      async pickJava() {
+        const opts = { title: 'Java', properties: ['openFile' as const] }
+        const r = await (mainWindow ? dialog.showOpenDialog(mainWindow, opts) : dialog.showOpenDialog(opts))
+        return r.canceled ? null : (r.filePaths[0] ?? null)
+      },
+      async pickGameDir() {
+        const opts = { title: 'Папка игры', properties: ['openDirectory' as const, 'createDirectory' as const] }
+        const r = await (mainWindow ? dialog.showOpenDialog(mainWindow, opts) : dialog.showOpenDialog(opts))
+        return r.canceled ? null : (r.filePaths[0] ?? null)
+      },
+      async openPath(path) {
+        const error = await shell.openPath(path)
+        if (error) throw new Error(error)
+      },
+    },
+  })
+  for (const channel of INVOKE_CHANNELS) {
+    ipcMain.handle(channel, (event, payload: unknown) => {
+      const url = event.senderFrame?.url ?? ''
+      if (!isTrustedSender(url, process.env['ELECTRON_RENDERER_URL'])) {
+        c.logger.warn('rejected an IPC call from an untrusted sender', { channel, url })
+        return { ok: false, error: { code: 'INVALID_INPUT', message: 'Invalid request' } }
+      }
+      return handlers[channel](payload)
+    })
+  }
+}
+
+function wirePushes(c: Container, win: BrowserWindow): void {
+  const send = (channel: string, value: unknown): void => {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, value)
+  }
+  const unsubscribers = [
+    c.controller.subscribe(createStatePusher((s) => send('game:state', s))),
+    c.session.onChange((s) => send('session:changed', s)),
+  ]
+  const batcher = createLogBatcher((lines) => send('game:log', lines))
+  unsubscribers.push(c.diagnostics.onGameLine((_stream, line) => batcher.push(line)))
+  win.on('closed', () => {
+    batcher.flush()
+    for (const off of unsubscribers) off()
+  })
+}
+
+function openMainWindow(c: Container): void {
   const devUrl = process.env['ELECTRON_RENDERER_URL']
-  mainWindow = createMainWindow(preloadPath, devUrl ? { url: devUrl } : { file: rendererFile })
-  mainWindow.on('closed', () => {
+  const bounds = restoreBounds(c.settings.get().window, screen.getAllDisplays())
+  const win = createMainWindow(preloadPath, devUrl ? { url: devUrl } : { file: rendererFile }, bounds)
+  mainWindow = win
+  if (c.settings.get().window.maximized) win.maximize()
+  attachWindowPrefs(win, c.settings)
+  attachCloseGuard(win, c.controller, (w, o) => dialog.showMessageBox(w, o))
+  wirePushes(c, win)
+  win.on('closed', () => {
     mainWindow = null
   })
 }
@@ -30,7 +126,12 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.on('window-all-closed', () => app.quit())
   app.on('activate', () => {
-    if (!mainWindow) openMainWindow()
+    if (!mainWindow && container) openMainWindow(container)
   })
-  void app.whenReady().then(openMainWindow)
+  void app.whenReady().then(() => {
+    container = buildContainer()
+    registerIpc(container)
+    openMainWindow(container)
+    void container.controller.refresh().catch(() => undefined)
+  })
 }

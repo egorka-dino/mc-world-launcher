@@ -13,11 +13,12 @@ export function isAllowedExternalUrl(raw: string): boolean {
   }
 }
 
-/** Pure: the exact BrowserWindow options required by ARCHITECTURE §2. */
-export function mainWindowOptions(preloadPath: string): BrowserWindowConstructorOptions {
+/** Pure: the exact BrowserWindow options required by ARCHITECTURE §2. `bounds` are restored window preferences (S11). */
+export function mainWindowOptions(preloadPath: string, bounds?: { width: number; height: number; x?: number; y?: number }): BrowserWindowConstructorOptions {
   return {
-    width: 1000,
-    height: 650,
+    width: bounds?.width ?? 1000,
+    height: bounds?.height ?? 650,
+    ...(bounds?.x !== undefined && bounds.y !== undefined ? { x: bounds.x, y: bounds.y } : {}),
     minWidth: 800,
     minHeight: 550,
     resizable: true,
@@ -35,8 +36,12 @@ export function mainWindowOptions(preloadPath: string): BrowserWindowConstructor
   }
 }
 
-export function createMainWindow(preloadPath: string, rendererTarget: { url: string } | { file: string }): BrowserWindow {
-  const win = new BrowserWindow(mainWindowOptions(preloadPath))
+export function createMainWindow(
+  preloadPath: string,
+  rendererTarget: { url: string } | { file: string },
+  bounds?: { width: number; height: number; x?: number; y?: number },
+): BrowserWindow {
+  const win = new BrowserWindow(mainWindowOptions(preloadPath, bounds))
 
   win.once('ready-to-show', () => win.show())
 
