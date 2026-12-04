@@ -1,0 +1,125 @@
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { FileManifestCache, HttpVersionManifestSource, parseVersionManifest } from '../../src/adapters/xmcl/versionManifest'
+import { VersionServiceImpl } from '../../src/core/services/VersionService'
+import type { CachedManifest, ManifestCache } from '../../src/core/services/VersionService'
+import { LauncherError } from '../../src/shared/errors'
+import type { RawVersionManifest } from '../../src/shared/versions'
+import { spyLogger } from '../helpers/testDeps'
+
+const fixture = JSON.parse(readFileSync(join(__dirname, '../fixtures/version_manifest_v2.json'), 'utf8')) as RawVersionManifest
+
+class MemCache implements ManifestCache {
+  constructor(public entry?: CachedManifest) {}
+  async read() { return this.entry }
+  async write(e: CachedManifest) { this.entry = e }
+}
+function make(opts: { fetch?: () => Promise<RawVersionManifest>; cache?: MemCache; now?: () => number } = {}) {
+  const cache = opts.cache ?? new MemCache()
+  let calls = 0
+  const source = { fetch: async () => { calls++; return (opts.fetch ?? (async () => fixture))() } }
+  const svc = new VersionServiceImpl({ source, cache, clock: { now: opts.now ?? (() => 1_000_000) }, logger: spyLogger(), memoMs: 0 })
+  return { svc, cache, calls: () => calls }
+}
+const offline = async (): Promise<RawVersionManifest> => { throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }) }
+
+describe('VersionService.list', () => {
+  it('excludes snapshots; default list is only the supported 1.21.1', async () => {
+    const { items, source } = await make().svc.list({ includeUnverified: false })
+    expect(items.map((i) => i.id)).toEqual(['1.21.1'])
+    expect(items[0]).toMatchObject({ supported: true, install: 'unknown' })
+    expect(source).toBe('network')
+  })
+
+  it('with includeUnverified lists all releases newest first; only 1.21.1 is supported', async () => {
+    const { items } = await make().svc.list({ includeUnverified: true })
+    expect(items.map((i) => i.id)).toEqual(['26.3', '26.2', '26.1.2', '26.1.1', '26.1', '1.21.1', '1.20.4', '1.16.5'])
+    expect(items.some((i) => i.id.includes('pre') || i.id.includes('snapshot') || i.id.includes('rc'))).toBe(false)
+    expect(items.filter((i) => i.supported).map((i) => i.id)).toEqual(['1.21.1'])
+  })
+
+  it('network failure with a cache returns the cached copy (source cache, original fetchedAt)', async () => {
+    const cache = new MemCache({ fetchedAt: 42, manifest: fixture })
+    const res = await make({ fetch: offline, cache }).svc.list({ includeUnverified: false })
+    expect(res).toMatchObject({ source: 'cache', fetchedAt: 42 })
+    expect(res.items.map((i) => i.id)).toEqual(['1.21.1'])
+  })
+
+  it('network failure without a cache → MANIFEST_UNAVAILABLE', async () => {
+    await expect(make({ fetch: offline }).svc.list({ includeUnverified: false })).rejects.toMatchObject({ code: 'MANIFEST_UNAVAILABLE' })
+  })
+
+  it('a successful fetch writes the cache; a failing cache write does not fail the list', async () => {
+    const { svc, cache } = make({ now: () => 777 })
+    await svc.list({ includeUnverified: false })
+    expect(cache.entry).toMatchObject({ fetchedAt: 777 })
+    const broken: ManifestCache = { read: async () => undefined, write: async () => { throw new Error('disk full') } }
+    const s2 = new VersionServiceImpl({ source: { fetch: async () => fixture }, cache: broken, clock: { now: () => 1 }, logger: spyLogger(), memoMs: 0 })
+    await expect(s2.list({ includeUnverified: false })).resolves.toMatchObject({ source: 'network' })
+  })
+
+  it('reuses a fresh network result within the memo window', async () => {
+    let t = 0
+    const cache = new MemCache()
+    let n = 0
+    const svc = new VersionServiceImpl({ source: { fetch: async () => { n++; return fixture } }, cache, clock: { now: () => t }, logger: spyLogger(), memoMs: 60_000 })
+    await svc.list({ includeUnverified: false })
+    t = 30_000
+    await svc.list({ includeUnverified: true })
+    expect(n).toBe(1)
+    t = 61_000
+    await svc.list({ includeUnverified: false })
+    expect(n).toBe(2)
+  })
+})
+
+describe('VersionService.getMeta', () => {
+  it('returns url and 40-char sha1 of 1.21.1', async () => {
+    const meta = await make().svc.getMeta('1.21.1')
+    expect(meta.sha1).toMatch(/^[0-9a-f]{40}$/)
+    expect(meta.url).toBe('https://piston-meta.mojang.com/v1/packages/c2edce3f2e7ea75b0bb0cdf778c6876aa00f2b14/1.21.1.json')
+  })
+  it('works from the cache when offline and rejects unknown ids', async () => {
+    const cache = new MemCache({ fetchedAt: 1, manifest: fixture })
+    const { svc } = make({ fetch: offline, cache })
+    await expect(svc.getMeta('1.21.1')).resolves.toMatchObject({ id: '1.21.1' })
+    await expect(svc.getMeta('9.9.9')).rejects.toBeInstanceOf(LauncherError)
+  })
+})
+
+describe('manifest parsing, source and file cache', () => {
+  it('parseVersionManifest skips invalid entries and rejects documents without versions', () => {
+    const doc = { latest: { release: '1', snapshot: '2' }, versions: [fixture.versions[0], { id: 'bad' }, 5] }
+    expect(parseVersionManifest(doc).versions).toHaveLength(1)
+    expect(() => parseVersionManifest({ versions: [{ id: 'bad' }] })).toThrow()
+    expect(() => parseVersionManifest('<html>')).toThrow()
+    expect(() => parseVersionManifest(null)).toThrow()
+  })
+
+  it('malformed JSON from the network does not overwrite a good cache and the cache is served', async () => {
+    const good: CachedManifest = { fetchedAt: 5, manifest: fixture }
+    const cache = new MemCache(good)
+    const source = new HttpVersionManifestSource('https://x.invalid/m.json', (async () => new Response('<html>not json</html>', { status: 200 })) as typeof fetch)
+    const svc = new VersionServiceImpl({ source, cache, clock: { now: () => 99 }, logger: spyLogger(), memoMs: 0 })
+    expect(await svc.list({ includeUnverified: false })).toMatchObject({ source: 'cache', fetchedAt: 5 })
+    expect(cache.entry).toBe(good)
+  })
+
+  it('HTTP errors map to DOWNLOAD_FAILED inside the source', async () => {
+    const source = new HttpVersionManifestSource('https://x.invalid/m.json', (async () => new Response('', { status: 503 })) as typeof fetch)
+    await expect(source.fetch()).rejects.toMatchObject({ code: 'DOWNLOAD_FAILED' })
+  })
+
+  it('FileManifestCache round-trips and ignores a corrupt file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcwl-cache-'))
+    const cache = new FileManifestCache(join(dir, 'cache', 'version_manifest_v2.json'))
+    expect(await cache.read()).toBeUndefined()
+    await cache.write({ fetchedAt: 12, manifest: fixture })
+    expect((await cache.read())?.fetchedAt).toBe(12)
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(join(dir, 'cache', 'version_manifest_v2.json'), '{oops')
+    expect(await cache.read()).toBeUndefined()
+  })
+})
