@@ -42,18 +42,19 @@ describe('package.json (v0.2)', () => {
 
 describe('release workflow (D8: CI publishes, guarded)', () => {
   const wf = readFileSync('.github/workflows/release.yml', 'utf8')
-  it('publishes the release directly, never as a draft', () => {
+  it('ends with a published release (a draft only while the assets are uploaded and checked)', () => {
     expect(wf).toContain('gh release create')
-    expect(wf).not.toMatch(/--draft/)
+    expect(wf).toContain('--draft=false')
   })
   it('refuses to publish when the tag, the feed version or the assets do not line up', () => {
     expect(wf).toContain('does not match package.json version')
-    expect(wf).toMatch(/latest-mac\.yml is not version/)
-    expect(wf).toMatch(/release \$TAG already exists/)
+    expect(wf).toContain('verify-release-assets.mjs assets')
+    expect(wf).toContain('release $TAG already exists')
     expect(wf).toMatch(/release:\n {4}needs: build/)
   })
-  it('a manual run is a dry run by default and can only publish from main', () => {
-    expect(wf).toMatch(/dry_run:[\s\S]*?default: true/)
-    expect(wf).toContain('a manual publish is only allowed from main')
+  it('a manual run is a dry run: it builds from main and never publishes', () => {
+    expect(wf).toContain('a manual run is only allowed from main')
+    expect(wf).toMatch(/if: github\.event_name == 'push'/)
+    expect(wf).not.toContain('dry_run')
   })
 })

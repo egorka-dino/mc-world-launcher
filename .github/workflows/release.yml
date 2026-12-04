@@ -1,58 +1,75 @@
 name: Release
 
-# Builds the universal macOS app for a version tag (or a manual run) and publishes it as a GitHub Release (no draft: the update feed must see it at once).
-# Ad-hoc signed unless the signing secrets exist (CSC_LINK, CSC_KEY_PASSWORD); notarized only when the Apple secrets
-# (APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID) exist as well.
+# Builds the universal macOS app for a version tag and publishes it as a GitHub Release. Trust model: docs/RELEASE-SECURITY.md.
 #
-# Assets (stable names, see docs/PLAN-v0.2.md §2):
-#   MC-World-Launcher-mac-universal.dmg, MC-World-Launcher-mac-universal.zip, latest-mac.yml, SHA256SUMS.txt
+#  - Only a commit that is an ancestor of origin/main can be built (tag ruleset + a check here). A manual run is a dry run from main.
+#  - Secrets (Apple signing, the update-manifest signing key) exist only in the `release` environment and are read by steps that run
+#    after every check. The manifest key is exposed to exactly one step of the `release` job.
+#  - The update manifest (version, zip name, size, sha512; ed25519) is signed here; the app refuses updates without a valid signature.
 #
-# workflow_dispatch defaults to a dry run: it builds and uploads the workflow artifact but creates no release.
+# Assets (stable names, docs/PLAN-v0.2.md §2):
+#   MC-World-Launcher-mac-universal.dmg, .zip, latest-mac.yml, update-manifest.json, update-manifest.json.sig, SHA256SUMS.txt
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Build and upload the workflow artifact only; create no release
-        type: boolean
-        default: true
+  workflow_dispatch: # dry run only: build and verify, upload the workflow artifact, publish nothing
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Actions are pinned to commit SHAs (the comment names the release). Update them deliberately, with a diff to review.
 jobs:
   build:
     runs-on: macos-latest
+    environment: release
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4 # pnpm version comes from "packageManager" in package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
+          fetch-depth: 0 # the ancestry check needs main's history
+          persist-credentials: false
 
-      - name: Check the version
+      - name: Check what is being built
         id: version
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF: ${{ github.ref }}
         run: |
+          set -euo pipefail
           version=$(node -p "require('./package.json').version")
-          if [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" != "v$version" ]; then
-            echo "::error::tag $REF_NAME does not match package.json version $version"
-            exit 1
+          if [ "$EVENT_NAME" = "push" ]; then
+            [ "$REF_TYPE" = "tag" ] || { echo "::error::a release is built from a tag"; exit 1; }
+            [ "$REF_NAME" = "v$version" ] || { echo "::error::tag $REF_NAME does not match package.json version $version"; exit 1; }
+          else
+            [ "$REF" = "refs/heads/main" ] || { echo "::error::a manual run is only allowed from main"; exit 1; }
           fi
+          # Only reviewed code: the commit must be reachable from main.
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_SHA is not an ancestor of origin/main"; exit 1; }
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0 (pnpm version comes from "packageManager" in package.json)
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck && pnpm lint && pnpm test
+      - run: pnpm build
+      # The bundle that is about to be packaged: no e2e/dev hooks, GitHub-only feed, update public key present.
+      - run: MCWL_BUNDLE_OUT=out pnpm exec vitest run tests/unit/production-bundle.test.ts
 
-      # Signing/notarization variables are exported only when the secret is non-empty: an empty value must not
-      # be mistaken for "signing configured". Without a certificate the whole bundle is ad-hoc signed by the
+      # Signing/notarization variables are exported only now (after every check) and only when the secret is non-empty: an empty
+      # value must not be mistaken for "signing configured". Without a certificate the whole bundle is ad-hoc signed by the
       # electron-builder afterSign hook (build/adhoc-sign.cjs); otherwise a downloaded copy is reported as damaged.
       - name: Configure signing (optional)
         env:
@@ -85,102 +102,114 @@ jobs:
             echo "Ad-hoc signed build (no signing secrets)"
           fi
 
-      - run: pnpm build
       - run: pnpm exec electron-builder --mac --universal --publish never
 
-      - name: Check the build
+      - name: Check the build (feed, zip and dmg)
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          cd dist
-          for f in MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip latest-mac.yml; do
-            test -f "$f" || { echo "::error::missing $f"; exit 1; }
-          done
-          # every file named in latest-mac.yml must exist next to it
-          names=$(sed -nE 's/^[[:space:]]*(- )?(url|path):[[:space:]]*(.+)$/\3/p' latest-mac.yml | sort -u)
-          [ -n "$names" ] || { echo "::error::latest-mac.yml names no files"; exit 1; }
-          for n in $names; do test -f "$n" || { echo "::error::latest-mac.yml names $n, which does not exist"; exit 1; }; done
-          grep -qx "version: $VERSION" latest-mac.yml || { echo "::error::latest-mac.yml version is not $VERSION"; exit 1; }
-
-          # the app inside the dmg: signature valid, both architectures, right version
-          mnt=$(mktemp -d)
-          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" MC-World-Launcher-mac-universal.dmg
+          # latest-mac.yml: every file it names exists with exactly the announced size and SHA-512
+          node scripts/verify-release-assets.mjs dist "$VERSION"
+          # the zip is what the updater installs: extract it somewhere else and hold its app to the same checks as the dmg's
+          work=$(mktemp -d)
+          mkdir "$work/zip"
+          ditto -x -k dist/MC-World-Launcher-mac-universal.zip "$work/zip"
+          [ "$(ls "$work/zip" | grep -vc '^__MACOSX$')" = "1" ] || { echo "::error::the zip must contain exactly one app"; exit 1; }
+          scripts/verify-mac-app.sh "$work/zip/MC World Launcher.app" "$VERSION"
+          mnt="$work/dmg"
+          mkdir "$mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" dist/MC-World-Launcher-mac-universal.dmg
           trap 'hdiutil detach "$mnt" -force >/dev/null || true' EXIT
-          app="$mnt/MC World Launcher.app"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          archs=$(lipo -archs "$app/Contents/MacOS/MC World Launcher")
-          echo "architectures: $archs"
-          case " $archs " in *" arm64 "*) ;; *) echo "::error::arm64 missing"; exit 1 ;; esac
-          case " $archs " in *" x86_64 "*) ;; *) echo "::error::x86_64 missing"; exit 1 ;; esac
-          short=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
-          [ "$short" = "$VERSION" ] || { echo "::error::CFBundleShortVersionString $short is not $VERSION"; exit 1; }
-          scheme=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Contents/Info.plist")
-          [ "$scheme" = "mcworld-launcher" ] || { echo "::error::URL scheme $scheme is not mcworld-launcher"; exit 1; }
+          scripts/verify-mac-app.sh "$mnt/MC World Launcher.app" "$VERSION"
 
-          shasum -a 256 MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-universal
           path: |
             dist/MC-World-Launcher-mac-universal.dmg
             dist/MC-World-Launcher-mac-universal.zip
             dist/latest-mac.yml
-            dist/SHA256SUMS.txt
           if-no-files-found: error
 
-  # Skipped for a dry run. Only this job can write to the repository. It publishes the release at once (no draft), so the
-  # update feed and the site's "latest" links see it immediately; the guards below are therefore the release gate.
+  # Tag pushes only. Only this job can write to the repository and only this job (one step) sees the manifest signing key.
+  # It publishes the release at once, so the update feed sees it immediately; the checks below are therefore the release gate.
   release:
-    needs: build # a failed version or artifact check in `build` means nothing is published
-    if: github.event_name == 'push' || inputs.dry_run == false
+    needs: build
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: mac-universal
           path: assets
+
       - name: Refuse to publish unless everything lines up
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
           TAG: ${{ needs.build.outputs.tag }}
+          REF: ${{ github.ref }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
           [ "$TAG" = "v$version" ] || { echo "::error::tag $TAG does not match package.json version $version"; exit 1; }
-          if [ "$EVENT_NAME" = "push" ]; then
-            [ "$REF" = "refs/tags/$TAG" ] || { echo "::error::pushed ref $REF is not the tag $TAG"; exit 1; }
-          else
-            [ "$REF" = "refs/heads/main" ] || { echo "::error::a manual publish is only allowed from main"; exit 1; }
+          [ "$REF" = "refs/tags/$TAG" ] || { echo "::error::pushed ref $REF is not the tag $TAG"; exit 1; }
+          # the tag still points at the commit this run built (it could have been moved after the run started)
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [ "$tagged" = "$GITHUB_SHA" ] || { echo "::error::tag $TAG points at $tagged, not at $GITHUB_SHA"; exit 1; }
+          # the artifact of the build job is what latest-mac.yml says it is
+          node scripts/verify-release-assets.mjs assets "$version"
+          # An API failure is a failure, not "no release". Only a missing release proceeds; a leftover draft of a failed run is replaced.
+          found=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft)"')
+          if [ -n "$found" ]; then
+            while read -r id draft; do
+              if [ "$draft" = "true" ]; then
+                echo "removing the leftover draft $id of a failed run"
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+              else
+                echo "::error::release $TAG already exists"; exit 1
+              fi
+            done <<< "$found"
           fi
-          grep -qx "version: $version" assets/latest-mac.yml || { echo "::error::latest-mac.yml is not version $version"; exit 1; }
-          for f in MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip latest-mac.yml SHA256SUMS.txt; do
-            test -s "assets/$f" || { echo "::error::asset $f is missing or empty"; exit 1; }
-          done
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::release $TAG already exists"; exit 1
-          fi
+
+      # The only step that sees the signing key. It fails (nothing is published) when the secret is missing or is not the key
+      # that belongs to the public key embedded in the app.
+      - name: Sign the update manifest
+        env:
+          MCWL_UPDATE_SIGNING_KEY: ${{ secrets.MCWL_UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.build.outputs.tag }}
+        run: node scripts/sign-update-manifest.mjs assets "${VERSION#v}"
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
         run: |
-          flags=""
-          case "$TAG" in *-*) flags="--prerelease" ;; *) flags="--latest" ;; esac
-          gh release create "$TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            $flags \
-            --title "MC World Launcher $TAG" \
-            --generate-notes \
+          set -euo pipefail
+          cd assets
+          shasum -a 256 MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip update-manifest.json > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+          case "$TAG" in *-*) kind="--prerelease" ;; *) kind="" ;; esac
+          # --verify-tag: never create the tag; a draft first, so nobody sees a release with missing files
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft $kind \
+            --title "MC World Launcher $TAG" --generate-notes \
             assets/MC-World-Launcher-mac-universal.dmg \
             assets/MC-World-Launcher-mac-universal.zip \
             assets/latest-mac.yml \
+            assets/update-manifest.json \
+            assets/update-manifest.json.sig \
             assets/SHA256SUMS.txt
+          have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | sort | join(" ")')
+          want="MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip SHA256SUMS.txt latest-mac.yml update-manifest.json update-manifest.json.sig"
+          [ "$have" = "$want" ] || { echo "::error::the draft has the wrong assets: $have"; exit 1; }
+          if [ -z "$kind" ]; then gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest; else gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false; fi
