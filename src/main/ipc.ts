@@ -4,6 +4,7 @@ import { LauncherError, toPublicError } from '@shared/errors'
 import type { PublicError } from '@shared/errors'
 import { INVOKE_CHANNELS, ipcPayloadSchemas } from '@shared/ipc'
 import type { AppInfo, InvokeChannel, IpcPayloadChannel, IpcResult } from '@shared/ipc'
+import type { SettingsPatch } from '@shared/settings'
 import type { GameController, DiagnosticsService, JavaService, SessionService, SettingsService, VersionService } from '@core/services/types'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
@@ -23,6 +24,8 @@ export interface IpcDeps {
   diagnostics: DiagnosticsService
   platform: PlatformApi
   redact: (text: string) => string
+  /** Remember a Java the player chose in the native dialog (the only way a custom Java becomes runnable). */
+  approveJava: (path: string) => void
 }
 
 export type IpcHandler = (payload: unknown) => Promise<IpcResult<unknown>>
@@ -68,7 +71,13 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
   const handlers: IpcHandlers = {
     'app:info': plain(() => d.appInfo),
     'settings:get': plain(() => d.settings.get()),
-    'settings:update': guarded('settings:update', (patch) => d.settings.update(patch)),
+    'settings:update': guarded('settings:update', (patch: SettingsPatch) => {
+      // Settings that decide what is installed or launched cannot change underneath a running install or game.
+      const busy = ['installing', 'launching', 'running', 'stopping'].includes(d.controller.state().kind)
+      const locked = (['gameDir', 'java', 'selectedVersion'] as const).find((k) => patch[k] !== undefined)
+      if (busy && locked) throw new LauncherError('SETTINGS_INVALID', { params: { field: locked, reason: 'busy' } })
+      return d.settings.update(patch)
+    }),
     'session:get': plain(() => d.session.get()),
     'session:setNickname': guarded('session:setNickname', (p: { nickname: string }) => d.session.setNickname(p.nickname)),
     'versions:list': guarded('versions:list', async (p: { includeUnverified: boolean }) => {
@@ -87,7 +96,11 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'game:refresh': plain(() => d.controller.refresh()),
     'java:detect': plain(() => d.java.detect()),
     'java:validate': guarded('java:validate', (p: { path: string }) => d.java.validateCustom(p.path)),
-    'dialog:pickJava': plain(() => d.platform.pickJava()),
+    'dialog:pickJava': plain(async () => {
+      const picked = await d.platform.pickJava()
+      if (picked) d.approveJava(picked) // only a path that came out of the native dialog is ever approved
+      return picked
+    }),
     'dialog:pickGameDir': plain(() => d.platform.pickGameDir()),
     'shell:openGameDir': plain(async () => {
       const dir = d.settings.get().gameDir
@@ -107,8 +120,32 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
   return handlers
 }
 
-/** Only pages of this app may invoke handlers: the dev server URL or the packaged `file://` renderer. */
-export function isTrustedSender(url: string, rendererDevUrl: string | undefined): boolean {
-  if (rendererDevUrl && url.startsWith(rendererDevUrl)) return true
-  return url.startsWith('file://') && /\/renderer\/index\.html(?:[?#].*)?$/.test(url)
+export interface TrustedRenderer {
+  /** Development server URL; only ever set when the app is not packaged. */
+  devUrl?: string | undefined
+  /** `file://` URL of the packaged renderer page. */
+  fileUrl: string
+}
+
+/**
+ * Only the app's own page may invoke handlers: in development the exact origin of the dev server, when packaged exactly the
+ * renderer's file URL (query and hash ignored). No prefix or suffix matching.
+ */
+export function isTrustedSender(url: string, trusted: TrustedRenderer): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (trusted.devUrl) {
+    try {
+      return parsed.origin !== 'null' && parsed.origin === new URL(trusted.devUrl).origin
+    } catch {
+      return false
+    }
+  }
+  if (parsed.protocol !== 'file:') return false
+  const expected = new URL(trusted.fileUrl)
+  return parsed.pathname === expected.pathname && parsed.host === expected.host
 }

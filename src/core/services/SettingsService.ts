@@ -24,6 +24,8 @@ export interface SettingsServiceDeps {
   clock?: Clock
   /** Throws GAME_DIR_FORBIDDEN for directories belonging to other launchers (adapters/paths.ts). */
   assertGameDir?: (dir: string) => void
+  /** Throws unless `path` is a custom Java approved through the native dialog. */
+  assertCustomJava?: (path: string) => void
 }
 
 function describeIssue(path: PropertyKey[], message: string): { field: string; reason: string } {
@@ -68,6 +70,7 @@ export class SettingsServiceImpl implements SettingsService {
       throw new LauncherError('SETTINGS_INVALID', { params: describeIssue(issue?.path ?? [], issue?.message ?? 'invalid'), cause: result.error })
     }
     if (parsedPatch.data.gameDir !== undefined) this.deps.assertGameDir?.(result.data.gameDir)
+    if (parsedPatch.data.java?.mode === 'custom') this.deps.assertCustomJava?.(parsedPatch.data.java.path)
     this.deps.store.set(SETTINGS_KEY, result.data)
     this.current = result.data
     for (const cb of [...this.listeners]) cb(this.get())

@@ -1,4 +1,5 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readdirSync, realpathSync } from 'node:fs'
+import type { Dirent } from 'node:fs'
 import { dirname, join, resolve, sep, basename } from 'node:path'
 import { LauncherError } from '@shared/errors'
 
@@ -76,4 +77,28 @@ export function assertAllowedGameDir(dir: string, home: string, appData?: string
     }
   }
   return resolve(dir)
+}
+
+/**
+ * `assertAllowedGameDir` plus the first level of the tree: a symbolic link inside the game folder (`versions`, `assets`,
+ * `libraries`, `saves`, ...) that leads into another launcher's folder is refused too. Run before every use of the
+ * folder (check, install, launch), not only when the setting is saved: links can change afterwards (review finding 2).
+ */
+export function assertSafeGameTree(dir: string, home: string, appData?: string): string {
+  const root = assertAllowedGameDir(dir, home, appData)
+  const forbidden = forbiddenGameDirs(home, appData).flatMap((f) => [resolve(f), realish(f)])
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(root, { withFileTypes: true })
+  } catch {
+    return root // not created yet
+  }
+  for (const e of entries) {
+    if (!e.isSymbolicLink()) continue
+    const target = realish(join(root, e.name))
+    if (forbidden.some((f) => inside(target, f))) {
+      throw new LauncherError('GAME_DIR_FORBIDDEN', { details: `${join(root, e.name)} points into another launcher's folder (${target})` })
+    }
+  }
+  return root
 }

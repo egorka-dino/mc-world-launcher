@@ -60,8 +60,9 @@ describe('probe parsing and helpers', () => {
 })
 
 describe('JavaService (fake runtime)', () => {
-  function make(opts: { probes?: Record<string, JavaProbe>; scan?: JavaProbe[]; installError?: unknown; java?: object } = {}) {
+  function make(opts: { probes?: Record<string, JavaProbe>; scan?: JavaProbe[]; installError?: unknown; java?: object; approved?: string[] | 'all' } = {}) {
     const settings = new SettingsServiceImpl({ store: new MemoryStore(), system: system(16), defaultGameDir: '/g', logger: spyLogger() })
+    const probeSpy = vi.fn()
     if (opts.java) settings.update({ java: opts.java as never })
     const probes = { ...opts.probes }
     const install = vi.fn(async (_c: string, dest: string) => {
@@ -71,16 +72,17 @@ describe('JavaService (fake runtime)', () => {
       return p
     })
     const runtime: JavaRuntimeInstaller = {
-      probe: async (p) => { const r = probes[p]; if (!r) throw new LauncherError('JAVA_INVALID'); return r },
+      probe: async (p) => { probeSpy(p); const r = probes[p]; if (!r) throw new LauncherError('JAVA_INVALID'); return r },
       scan: async () => opts.scan ?? [],
       install,
     }
     const svc = new JavaServiceImpl({
       settings, runtime, system: system(16), runtimesDir: '/rt', logger: spyLogger(),
       installer: { javaRequirement: async () => null },
+      isApprovedCustom: (path) => opts.approved === undefined || opts.approved === 'all' || opts.approved.includes(path),
       managedJavaPath: (d) => `${d}/jre.bundle/Contents/Home/bin/java`,
     })
-    return { svc, install }
+    return { svc, install, probeSpy }
   }
   const p = (path: string, major: number, arch: JavaProbe['arch'] = 'arm64'): JavaProbe => ({ path, version: `${major}.0`, major, arch })
 
@@ -123,6 +125,16 @@ describe('JavaService (fake runtime)', () => {
     await expect(svc.validateCustom('/a')).rejects.toMatchObject({ code: 'JAVA_WRONG_VERSION' })
     await expect(svc.validateCustom('/b')).rejects.toMatchObject({ code: 'JAVA_WRONG_ARCH', params: { arch: 'arm64' } })
     expect((await svc.validateCustom('/c')).major).toBe(21)
+  })
+
+  it('a custom Java that was not chosen with the dialog is never run (review finding 1)', async () => {
+    const sneaky = make({ java: { mode: 'custom', path: '/tmp/evil.sh' }, probes: { '/tmp/evil.sh': p('/tmp/evil.sh', 21) }, approved: [] })
+    await expect(sneaky.svc.resolve('1.21.1')).rejects.toMatchObject({ code: 'JAVA_INVALID' })
+    await expect(sneaky.svc.validateCustom('/tmp/evil.sh')).rejects.toMatchObject({ code: 'JAVA_INVALID' })
+    await expect(sneaky.svc.ensure('1.21.1', () => undefined, new AbortController().signal)).rejects.toMatchObject({ code: 'JAVA_INVALID' })
+    expect(sneaky.probeSpy).not.toHaveBeenCalledWith('/tmp/evil.sh')
+    const ok = make({ java: { mode: 'custom', path: '/c/java' }, probes: { '/c/java': p('/c/java', 21) }, approved: ['/c/java'] })
+    expect(await ok.svc.resolve('1.21.1')).toMatchObject({ found: { path: '/c/java', source: 'custom' } })
   })
 
   it('detect() lists the managed runtime first once it is installed', async () => {

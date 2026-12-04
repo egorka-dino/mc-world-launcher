@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { assertAllowedGameDir, resolvePaths } from '../../src/adapters/paths'
+import { assertAllowedGameDir, assertSafeGameTree, resolvePaths } from '../../src/adapters/paths'
 import { LauncherError } from '../../src/shared/errors'
 
 let home: string
@@ -56,5 +56,41 @@ describe('assertAllowedGameDir', () => {
   })
   it('handles the Windows-style AppData roots when given', () => {
     expect(() => assertAllowedGameDir(join(home, 'AppData', '.minecraft', 'x'), home, join(home, 'AppData'))).toThrow(LauncherError)
+  })
+})
+
+describe('assertSafeGameTree (review finding 2)', () => {
+  const tree = (name: string): string => {
+    const dir = join(home, 'Games', name)
+    mkdirSync(dir, { recursive: true })
+    return dir
+  }
+  const code2 = (dir: string): string | undefined => {
+    try { assertSafeGameTree(dir, home) } catch (e) { return e instanceof LauncherError ? e.code : String(e) }
+    return undefined
+  }
+  it('accepts a plain tree, a tree that does not exist yet and harmless links', () => {
+    expect(code2(tree('plain'))).toBeUndefined()
+    expect(code2(join(home, 'Games', 'not-created-yet'))).toBeUndefined()
+    const dir = tree('harmless')
+    mkdirSync(join(home, 'elsewhere'), { recursive: true })
+    symlinkSync(join(home, 'elsewhere'), join(dir, 'saves'))
+    expect(code2(dir)).toBeUndefined()
+  })
+  it('refuses a link inside the game folder that leads into the official launcher folder', () => {
+    for (const name of ['versions', 'assets', 'libraries', 'saves']) {
+      const dir = tree(`linked-${name}`)
+      symlinkSync(as('minecraft', 'saves'), join(dir, name))
+      expect(code2(dir), name).toBe('GAME_DIR_FORBIDDEN')
+    }
+  })
+  it('notices a link that appears AFTER the folder was accepted', () => {
+    const dir = tree('swapped-later')
+    expect(code2(dir)).toBeUndefined()
+    symlinkSync(as('tlauncher'), join(dir, 'versions'))
+    expect(code2(dir)).toBe('GAME_DIR_FORBIDDEN')
+  })
+  it('still refuses the forbidden folder itself', () => {
+    expect(code2(as('minecraft'))).toBe('GAME_DIR_FORBIDDEN')
   })
 })

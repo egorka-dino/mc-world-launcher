@@ -1,7 +1,7 @@
 import { totalmem, homedir } from 'node:os'
 import { app, dialog, ipcMain, screen, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createElectronStore } from '@adapters/store/electronStore'
 import { errorCodeSchema } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
@@ -19,6 +19,9 @@ app.setName('MC World Launcher')
 
 const preloadPath = fileURLToPath(new URL('../preload/index.cjs', import.meta.url))
 const rendererFile = fileURLToPath(new URL('../renderer/index.html', import.meta.url))
+
+/** The renderer dev server is honoured only in development; a packaged app ignores ELECTRON_RENDERER_URL. */
+const rendererDevUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
 
 let mainWindow: BrowserWindow | null = null
 let container: Container | null = null
@@ -56,6 +59,7 @@ function registerIpc(c: Container): void {
     controller: c.controller,
     diagnostics: c.diagnostics,
     redact: c.redact,
+    approveJava: c.approveJava,
     platform: {
       async pickJava() {
         const opts = { title: 'Java', properties: ['openFile' as const] }
@@ -76,7 +80,8 @@ function registerIpc(c: Container): void {
   for (const channel of INVOKE_CHANNELS) {
     ipcMain.handle(channel, (event, payload: unknown) => {
       const url = event.senderFrame?.url ?? ''
-      if (!isTrustedSender(url, process.env['ELECTRON_RENDERER_URL'])) {
+      const fromMainFrame = mainWindow !== null && event.sender === mainWindow.webContents && event.senderFrame === event.sender.mainFrame
+      if (!fromMainFrame || !isTrustedSender(url, { devUrl: rendererDevUrl, fileUrl: pathToFileURL(rendererFile).href })) {
         c.logger.warn('rejected an IPC call from an untrusted sender', { channel, url })
         return { ok: false, error: { code: 'INVALID_INPUT', message: 'Invalid request' } }
       }
@@ -102,7 +107,7 @@ function wirePushes(c: Container, win: BrowserWindow): void {
 }
 
 function openMainWindow(c: Container): void {
-  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  const devUrl = rendererDevUrl
   const bounds = restoreBounds(c.settings.get().window, screen.getAllDisplays())
   const win = createMainWindow(preloadPath, devUrl ? { url: devUrl } : { file: rendererFile }, bounds)
   mainWindow = win

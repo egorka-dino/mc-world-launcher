@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { FileLogger } from '@adapters/log/fileLogger'
-import { assertAllowedGameDir, resolvePaths } from '@adapters/paths'
+import { assertAllowedGameDir, assertSafeGameTree, resolvePaths } from '@adapters/paths'
 import type { LauncherPaths } from '@adapters/paths'
 import { XmclInstaller } from '@adapters/xmcl/installer'
 import { FileValidationCache } from '@adapters/xmcl/validationCache'
@@ -10,6 +10,7 @@ import { XmclGameLauncher } from '@adapters/xmcl/launcher'
 import { FileManifestCache, HttpVersionManifestSource } from '@adapters/xmcl/versionManifest'
 import { GameControllerImpl } from '@core/GameController'
 import type { KeyValueStore, Logger, SystemInfo } from '@core/ports'
+import { ApprovedJava } from '@core/services/ApprovedJava'
 import { DiagnosticsServiceImpl } from '@core/services/DiagnosticsService'
 import { InstallationServiceImpl } from '@core/services/InstallationService'
 import { JavaServiceImpl } from '@core/services/JavaService'
@@ -19,6 +20,7 @@ import { SessionServiceImpl } from '@core/services/SessionService'
 import { SettingsServiceImpl } from '@core/services/SettingsService'
 import { VersionServiceImpl } from '@core/services/VersionService'
 import type { DiagnosticsService, SessionService, SettingsService, VersionService, JavaService } from '@core/services/types'
+import { LauncherError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo } from '@shared/ipc'
 import { createRedactor } from '@shared/redact'
@@ -46,6 +48,8 @@ export interface Container {
   java: JavaService
   diagnostics: DiagnosticsService
   controller: GameControllerImpl
+  /** Call with a path that came out of the native file dialog (and nothing else). */
+  approveJava: (path: string) => void
 }
 
 /** Composition root: builds adapters and services (ARCHITECTURE §3). Electron-free so tests can build it with a temp dir. */
@@ -57,6 +61,7 @@ export function createContainer(input: ContainerInput): Container {
   const logger = new FileLogger({ file: paths.launcherLog, redact, clock })
   logger.info('launcher starting', { version: input.appVersion, platform: input.system.platform, arch: input.system.arch, memoryMb: input.system.totalMemoryMb })
 
+  const approvedJava = new ApprovedJava(input.store)
   const settings = new SettingsServiceImpl({
     store: input.store,
     system: input.system,
@@ -64,7 +69,22 @@ export function createContainer(input: ContainerInput): Container {
     logger,
     clock,
     assertGameDir: (dir) => void assertAllowedGameDir(dir, input.home, process.env['APPDATA']),
+    assertCustomJava: (path) => {
+      if (!approvedJava.isApproved(path)) throw new LauncherError('SETTINGS_INVALID', { params: { field: 'java.path', reason: 'choose the file with the dialog' } })
+    },
   })
+  // What install, launch and Java resolution see: the game folder is re-checked on EVERY read (links and the saved value can
+  // change after the setting was accepted), not just when it is saved.
+  const guardedSettings: SettingsService = {
+    get: () => {
+      const s = settings.get()
+      assertSafeGameTree(s.gameDir, input.home, process.env['APPDATA'])
+      return s
+    },
+    update: (patch) => settings.update(patch),
+    limits: () => settings.limits(),
+    onChange: (cb) => settings.onChange(cb),
+  }
   const session = new SessionServiceImpl(new ProfileServiceImpl(settings))
 
   const versions = new VersionServiceImpl({
@@ -74,9 +94,10 @@ export function createContainer(input: ContainerInput): Container {
     logger,
   })
   const installer = new XmclInstaller({ validation: new FileValidationCache(join(paths.cacheDir, 'validated.json')) })
-  const installation = new InstallationServiceImpl({ installer, versions, settings, logger })
+  const installation = new InstallationServiceImpl({ installer, versions, settings: guardedSettings, logger })
   const java = new JavaServiceImpl({
-    settings,
+    settings: guardedSettings,
+    isApprovedCustom: (p) => approvedJava.isApproved(p),
     installer,
     runtime: new XmclJavaRuntime(),
     system: input.system,
@@ -84,7 +105,7 @@ export function createContainer(input: ContainerInput): Container {
     managedJavaPath: (dir) => managedJavaPath(dir, input.system.platform),
     logger,
   })
-  const launch = new LaunchServiceImpl({ launcher: new XmclGameLauncher({ logger, redact }), settings, logger })
+  const launch = new LaunchServiceImpl({ launcher: new XmclGameLauncher({ logger, redact }), settings: guardedSettings, logger })
 
   const diagnostics = new DiagnosticsServiceImpl({
     paths: { logsDir: paths.logsDir, launcherLog: paths.launcherLog },
@@ -121,5 +142,6 @@ export function createContainer(input: ContainerInput): Container {
     java,
     diagnostics,
     controller,
+    approveJava: (path) => approvedJava.approve(path),
   }
 }

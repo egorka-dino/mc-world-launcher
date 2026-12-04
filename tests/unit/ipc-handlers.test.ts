@@ -27,6 +27,7 @@ function deps(over: Partial<IpcDeps> = {}) {
     primary: vi.fn(async () => undefined),
     recentLog: vi.fn(() => ['l1']),
     openPath: vi.fn(async () => undefined),
+    approveJava: vi.fn(),
   }
   const session = new FakeSession()
   session.setNickname = (n: string) => { spies.setNickname(n); return { nickname: n, uuid: 'u' } }
@@ -44,6 +45,7 @@ function deps(over: Partial<IpcDeps> = {}) {
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
     platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, openPath: spies.openPath },
     redact: (s) => s.replaceAll('/Users/kid', '~'),
+    approveJava: spies.approveJava,
     ...over,
   }
   return { d, handlers: createIpcHandlers(d), spies, setState: (s: GameState) => (state = s) }
@@ -158,14 +160,65 @@ describe('IPC handlers: happy paths and error mapping', () => {
   })
 })
 
-describe('trusted senders', () => {
-  it('accepts the dev server and the packaged renderer only', () => {
-    expect(isTrustedSender('http://localhost:5173/', 'http://localhost:5173')).toBe(true)
-    expect(isTrustedSender('file:///Applications/MC%20World%20Launcher.app/Contents/Resources/app.asar/out/renderer/index.html', undefined)).toBe(true)
-    expect(isTrustedSender('https://evil.example/', undefined)).toBe(false)
-    expect(isTrustedSender('http://localhost:5173/', undefined)).toBe(false)
-    expect(isTrustedSender('file:///tmp/evil.html', undefined)).toBe(false)
-    expect(isTrustedSender('', undefined)).toBe(false)
+describe('trusted senders (review finding 9)', () => {
+  const fileUrl = 'file:///Applications/MC%20World%20Launcher.app/Contents/Resources/app.asar/out/renderer/index.html'
+  it('development: exactly the dev server origin, no prefix tricks', () => {
+    const t = { devUrl: 'http://localhost:5173/', fileUrl }
+    expect(isTrustedSender('http://localhost:5173/', t)).toBe(true)
+    expect(isTrustedSender('http://localhost:5173/index.html?x=1#y', t)).toBe(true)
+    expect(isTrustedSender('http://localhost:5173.evil.example/', t)).toBe(false)
+    expect(isTrustedSender('http://localhost:51730/', t)).toBe(false)
+    expect(isTrustedSender('https://localhost:5173/', t)).toBe(false)
+    expect(isTrustedSender(fileUrl, t)).toBe(false)
+    expect(isTrustedSender('file:///tmp/evil.html', t)).toBe(false)
+  })
+  it('packaged: exactly this app\'s renderer file, never the dev server or any other file named index.html', () => {
+    const t = { fileUrl }
+    expect(isTrustedSender(fileUrl, t)).toBe(true)
+    expect(isTrustedSender(`${fileUrl}?a=1#b`, t)).toBe(true)
+    expect(isTrustedSender('file:///tmp/evil/renderer/index.html', t)).toBe(false)
+    expect(isTrustedSender('file:///Applications/Other.app/Contents/Resources/app.asar/out/renderer/index.html', t)).toBe(false)
+    expect(isTrustedSender('http://localhost:5173/', t)).toBe(false)
+    expect(isTrustedSender('https://evil.example/', t)).toBe(false)
+    expect(isTrustedSender('', t)).toBe(false)
+    expect(isTrustedSender('not a url', t)).toBe(false)
+  })
+})
+
+describe('custom Java approval and busy settings (review findings 1 and 5)', () => {
+  it('only a path returned by the native dialog is approved', async () => {
+    const { handlers, spies } = deps()
+    expect(await handlers['dialog:pickJava'](undefined)).toEqual({ ok: true, value: '/x/java' })
+    expect(spies.approveJava).toHaveBeenCalledTimes(1)
+    expect(spies.approveJava).toHaveBeenCalledWith('/x/java')
+    expect(await handlers['dialog:pickGameDir'](undefined)).toEqual({ ok: true, value: null })
+    expect(spies.approveJava).toHaveBeenCalledTimes(1) // a cancelled dialog or a folder pick approves nothing
+  })
+
+  it('a cancelled Java dialog approves nothing', async () => {
+    const { d, spies } = deps()
+    d.platform.pickJava = async () => null
+    await createIpcHandlers(d)['dialog:pickJava'](undefined)
+    expect(spies.approveJava).not.toHaveBeenCalled()
+  })
+
+  it.each(['gameDir', 'java', 'selectedVersion'])('settings:update of %s is refused while an install or game is busy', async (field) => {
+    const { handlers, spies, setState } = deps()
+    const patch = field === 'gameDir' ? { gameDir: '/new' } : field === 'java' ? { java: { mode: 'auto' } } : { selectedVersion: '1.20.4' }
+    for (const kind of ['installing', 'launching', 'running', 'stopping'] as const) {
+      setState(kind === 'installing' ? { kind, thenPlay: false, step: 'game', phase: 'assets', doneBytes: 0, totalBytes: null, doneFiles: 0, totalFiles: null } : kind === 'running' ? { kind, pid: 1, startedAt: 1 } : ({ kind } as GameState))
+      expect(await handlers['settings:update'](patch)).toMatchObject({ ok: false, error: { code: 'SETTINGS_INVALID', params: { field, reason: 'busy' } } })
+    }
+    expect(spies.settingsUpdate).not.toHaveBeenCalled()
+    setState({ kind: 'idle', install: 'installed' })
+    expect(await handlers['settings:update'](patch)).toMatchObject({ ok: true })
+  })
+
+  it('other settings (memory, window, switches) still change while busy', async () => {
+    const { handlers, setState } = deps()
+    setState({ kind: 'running', pid: 1, startedAt: 1 })
+    expect(await handlers['settings:update']({ memoryMb: 2048 })).toMatchObject({ ok: true })
+    expect(await handlers['settings:update']({ showUnverified: true })).toMatchObject({ ok: true })
   })
 })
 

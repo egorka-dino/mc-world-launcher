@@ -33,6 +33,8 @@ export interface JavaServiceDeps {
   /** Absolute java path inside a managed runtime folder (adapters/xmcl/javaRuntime.ts `managedJavaPath`). */
   managedJavaPath: (runtimeDir: string) => string
   logger: Logger
+  /** True for a custom Java the player picked in the native dialog. Anything else is never executed. */
+  isApprovedCustom: (path: string) => boolean
 }
 
 const PASS_THROUGH = new Set(['CANCELLED', 'DISK_FULL', 'PERMISSION_DENIED', 'NETWORK_OFFLINE', 'JAVA_NOT_FOUND', 'JAVA_INVALID', 'JAVA_WRONG_VERSION', 'JAVA_WRONG_ARCH'])
@@ -52,6 +54,7 @@ export class JavaServiceImpl implements JavaService {
     const pref = this.d.settings.get().java
     if (pref.mode === 'custom') {
       // Never auto-replaced: a bad custom Java is an error the user fixes, not something we silently work around.
+      this.requireApproved(pref.path)
       return { found: { ...(await this.check(pref.path, requirement)), source: 'custom' } }
     }
     const candidates: ResolvedJava[] = []
@@ -78,6 +81,7 @@ export class JavaServiceImpl implements JavaService {
   }
 
   async validateCustom(path: string): Promise<JavaProbe> {
+    this.requireApproved(path) // before anything is run
     const versionId = this.d.settings.get().selectedVersion
     return this.check(path, await this.requirement(versionId))
   }
@@ -89,6 +93,12 @@ export class JavaServiceImpl implements JavaService {
       .then((r) => this.d.runtime.probe(this.d.managedJavaPath(join(this.d.runtimesDir, r.component))))
       .catch(() => undefined)
     return managed ? [managed, ...scanned.filter((p) => p.path !== managed.path)] : scanned
+  }
+
+  private requireApproved(path: string): void {
+    if (!this.d.isApprovedCustom(path)) {
+      throw new LauncherError('JAVA_INVALID', { details: 'this Java was not chosen with the file dialog, so it is not run' })
+    }
   }
 
   /** Probe `path` and compare with the requirement: JAVA_INVALID / JAVA_WRONG_VERSION / JAVA_WRONG_ARCH. */

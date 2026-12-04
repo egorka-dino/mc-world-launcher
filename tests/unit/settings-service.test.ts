@@ -15,6 +15,18 @@ const codeOf = (fn: () => unknown): unknown => {
   return undefined
 }
 
+describe('SettingsService: custom Java must be approved (review finding 1)', () => {
+  it('refuses a custom Java path that was not approved and writes nothing', () => {
+    const store = new MemoryStore()
+    const approved = new Set(['/ok/java'])
+    const svc = new SettingsServiceImpl({ store, system: system(16), defaultGameDir: GAME, logger: spyLogger(), assertCustomJava: (p) => { if (!approved.has(p)) throw new LauncherError('SETTINGS_INVALID', { params: { field: 'java.path', reason: 'x' } }) } })
+    expect(codeOf(() => svc.update({ java: { mode: 'custom', path: '/tmp/evil.sh' } }))).toBe('SETTINGS_INVALID')
+    expect(svc.get().java).toEqual({ mode: 'auto' })
+    expect(svc.update({ java: { mode: 'custom', path: '/ok/java' } }).java).toEqual({ mode: 'custom', path: '/ok/java' })
+    expect(svc.update({ java: { mode: 'auto' } }).java).toEqual({ mode: 'auto' }) // going back to Auto needs no approval
+  })
+})
+
 describe('SettingsService', () => {
   it('writes defaults on first start', () => {
     const { svc, store } = make()
