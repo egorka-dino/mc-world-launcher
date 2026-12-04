@@ -11,7 +11,7 @@ How an update reaches a player, what each step trusts, and what the repository o
 | Build | `release.yml` job `build`, environment `release` | the commit | the commit must be an **ancestor of `origin/main`**, tag = `package.json` version, typecheck/lint/test, production-bundle check |
 | Verify | same job | the build output | `latest-mac.yml` against the real files (size, SHA-512), the zip **extracted and checked** (signature, bundle id, both architectures, version, URL scheme, no e2e hooks, update public key present), then the dmg's app |
 | Sign | job `release`, environment `release` | the verified artifact | the **manifest signing key** (secret `MCWL_UPDATE_SIGNING_KEY`, only in that one step); the step fails when the secret is not the key that belongs to the public key in the app |
-| Publish | same job | the signed assets | tag must still point at the built commit; `--verify-tag`; the draft is checked for all six assets and only then published |
+| Publish | same job | the signed assets | tag must still point at the built commit; `--verify-tag`; the draft is checked for all seven assets (six macOS/update files plus the Windows installer) and only then published |
 | Update | the player's launcher | only the embedded public key | no valid ed25519 signature over `update-manifest.json` → nothing is downloaded or extracted; then size, SHA-512, bundle id, version, architectures, `codesign` |
 
 `update-manifest.json` is `{"schema":1,"product":"mc-world-launcher","version":…,"file":"MC-World-Launcher-mac-universal.zip","size":…,"sha512":…}`

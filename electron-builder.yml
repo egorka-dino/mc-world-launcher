@@ -41,6 +41,8 @@ win:
     - target: nsis
       arch: x64
 nsis:
+  # Fixed release asset name, linked from the site: releases/latest/download/MC-World-Launcher-windows-x64-setup.exe
+  artifactName: MC-World-Launcher-windows-${arch}-setup.${ext}
   oneClick: false
   perMachine: false
   include: build/installer.nsh

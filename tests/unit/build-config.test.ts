@@ -50,7 +50,15 @@ describe('release workflow (D8: CI publishes, guarded)', () => {
     expect(wf).toContain('does not match package.json version')
     expect(wf).toContain('verify-release-assets.mjs assets')
     expect(wf).toContain('release $TAG already exists')
-    expect(wf).toMatch(/release:\n {4}needs: build/)
+    expect(wf).toMatch(/release:\n {4}needs: \[build, windows\]/)
+  })
+  it('publishes the Windows installer under its fixed name and lists it in SHA256SUMS.txt', () => {
+    const name = 'MC-World-Launcher-windows-x64-setup.exe'
+    expect(config).toContain('artifactName: MC-World-Launcher-windows-${arch}-setup.${ext}')
+    const sums = wf.slice(wf.indexOf('shasum -a 256'), wf.indexOf('> SHA256SUMS.txt'))
+    expect(sums).toContain(name)
+    expect(wf).toContain(`assets/${name} \\`)
+    expect(wf.slice(wf.indexOf('want="'))).toMatch(new RegExp(`^want="[^"]*${name.replaceAll('.', '\\.')}`))
   })
   it('a manual run is a dry run: it builds from main and never publishes', () => {
     expect(wf).toContain('a manual run is only allowed from main')

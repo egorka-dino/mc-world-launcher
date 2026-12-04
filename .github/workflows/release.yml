@@ -1,6 +1,6 @@
 name: Release
 
-# Builds the universal macOS app for a version tag and publishes it as a GitHub Release. Trust model: docs/RELEASE-SECURITY.md.
+# Builds the universal macOS app and the Windows x64 installer for a version tag and publishes them as a GitHub Release. Trust model: docs/RELEASE-SECURITY.md.
 #
 #  - Only a commit that is an ancestor of origin/main can be built (tag ruleset + a check here). A manual run is a dry run from main.
 #  - Secrets (Apple signing, the update-manifest signing key) exist only in the `release` environment and are read by steps that run
@@ -8,7 +8,9 @@ name: Release
 #  - The update manifest (version, zip name, size, sha512; ed25519) is signed here; the app refuses updates without a valid signature.
 #
 # Assets (stable names, docs/PLAN-v0.2.md §2):
-#   MC-World-Launcher-mac-universal.dmg, .zip, latest-mac.yml, update-manifest.json, update-manifest.json.sig, SHA256SUMS.txt
+#   MC-World-Launcher-mac-universal.dmg, .zip, latest-mac.yml, update-manifest.json, update-manifest.json.sig, SHA256SUMS.txt,
+#   MC-World-Launcher-windows-x64-setup.exe (no in-place update on Windows: the launcher reads latest-mac.yml for the version
+#   and offers the download page, so the Windows feed files electron-builder writes are not published)
 on:
   push:
     tags: ['v*']
@@ -132,10 +134,72 @@ jobs:
             dist/latest-mac.yml
           if-no-files-found: error
 
+  # The Windows installer. Same gate as `build` (tag = package.json version, commit reachable from main); no secrets (no Authenticode).
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0 # the ancestry check needs main's history
+          persist-credentials: false
+
+      - name: Check what is being built
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          if [ "$EVENT_NAME" = "push" ]; then
+            [ "$REF_TYPE" = "tag" ] || { echo "::error::a release is built from a tag"; exit 1; }
+            [ "$REF_NAME" = "v$version" ] || { echo "::error::tag $REF_NAME does not match package.json version $version"; exit 1; }
+          else
+            [ "$REF" = "refs/heads/main" ] || { echo "::error::a manual run is only allowed from main"; exit 1; }
+          fi
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_SHA is not an ancestor of origin/main"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0 (pnpm version comes from "packageManager" in package.json)
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck && pnpm lint && pnpm test
+      - run: pnpm build
+      - run: MCWL_BUNDLE_OUT=out pnpm exec vitest run tests/unit/production-bundle.test.ts
+      - run: pnpm exec electron-builder --win nsis --x64 --publish never
+
+      - name: Check the installer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-Item 'dist/MC-World-Launcher-windows-x64-setup.exe'
+          if ($exe.Length -lt 10MB) { throw "the installer is suspiciously small: $($exe.Length) bytes" }
+          $v = $exe.VersionInfo.ProductVersion
+          if ($v -ne $env:VERSION -and $v -ne "$($env:VERSION).0") { throw "installer version $v, expected $env:VERSION" }
+          "installer $($exe.Name): $($exe.Length) bytes, version $v"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: windows-x64
+          path: dist/MC-World-Launcher-windows-x64-setup.exe
+          if-no-files-found: error
+
   # Tag pushes only. Only this job can write to the repository and only this job (one step) sees the manifest signing key.
   # It publishes the release at once, so the update feed sees it immediately; the checks below are therefore the release gate.
   release:
-    needs: build
+    needs: [build, windows]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: release
@@ -154,6 +218,10 @@ jobs:
         with:
           name: mac-universal
           path: assets
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: windows-x64
+          path: assets
 
       - name: Refuse to publish unless everything lines up
         env:
@@ -170,6 +238,7 @@ jobs:
           [ "$tagged" = "$GITHUB_SHA" ] || { echo "::error::tag $TAG points at $tagged, not at $GITHUB_SHA"; exit 1; }
           # the artifact of the build job is what latest-mac.yml says it is
           node scripts/verify-release-assets.mjs assets "$version"
+          [ -s assets/MC-World-Launcher-windows-x64-setup.exe ] || { echo "::error::the Windows installer is missing"; exit 1; }
           # An API failure is a failure, not "no release". Only a missing release proceeds; a leftover draft of a failed run is replaced.
           found=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft)"')
           if [ -n "$found" ]; then
@@ -198,7 +267,8 @@ jobs:
         run: |
           set -euo pipefail
           cd assets
-          shasum -a 256 MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip update-manifest.json > SHA256SUMS.txt
+          shasum -a 256 MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip MC-World-Launcher-windows-x64-setup.exe \
+            update-manifest.json > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cd ..
           case "$TAG" in *-*) kind="--prerelease" ;; *) kind="" ;; esac
@@ -210,8 +280,9 @@ jobs:
             assets/latest-mac.yml \
             assets/update-manifest.json \
             assets/update-manifest.json.sig \
+            assets/MC-World-Launcher-windows-x64-setup.exe \
             assets/SHA256SUMS.txt
           have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | sort | join(" ")')
-          want="MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip SHA256SUMS.txt latest-mac.yml update-manifest.json update-manifest.json.sig"
+          want="MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip MC-World-Launcher-windows-x64-setup.exe SHA256SUMS.txt latest-mac.yml update-manifest.json update-manifest.json.sig"
           [ "$have" = "$want" ] || { echo "::error::the draft has the wrong assets: $have"; exit 1; }
           if [ -z "$kind" ]; then gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest; else gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false; fi
