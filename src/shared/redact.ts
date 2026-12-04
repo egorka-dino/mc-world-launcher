@@ -6,7 +6,9 @@
 export const REDACTED = '<redacted>'
 
 // Bounded repeats keep the regexes linear on long lines.
-const SECRET_KEY = '(?:[\\w.-]{0,40}(?:token|secret|password|passwd|authorization|refresh|code)[\\w.-]{0,40})'
+// A bare `code` is NOT a secret key: it would hide error codes ("code":"DISK_FULL") and mangle paths such as
+// `commons-codec-1.16.0.jar`. Only credential-like codes are matched.
+const SECRET_KEY = '(?:[\\w.-]{0,40}(?:token|secret|password|passwd|authorization|refresh|(?:user|device|auth|verification)[_-]?code)[\\w.-]{0,40})'
 
 export interface RedactOptions {
   /** The user's home directory; every occurrence becomes `~`. Empty/undefined disables it. */
@@ -28,10 +30,10 @@ export function createRedactor(options: RedactOptions = {}): Redactor {
   const bearer = /\b(Authorization\s*[:=]\s*)?\b(Bearer|Basic)\s+(?!<redacted>)[A-Za-z0-9._~+/=-]{6,}/gi
   const jwt = /eyJ[\w-]+\.[\w-]+\.[\w-]+/g
   // key=value / key: value, unquoted (query strings, env dumps, "user_code: ABCD-EFGH")
-  const pair = new RegExp(`\\b(${SECRET_KEY}|user[_-]?code|device[_-]?code)(\\s*[=:]\\s*)(?!<redacted>|Bearer\\b|Basic\\b|"|\\s)([^\\s"&,;]+)`, 'gi')
+  const pair = new RegExp(`\\b(${SECRET_KEY})(\\s*[=:]\\s*)(?!<redacted>|Bearer\\b|Basic\\b|"|\\s)([^\\s"&,;]+)`, 'gi')
 
   // Cheap pre-check: most lines contain nothing worth rewriting.
-  const interesting = /eyJ|token|secret|password|passwd|authorization|refresh|code|bearer|basic|--/i
+  const interesting = /eyJ|token|secret|password|passwd|authorization|refresh|user[_-]?code|device[_-]?code|auth[_-]?code|verification[_-]?code|bearer|basic|--/i
 
   return (text: string): string => {
     if (!interesting.test(text) && !homeRe) return text

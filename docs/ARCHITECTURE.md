@@ -366,7 +366,7 @@ All paths derive from `app.getPath('userData')`, so a later Windows port gets `%
 ## 8. Diagnostics and redaction (FR-07)
 
 - `fileLogger` writes JSON lines to `launcher.log` (rotate at 5 MB, keep 3). Every message and data object passes through `redact()` before writing.
-- `redact()` replaces: values of keys matching `/token|secret|authorization|password|refresh|code/i`; JWT-shaped strings (`/eyJ[\w-]+\.[\w-]+\.[\w-]+/`); the `--accessToken <x>` argument in launch command lines; the user's home path with `~`. Unit-tested with real-shaped samples.
+- `redact()` replaces: values of keys matching `/token|secret|authorization|password|refresh|(user|device|auth|verification)[_-]?code/i` (a bare `code` is not matched: it would hide error codes and mangle `commons-codec` paths); JWT-shaped strings (`/eyJ[\w-]+\.[\w-]+\.[\w-]+/`); the `--accessToken <x>` argument in launch command lines; the user's home path with `~`. Unit-tested with real-shaped samples.
 - XMCL's generated launch arguments are logged only after redaction.
 - `diag:collect` produces a text block: launcher version, OS + arch, total memory, selected version, install status, Java path/version/arch, memory setting, game dir (home → `~`), last state + error code, last 50 lines of launcher log and last 100 lines of game log, all redacted.
 

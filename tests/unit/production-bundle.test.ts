@@ -22,6 +22,12 @@ describe('production bundle', () => {
     }
   })
 
+  it('the renderer bundle contains no fake bridge', () => {
+    const files = jsFiles(join(out, 'renderer'))
+    expect(files.length).toBeGreaterThan(0)
+    for (const f of files) expect(readFileSync(f, 'utf8'), f).not.toMatch(/FAKE BRIDGE|createFakeBridge|fakeBridge/)
+  })
+
   it('the preload is a small CommonJS script without zod or schemas', () => {
     const text = readFileSync(join(out, 'preload', 'index.cjs'), 'utf8')
     expect(text.trimStart().startsWith('import ')).toBe(false)

@@ -55,6 +55,8 @@ describe('redact', () => {
       'Downloaded 312 of 604 MB, 1840 files',
       '{"level":"info","msg":"game exited","data":{"code":0}}'.replace('"code":0', '"exitCode":0'),
       'Setting user: Steve',
+      '{"versionId":"1.21.1","code":"CANCELLED"}',
+      '-cp /g/libraries/commons-codec/commons-codec/1.16.0/commons-codec-1.16.0.jar:/g/libraries/x.jar net.minecraft.client.main.Main',
       'HTTP 503 from https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',
     ]) expect(redact(s)).toBe(s)
   })
