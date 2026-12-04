@@ -52,7 +52,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: windows-x64
-          path: dist/MC-World-Launcher-win-x64.exe
+          path: dist/MC-World-Launcher-windows-x64-setup.exe
           if-no-files-found: error
 
   # Real Mojang endpoints: allowed to fail on transient network errors, never blocks a merge.

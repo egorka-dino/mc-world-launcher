@@ -8,7 +8,7 @@
 
 ## Установка на Windows
 
-Запусти `MC-World-Launcher-win-x64.exe` и следуй шагам мастера установки. Установщик можно собрать командой `pnpm dist:win` или скачать из артефакта `windows-x64` в GitHub Actions → CI. Локальная сборка без сертификата Authenticode. После установки лаунчер открывается из меню «Пуск» и по ссылкам `mcworld-launcher://`.
+Скачай `MC-World-Launcher-windows-x64-setup.exe` со страницы лаунчера на сайте: <https://mc-world.egorka.fun/launcher> (или со страницы [Releases](https://github.com/egorka-dino/mc-world-launcher/releases); постоянная ссылка на свежую версию: <https://github.com/egorka-dino/mc-world-launcher/releases/latest/download/MC-World-Launcher-windows-x64-setup.exe>), запусти и следуй шагам мастера установки. Установщик без подписи Authenticode, поэтому Windows SmartScreen может показать предупреждение: «Подробнее» → «Выполнить в любом случае». Контрольная сумма — в `SHA256SUMS.txt` рядом. После установки лаунчер открывается из меню «Пуск» и по ссылкам `mcworld-launcher://`.
 
 Чтобы обновить лаунчер, запусти новую версию установщика. В настройках можно выбрать другую папку игры или указать свой `java.exe`.
 
@@ -101,7 +101,7 @@ pnpm dev          # лаунчер с горячей перезагрузкой
 | `pnpm test` | все тесты, без интернета |
 | `pnpm test:network` | тесты с реальными серверами Mojang |
 | `pnpm build` | сборка в `out/` |
-| `pnpm dist:win` | установщик NSIS для Windows x64 в `dist/MC-World-Launcher-win-x64.exe` |
+| `pnpm dist:win` | установщик NSIS для Windows x64 в `dist/MC-World-Launcher-windows-x64-setup.exe` |
 | `pnpm dist:mac` | универсальные `dmg` и `zip` (arm64 + Intel) в `dist/` с именами `MC-World-Launcher-mac-universal.*` и `latest-mac.yml`; подписаны ad-hoc, без Developer ID |
 | `pnpm dist:mac:signed` | то же, но с подписью, если в связке ключей есть Developer ID |
 | `pnpm dist:mac:dir` | только папка с приложением (без dmg и zip), для быстрой проверки |
@@ -118,12 +118,12 @@ pnpm dev          # лаунчер с горячей перезагрузкой
 
 ## Сборка и релиз
 
-`pnpm dist:mac` собирает универсальное приложение и кладёт в `dist/` файлы `MC-World-Launcher-mac-universal.dmg`, `MC-World-Launcher-mac-universal.zip` (его берёт автообновление) и `latest-mac.yml` (версия, размер и SHA-512; из него лаунчер узнаёт о новой версии); к релизу CI добавляет подписанный манифест `update-manifest.json` и `update-manifest.json.sig`. Имена без номера версии: ссылка `…/releases/latest/download/<имя>` всегда ведёт на свежий выпуск. Без Developer ID приложение подписывается ad-hoc (`build/adhoc-sign.cjs`); подпись и нотаризация включаются в GitHub Actions, только если заданы секреты `CSC_LINK`, `CSC_KEY_PASSWORD` и `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
+`pnpm dist:mac` собирает универсальное приложение и кладёт в `dist/` файлы `MC-World-Launcher-mac-universal.dmg`, `MC-World-Launcher-mac-universal.zip` (его берёт автообновление) и `latest-mac.yml` (версия, размер и SHA-512; из него лаунчер узнаёт о новой версии); к релизу CI добавляет подписанный манифест `update-manifest.json` и `update-manifest.json.sig`, а также установщик Windows `MC-World-Launcher-windows-x64-setup.exe` (`pnpm dist:win`). Имена без номера версии: ссылка `…/releases/latest/download/<имя>` всегда ведёт на свежий выпуск. Без Developer ID приложение подписывается ad-hoc (`build/adhoc-sign.cjs`); подпись и нотаризация включаются в GitHub Actions, только если заданы секреты `CSC_LINK`, `CSC_KEY_PASSWORD` и `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
 
 Выпустить версию:
 
-1. Поднять `version` в `package.json` (например `0.2.1`) и закоммитить в `main`.
-2. Поставить тег `v<версия>` (`git tag v0.2.1 && git push origin v0.2.1`). Создавать теги `v*` могут только мейнтейнеры (правило в GitHub), а собирается только коммит, который входит в историю `main`. Тег запускает `.github/workflows/release.yml` в защищённом окружении `release`: тесты, сборка, проверки (файлы из `latest-mac.yml` с размером и SHA-512, подпись, обе архитектуры, версия и в архиве `.zip`, который берёт автообновление, и в dmg), подпись манифеста обновления ключом из секрета `MCWL_UPDATE_SIGNING_KEY` и публикация релиза. Релиз появляется сразу готовым (черновик существует только пока грузятся файлы), поэтому обновление видно всем установленным лаунчерам и сайту сразу. Workflow отказывается публиковать, если тег не совпадает с `version`, проверки не прошли, тег уже указывает на другой коммит или релиз с таким тегом уже есть.
+1. Поднять `version` в `package.json` (например `0.2.2`) и закоммитить в `main`.
+2. Поставить тег `v<версия>` (`git tag v0.2.2 && git push origin v0.2.2`). Создавать теги `v*` могут только мейнтейнеры (правило в GitHub), а собирается только коммит, который входит в историю `main`. Тег запускает `.github/workflows/release.yml` в защищённом окружении `release`: тесты, сборка macOS и установщика Windows, проверки (файлы из `latest-mac.yml` с размером и SHA-512, подпись, обе архитектуры, версия и в архиве `.zip`, который берёт автообновление, и в dmg), подпись манифеста обновления ключом из секрета `MCWL_UPDATE_SIGNING_KEY` и публикация релиза. Релиз появляется сразу готовым (черновик существует только пока грузятся файлы), поэтому обновление видно всем установленным лаунчерам и сайту сразу. Workflow отказывается публиковать, если тег не совпадает с `version`, проверки не прошли, тег уже указывает на другой коммит или релиз с таким тегом уже есть.
 3. Пробный прогон без публикации: Actions → Release → **Run workflow** на ветке `main` (собирает и проверяет, выкладывает артефакт, релиз не создаёт).
 
 Настройка GitHub (секрет, окружение, правило для тегов), ключ подписи и его замена: [docs/RELEASE-SECURITY.md](docs/RELEASE-SECURITY.md).
@@ -132,7 +132,7 @@ pnpm dev          # лаунчер с горячей перезагрузкой
 
 ## Известные ограничения
 
-Лаунчер использует вход по нику. Серверы с проверкой лицензии требуют аккаунт Microsoft. Windows x64 распространяется как артефакт CI, обновление выполняется вручную новым установщиком. На macOS автообновление работает при установке в «Программы». [Полный список ограничений](docs/KNOWN_LIMITATIONS.md)
+Лаунчер использует вход по нику. Серверы с проверкой лицензии требуют аккаунт Microsoft. Установщик Windows x64 выкладывается в каждый релиз; на Windows лаунчер сообщает о новой версии, а обновление выполняется вручную новым установщиком. На macOS автообновление работает при установке в «Программы». [Полный список ограничений](docs/KNOWN_LIMITATIONS.md)
 
 ## Лицензия
 
