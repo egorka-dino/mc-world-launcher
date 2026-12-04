@@ -46,13 +46,22 @@ function deps(over: Partial<IpcDeps> = {}) {
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
     platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, openPath: spies.openPath },
-    update: { state: () => ({ kind: 'idle' as const }), check: spies.updateCheck, apply: spies.updateApply, subscribe: () => () => undefined },
+    update: { state: () => ({ kind: 'idle' as const }), check: spies.updateCheck, apply: spies.updateApply, subscribe: () => () => undefined, isApplying: () => false },
     redact: (s) => s.replaceAll('/Users/kid', '~'),
     approveJava: spies.approveJava,
     ...over,
   }
   return { d, handlers: createIpcHandlers(d), spies, setState: (s: GameState) => (state = s) }
 }
+
+describe('IPC handlers: no new game work while an update is handed over', () => {
+  it('Play, install and retry are refused once the update is applying; stop and cancel still work', async () => {
+    const { handlers, spies } = deps({ update: { state: () => ({ kind: 'idle' as const }), check: async () => undefined, apply: async () => undefined, subscribe: () => () => undefined, isApplying: () => true } })
+    for (const c of ['game:primary', 'game:install', 'game:retry'] as const) expect(await handlers[c](undefined)).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
+    expect(spies.primary).not.toHaveBeenCalled()
+    expect(await handlers['game:stop'](undefined)).toMatchObject({ ok: true })
+  })
+})
 
 describe('IPC handlers: validation happens before any service is called', () => {
   it('settings:update with bad payloads → SETTINGS_INVALID, service not called', async () => {

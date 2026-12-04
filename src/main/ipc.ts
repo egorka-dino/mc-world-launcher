@@ -68,6 +68,11 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       return { ok: false, error: toPublicError(e, undefined, d.redact) }
     }
   }
+  // Once an update is being handed over the launcher is about to quit: no new install/launch may start under it.
+  const notWhileUpdating = <T>(fn: () => T): T => {
+    if (d.update.isApplying()) throw new LauncherError('CANCELLED')
+    return fn()
+  }
   const plain = (fn: () => Promise<unknown> | unknown): IpcHandler => () => call(fn)
 
   const handlers: IpcHandlers = {
@@ -90,11 +95,11 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       return { ...list, items: list.items.map((i) => (i.id === selected && state.kind === 'idle' ? { ...i, install: state.install } : i)) }
     }),
     'game:state': plain(() => d.controller.state()),
-    'game:primary': plain(() => d.controller.primary()),
-    'game:install': plain(() => d.controller.install()),
+    'game:primary': plain(() => notWhileUpdating(() => d.controller.primary())),
+    'game:install': plain(() => notWhileUpdating(() => d.controller.install())),
     'game:cancel': plain(() => d.controller.cancel()),
     'game:stop': plain(() => d.controller.stop()),
-    'game:retry': plain(() => d.controller.retry()),
+    'game:retry': plain(() => notWhileUpdating(() => d.controller.retry())),
     'game:refresh': plain(() => d.controller.refresh()),
     'java:detect': plain(() => d.java.detect()),
     'java:validate': guarded('java:validate', (p: { path: string }) => d.java.validateCustom(p.path)),

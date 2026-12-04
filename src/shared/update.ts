@@ -32,4 +32,6 @@ export interface UpdateController {
   /** Install the downloaded update and restart. Rejects when nothing is ready. */
   apply(): Promise<void>
   subscribe(cb: (state: UpdateState) => void): () => void
+  /** True while an update is being handed over (the window must not start new game work). */
+  isApplying(): boolean
 }

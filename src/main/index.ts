@@ -197,6 +197,8 @@ function openMainWindow(c: Container): void {
   const win = createMainWindow(preloadPath, devUrl ? { url: devUrl } : { file: rendererFile }, bounds)
   mainWindow = win
   if (c.settings.get().window.maximized) win.maximize()
+  // A healthy start of a freshly installed version: the window loaded and the app stayed up for a few seconds.
+  win.webContents.once('did-finish-load', () => setTimeout(() => void updateService?.confirmHealthy(), 4000))
   attachWindowPrefs(win, c.settings)
   attachCloseGuard(win, c.controller, (w, o) => dialog.showMessageBox(w, o))
   wirePushes(c, win)
@@ -236,8 +238,15 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.focus()
   })
   app.on('window-all-closed', () => app.quit())
-  // A downloaded update is installed when the launcher quits (no relaunch); the installer runs after this process is gone.
-  app.on('before-quit', () => void updateService?.applyOnQuit())
+  // A downloaded update is installed when the launcher quits (no relaunch). One controlled path: pause the quit once, let the
+  // handoff (marker written, helper started or failed) finish, then quit for real. Later before-quit events pass straight through.
+  let quitHandled = false
+  app.on('before-quit', (event) => {
+    if (quitHandled || !updateService?.hasReady()) return
+    event.preventDefault()
+    quitHandled = true
+    void updateService.applyOnQuit().finally(() => app.quit())
+  })
   app.on('activate', () => {
     if (!mainWindow && container) openMainWindow(container)
   })
@@ -258,6 +267,8 @@ if (!app.requestSingleInstanceLock()) {
               arch: process.arch,
               pid: process.pid,
               scriptSource: join(process.resourcesPath, 'mac-apply-update.sh'),
+              // The game folder may be anywhere the player chose: never let the app bundle overlap it.
+              protectedDirs: () => [c.settings.get().gameDir],
               logger: c.logger,
             })
           : manualUpdater,

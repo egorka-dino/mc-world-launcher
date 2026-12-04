@@ -10,6 +10,9 @@ export interface UpdateEntry extends FeedFile {
   version: string
 }
 
+/** The installed copy can no longer replace itself (permissions changed, the app was moved): offer the manual path instead. */
+export class UpdateBlockedError extends Error {}
+
 /** Platform half of the update: how a downloaded release is verified, staged and swapped in. */
 export interface PlatformUpdater {
   /** Can this installation replace itself? When false the service offers the manual path. */
@@ -25,6 +28,8 @@ export interface PlatformUpdater {
    * times this version was rolled back.
    */
   startup(): Promise<{ failed?: { version: string; attempts: number } }>
+  /** The window of the running version has loaded and stayed up: a just-installed version confirms its healthy start. */
+  confirmHealthy?(): Promise<void>
 }
 
 export interface UpdateServiceDeps {
@@ -129,17 +134,43 @@ export class UpdateService implements UpdateController {
 
   private async applyNow(relaunch: boolean): Promise<void> {
     if (this.readyVersion === undefined || this.applying) throw new Error('no update is ready')
+    // The button state can be stale and Play/Quit can race with this call: ask the controller again, here, in main.
+    if (!this.canApplyNow()) throw new Error('the game is busy; the update waits')
+    const version = this.readyVersion
+    // From here until the process exits, the window accepts no new game transitions (see `isApplying`).
     this.applying = true
     try {
       await this.d.updater.apply({ relaunch })
     } catch (e) {
       this.applying = false
+      if (e instanceof UpdateBlockedError) {
+        // Permissions or the location changed since the check: keep the old version usable and offer the manual download.
+        this.readyVersion = undefined
+        this.d.logger.warn('the update cannot be installed in place any more; offering the manual download', { error: e.message })
+        this.set({ kind: 'manual', version, url: this.d.downloadPageUrl })
+        throw e
+      }
       this.d.logger.error('could not start the update', { error: String(e) })
       this.set({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
       throw e
     }
-    this.d.logger.info('update handed over to the installer', { version: this.readyVersion, relaunch })
+    this.d.logger.info('update handed over to the installer', { version, relaunch })
     if (relaunch) this.d.quit()
+  }
+
+  /** True from the start of an apply until the process exits: the main process refuses Play/Install/Retry meanwhile. */
+  isApplying(): boolean {
+    return this.applying
+  }
+
+  /** The just-installed version reports a healthy start (never throws). */
+  async confirmHealthy(): Promise<void> {
+    if (!this.d.enabled) return
+    try {
+      await this.d.updater.confirmHealthy?.()
+    } catch (e) {
+      this.d.logger.warn('could not confirm the healthy start of the update', { error: String(e) })
+    }
   }
 
   private canApplyNow(): boolean {
