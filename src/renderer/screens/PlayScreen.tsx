@@ -4,6 +4,7 @@ import type { ErrorCode, PublicError } from '@shared/errors'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { GameState, InstallStatus } from '@shared/lifecycle'
 import type { SessionSummary } from '@shared/session'
+import type { UpdateState } from '@shared/update'
 import { usernameSchema } from '@shared/settings'
 import type { Settings, SettingsPatch } from '@shared/settings'
 import { DEFAULT_VERSION } from '@shared/versions'
@@ -13,6 +14,7 @@ import { ErrorBanner } from '../components/ErrorBanner'
 import { Hero } from '../components/Hero'
 import { OfflineBanner } from '../components/OfflineBanner'
 import { PlayBar } from '../components/PlayBar'
+import { UpdateBanner, updateBannerState } from '../components/UpdateBanner'
 
 interface PlayScreenProps {
   bridge: LauncherBridge
@@ -29,6 +31,10 @@ interface PlayScreenProps {
   onSettings(): void
   onNeedNickname(draft: string): void
   onOpenLogs(): void
+  /** Launcher update (v0.2); the banner shows only for a ready or manual update and only when nothing more urgent is shown. */
+  update?: UpdateState | undefined
+  updateDismissed?: boolean
+  onDismissUpdate?(): void
 }
 
 const settingsErrors = new Set<ErrorCode>([
@@ -56,6 +62,9 @@ export default function PlayScreen({
   onSettings,
   onNeedNickname,
   onOpenLogs,
+  update,
+  updateDismissed = false,
+  onDismissUpdate,
 }: PlayScreenProps) {
   const savedName = session?.nickname ?? ''
   const [edit, setEdit] = useState({ from: savedName, value: savedName, touched: false })
@@ -228,8 +237,23 @@ export default function PlayScreen({
               : undefined
           }
         />
+      ) : cached ? (
+        <OfflineBanner />
       ) : (
-        cached && <OfflineBanner />
+        (() => {
+          const banner = updateBannerState(update)
+          if (!banner || (updateDismissed && banner.kind === 'ready')) return null
+          return (
+            <UpdateBanner
+              update={banner}
+              onApply={() => void invoke(bridge.update.apply)}
+              onDownload={() => {
+                if (banner.kind === 'manual') window.open(banner.url, '_blank', 'noopener')
+              }}
+              onDismiss={() => onDismissUpdate?.()}
+            />
+          )
+        })()
       )}
     </main>
   )

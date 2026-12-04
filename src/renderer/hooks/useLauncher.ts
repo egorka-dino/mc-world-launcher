@@ -4,6 +4,7 @@ import type { AppInfo, IpcResult, LauncherBridge, Unsubscribe } from '@shared/ip
 import type { GameState, InstallStatus } from '@shared/lifecycle'
 import type { SessionSummary } from '@shared/session'
 import type { Settings, SettingsPatch } from '@shared/settings'
+import type { UpdateState } from '@shared/update'
 import type { VersionList } from '@shared/versions'
 import { invoke } from '../bridge'
 
@@ -98,4 +99,9 @@ export function useVersions(bridge: LauncherBridge, includeUnverified: boolean, 
 export function useAppInfo(bridge: LauncherBridge) {
   const { value, error } = useBridgeValue<AppInfo>(bridge.app.info)
   return { appInfo: value, appError: error }
+}
+
+export function useUpdateState(bridge: LauncherBridge) {
+  const { value } = useBridgeValue<UpdateState>(bridge.update.state, bridge.on.updateState)
+  return value
 }

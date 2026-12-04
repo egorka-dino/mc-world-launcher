@@ -9,7 +9,7 @@ import { LogDrawer } from './components/LogDrawer'
 import type { LogSource } from './components/LogDrawer'
 import { NicknameDialog } from './components/NicknameDialog'
 import { TopBar } from './components/TopBar'
-import { useAppInfo, useGameState, useSession, useSettings, useVersions } from './hooks/useLauncher'
+import { useAppInfo, useGameState, useSession, useSettings, useUpdateState, useVersions } from './hooks/useLauncher'
 import { t } from './i18n/t'
 import PlayScreen from './screens/PlayScreen'
 import SettingsScreen from './screens/SettingsScreen'
@@ -31,6 +31,9 @@ function Launcher({
   const { game, gameError, lastInstall } = useGameState(bridge)
   const { session, saveNickname } = useSession(bridge)
   const { appInfo, appError } = useAppInfo(bridge)
+  const update = useUpdateState(bridge)
+  // The X on the ready banner hides it until the next start (the update still installs on quit).
+  const [updateDismissed, setUpdateDismissed] = useState(false)
   const { versions, versionsError } = useVersions(bridge, settings?.showUnverified ?? false, versionRevision)
 
   const [nickname, setNickname] = useState<{ draft: string; play: boolean }>()
@@ -83,6 +86,9 @@ function Launcher({
           onSettings={openSettings}
           onNeedNickname={(draft) => setNickname({ draft, play: true })}
           onOpenLogs={() => setLogs('launcher')}
+          update={update}
+          updateDismissed={updateDismissed}
+          onDismissUpdate={() => setUpdateDismissed(true)}
         />
       ) : (
         <SettingsScreen
@@ -93,6 +99,7 @@ function Launcher({
           session={session}
           appInfo={appInfo}
           appError={appError}
+          update={update}
           updateSettings={updateSettings}
           onBack={goBack}
           onEditNickname={() => setNickname({ draft: session?.nickname ?? '', play: false })}

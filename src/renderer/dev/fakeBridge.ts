@@ -417,11 +417,41 @@ export function startPreview(refreshVersions: () => void) {
     fake.scenario(select.value)
     refreshVersions()
   }
+  const updateSelect = document.createElement('select')
+  updateSelect.className = 'm-1 block bg-code-bg p-2'
+  updateSelect.setAttribute('aria-label', 'Состояние обновления')
+  const updateStates: Record<string, UpdateState> = {
+    idle: { kind: 'idle' },
+    checking: { kind: 'checking' },
+    downloading: { kind: 'downloading', version: '0.2.1', percent: 47 },
+    ready: { kind: 'ready', version: '0.2.1', canApplyNow: true },
+    'ready-busy': { kind: 'ready', version: '0.2.1', canApplyNow: false },
+    manual: { kind: 'manual', version: '0.2.1', url: 'https://mc-world.egorka.fun/launcher' },
+    error: { kind: 'error', code: 'UPDATE_APPLY_FAILED' },
+  }
+  for (const [value, label] of [
+    ['idle', 'Обновление: нет'],
+    ['checking', 'Обновление: проверяем'],
+    ['downloading', 'Обновление: скачиваем (47 %)'],
+    ['ready', 'Обновление: готово'],
+    ['ready-busy', 'Обновление: готово, занято'],
+    ['manual', 'Обновление: скачать с сайта'],
+    ['error', 'Обновление: ошибка'],
+  ] as const) {
+    const option = document.createElement('option')
+    option.value = value
+    option.textContent = label
+    updateSelect.append(option)
+  }
+  const initialUpdate = query.get('update') ?? 'idle'
+  updateSelect.value = initialUpdate in updateStates ? initialUpdate : 'idle'
+  fake.setUpdate(updateStates[updateSelect.value] ?? { kind: 'idle' })
+  updateSelect.onchange = () => fake.setUpdate(updateStates[updateSelect.value] ?? { kind: 'idle' })
   const nickname = document.createElement('button')
   nickname.textContent = 'Сбросить / вернуть ник'
   nickname.className = 'ui-button m-1'
   nickname.onclick = fake.toggleNickname
-  panel.append(summary, select, nickname)
+  panel.append(summary, select, updateSelect, nickname)
   document.body.append(panel)
   panel.hidden = query.has('capture')
   return { bridge: fake.bridge, dispose: () => panel.remove() }

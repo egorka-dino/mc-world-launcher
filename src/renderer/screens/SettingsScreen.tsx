@@ -5,6 +5,7 @@ import type { AppInfo, IpcResult, LauncherBridge } from '@shared/ipc'
 import { BUSY_KINDS } from '@shared/lifecycle'
 import type { GameState } from '@shared/lifecycle'
 import type { SessionSummary } from '@shared/session'
+import type { UpdateState } from '@shared/update'
 import type { Settings, SettingsPatch } from '@shared/settings'
 import { invoke } from '../bridge'
 import { copyDiagnostics } from '../components/ErrorBanner'
@@ -23,9 +24,28 @@ interface SettingsScreenProps {
   appError: ErrorCode | undefined
   game: GameState | undefined
   session: SessionSummary | undefined
+  /** Launcher update state; undefined until the first answer. */
+  update?: UpdateState | undefined
   updateSettings(patch: SettingsPatch): Promise<IpcResult<Settings>>
   onBack(): void
   onEditNickname(): void
+}
+
+function updateStatus(update: UpdateState | undefined): string {
+  switch (update?.kind) {
+    case 'checking':
+      return t('update.checking')
+    case 'downloading':
+      return t('update.downloading', { percent: update.percent })
+    case 'ready':
+      return t('update.readyShort', { version: update.version })
+    case 'manual':
+      return t('update.manualTitle', { version: update.version })
+    case 'error':
+      return t('update.error')
+    default:
+      return t('update.upToDate')
+  }
 }
 
 export default function SettingsScreen({
@@ -36,6 +56,7 @@ export default function SettingsScreen({
   appError,
   game,
   session,
+  update,
   updateSettings,
   onBack,
   onEditNickname,
@@ -172,8 +193,35 @@ export default function SettingsScreen({
             )}
           </dd>
           <dt className="font-semibold">{t('settings.launcher')}</dt>
-          <dd className="text-text-soft">
-            {t('app.title')} {appInfo.version}
+          <dd className="flex flex-wrap items-center gap-x-3 gap-y-1 text-text-soft">
+            <span>
+              {t('app.title')} {appInfo.version}
+            </span>
+            <span role="status" className={update?.kind === 'error' ? 'text-danger-text' : undefined}>
+              {updateStatus(update)}
+            </span>
+            {update?.kind === 'ready' ? (
+              <Button
+                variant="primary"
+                disabled={!update.canApplyNow}
+                onClick={() => void invoke(bridge.update.apply)}
+              >
+                {t('update.apply')}
+              </Button>
+            ) : update?.kind === 'manual' ? (
+              <Button onClick={() => window.open(update.url, '_blank', 'noopener')}>{t('update.download')}</Button>
+            ) : (
+              <Button
+                variant="ghost"
+                disabled={update?.kind === 'checking' || update?.kind === 'downloading'}
+                onClick={() => void invoke(bridge.update.check)}
+              >
+                {t('update.check')}
+              </Button>
+            )}
+            {update?.kind === 'ready' && !update.canApplyNow && (
+              <span className="basis-full text-[13px]">{t('update.busy')}</span>
+            )}
           </dd>
         </dl>
       </div>
