@@ -400,7 +400,7 @@ Messages per code are in DESIGN.md §6.3.
 `electron-builder.yml`:
 
 - `appId: fun.egorka.mcworld.launcher`, `productName: MC World Launcher`, `artifactName: MC-World-Launcher-${version}-${os}-${arch}.${ext}`.
-- macOS: targets `dmg` and `zip`, `arch: [arm64, x64]` (two separate builds; no universal binary to keep size down), `category: public.app-category.games`, `hardenedRuntime: true`, entitlements allowing JIT for Electron. Signing and notarization run only if `CSC_LINK` / `APPLE_ID` secrets exist (Question 3); notarization comes later via CI secrets; otherwise unsigned with README instructions.
+- macOS: targets `dmg` and `zip`, `arch: [arm64, x64]` (two separate builds; no universal binary to keep size down), `category: public.app-category.games`, `hardenedRuntime: true`, entitlements allowing JIT for Electron. Signing and notarization run only if `CSC_LINK` / `APPLE_ID` secrets exist (Question 3); notarization comes later via CI secrets; otherwise unsigned with README instructions. As built in S16: `pnpm dist:mac` sets `CSC_IDENTITY_AUTO_DISCOVERY=false` (otherwise electron-builder signs with any Apple Development identity in the developer's keychain), `pnpm dist:mac:signed` leaves discovery on; only `@xmcl/*`, `electron-store` and `zod` are runtime `dependencies` (everything the renderer needs is bundled by Vite, so it is a devDependency and stays out of the app); the release workflow builds arm64 and x64 on the same arm64 runner (no native modules) and creates a draft release.
 - Windows and Linux targets are not configured in v0.1 (Ivan: macOS first). Adding them later is a packaging + CI change plus a manual smoke test; the code does not need restructuring.
 - `asar: true`; `@xmcl/*` are pure JS, so no `asarUnpack` is expected; verify in step 16.
 - Icons generated from MC World's `public/mc-world-icon.png` (512×512) into `resources/icon.icns`, `resources/icon.ico`.
@@ -408,7 +408,7 @@ Messages per code are in DESIGN.md §6.3.
 CI (`.github/workflows/`):
 
 - `ci.yml` on pull request and push to `main`: runner `macos-14` (arm64); `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`. Network integration tests run in a separate job allowed to fail on transient network errors.
-- `release.yml` on tag `v*`: `macos-14` builds `--mac --arm64`, `macos-13` builds `--mac --x64`; uploads artifacts to a draft GitHub Release.
+- `release.yml` on tag `v*`: `macos-14` builds `--mac --arm64` and `--mac --x64` (macos-13 runners are retired); uploads artifacts to a draft GitHub Release.
 
 Distribution: GitHub Releases of the launcher repository; MC World's MC-Launcher button would later link to a download page (MC World change is out of scope for this phase; Question 6).
 
