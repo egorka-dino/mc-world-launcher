@@ -1,0 +1,60 @@
+import { mkdirSync, mkdtempSync, symlinkSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { assertAllowedGameDir, resolvePaths } from '../../src/adapters/paths'
+import { LauncherError } from '../../src/shared/errors'
+
+let home: string
+beforeAll(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'mcwl-home-')))
+  mkdirSync(join(home, 'Library', 'Application Support', 'minecraft', 'saves'), { recursive: true })
+  mkdirSync(join(home, 'Library', 'Application Support', 'tlauncher'), { recursive: true })
+  mkdirSync(join(home, 'Library', 'Application Support', 'MC World Launcher'), { recursive: true })
+})
+afterAll(() => undefined)
+
+const code = (dir: string): string | undefined => {
+  try { assertAllowedGameDir(dir, home) } catch (e) { return e instanceof LauncherError ? e.code : String(e) }
+  return undefined
+}
+const as = (...p: string[]): string => join(home, 'Library', 'Application Support', ...p)
+
+describe('resolvePaths', () => {
+  it('derives every directory from userData', () => {
+    const p = resolvePaths('/Users/kid/Library/Application Support/MC World Launcher')
+    expect(p.configFile).toBe('/Users/kid/Library/Application Support/MC World Launcher/config.json')
+    expect(p.defaultGameDir).toBe('/Users/kid/Library/Application Support/MC World Launcher/game')
+    expect(p.runtimesDir.endsWith('/runtimes')).toBe(true)
+    expect(p.launcherLog.endsWith('/logs/launcher.log')).toBe(true)
+    expect(p.manifestCache.endsWith('/cache/version_manifest_v2.json')).toBe(true)
+  })
+})
+
+describe('assertAllowedGameDir', () => {
+  it('rejects the official launcher dir, its subdirs and TLauncher', () => {
+    expect(code(as('minecraft'))).toBe('GAME_DIR_FORBIDDEN')
+    expect(code(as('minecraft', 'subdir'))).toBe('GAME_DIR_FORBIDDEN')
+    expect(code(as('minecraft', 'saves'))).toBe('GAME_DIR_FORBIDDEN')
+    expect(code(as('tlauncher'))).toBe('GAME_DIR_FORBIDDEN')
+    expect(code(join(home, '.minecraft', 'x'))).toBe('GAME_DIR_FORBIDDEN')
+  })
+  it('is case-insensitive', () => {
+    expect(code(as('Minecraft'))).toBe('GAME_DIR_FORBIDDEN')
+    expect(code(as('TLauncher', 'x'))).toBe('GAME_DIR_FORBIDDEN')
+  })
+  it('rejects a symlink pointing into a forbidden dir', () => {
+    const link = join(home, 'linkToMc')
+    symlinkSync(as('minecraft'), link)
+    expect(code(link)).toBe('GAME_DIR_FORBIDDEN')
+    expect(code(join(link, 'saves'))).toBe('GAME_DIR_FORBIDDEN')
+  })
+  it('accepts the default game dir, siblings and similarly named dirs', () => {
+    expect(code(as('MC World Launcher', 'game'))).toBeUndefined()
+    expect(code(as('minecraft-copy'))).toBeUndefined()
+    expect(code(join(home, 'Games', 'mc'))).toBeUndefined()
+  })
+  it('handles the Windows-style AppData roots when given', () => {
+    expect(() => assertAllowedGameDir(join(home, 'AppData', '.minecraft', 'x'), home, join(home, 'AppData'))).toThrow(LauncherError)
+  })
+})

@@ -1,0 +1,108 @@
+import { LauncherError } from '@shared/errors'
+import type { Unsubscribe } from '@shared/ipc'
+import {
+  applySettingsPatch,
+  clampMemory,
+  defaultSettings,
+  settingsLimits,
+  settingsPatchSchema,
+  settingsSchema,
+  settingsSchemaFor,
+} from '@shared/settings'
+import type { Settings, SettingsLimits, SettingsPatch } from '@shared/settings'
+import type { Clock, KeyValueStore, Logger, SystemInfo } from '../ports'
+import type { SettingsService } from './types'
+
+export const SETTINGS_KEY = 'settings'
+
+export interface SettingsServiceDeps {
+  store: KeyValueStore
+  system: SystemInfo
+  /** Default game directory (`<userData>/game`). */
+  defaultGameDir: string
+  logger: Logger
+  clock?: Clock
+  /** Throws GAME_DIR_FORBIDDEN for directories belonging to other launchers (adapters/paths.ts). */
+  assertGameDir?: (dir: string) => void
+}
+
+function describeIssue(path: PropertyKey[], message: string): { field: string; reason: string } {
+  return { field: path.map(String).join('.') || 'settings', reason: message }
+}
+
+export class SettingsServiceImpl implements SettingsService {
+  private readonly limits_: SettingsLimits
+  private readonly listeners = new Set<(s: Settings) => void>()
+  private current: Settings
+  private readonly deps: SettingsServiceDeps
+
+  constructor(deps: SettingsServiceDeps) {
+    this.deps = deps
+    this.limits_ = settingsLimits(deps.system.totalMemoryMb)
+    this.current = this.load()
+  }
+
+  get(): Settings {
+    return structuredClone(this.current)
+  }
+
+  limits(): SettingsLimits {
+    return this.limits_
+  }
+
+  onChange(cb: (settings: Settings) => void): Unsubscribe {
+    this.listeners.add(cb)
+    return () => this.listeners.delete(cb)
+  }
+
+  update(patch: SettingsPatch): Settings {
+    const parsedPatch = settingsPatchSchema.safeParse(patch)
+    if (!parsedPatch.success) {
+      const issue = parsedPatch.error.issues[0]
+      throw new LauncherError('SETTINGS_INVALID', { params: describeIssue(issue?.path ?? [], issue?.message ?? 'invalid'), cause: parsedPatch.error })
+    }
+    const merged = applySettingsPatch(this.current, parsedPatch.data)
+    const result = settingsSchemaFor(this.limits_).safeParse(merged)
+    if (!result.success) {
+      const issue = result.error.issues[0]
+      throw new LauncherError('SETTINGS_INVALID', { params: describeIssue(issue?.path ?? [], issue?.message ?? 'invalid'), cause: result.error })
+    }
+    if (parsedPatch.data.gameDir !== undefined) this.deps.assertGameDir?.(result.data.gameDir)
+    this.deps.store.set(SETTINGS_KEY, result.data)
+    this.current = result.data
+    for (const cb of [...this.listeners]) cb(this.get())
+    return this.get()
+  }
+
+  private defaults(): Settings {
+    return defaultSettings({ totalMemoryMb: this.deps.system.totalMemoryMb, gameDir: this.deps.defaultGameDir })
+  }
+
+  /** Read and repair stored settings; never throws and never discards unreadable data without keeping a copy. */
+  private load(): Settings {
+    const { store, logger } = this.deps
+    const raw = store.get<unknown>(SETTINGS_KEY)
+    if (raw === undefined) {
+      const d = this.defaults()
+      store.set(SETTINGS_KEY, d)
+      return d
+    }
+    const parsed = settingsSchema.safeParse(raw)
+    if (!parsed.success) {
+      const stamp = (this.deps.clock ?? { now: Date.now }).now()
+      logger.warn('stored settings are invalid; using defaults and keeping a copy', { backupKey: `settingsInvalid_${stamp}`, issues: parsed.error.issues.length })
+      store.set(`settingsInvalid_${stamp}`, raw)
+      const d = this.defaults()
+      store.set(SETTINGS_KEY, d)
+      return d
+    }
+    const settings = parsed.data
+    const memoryMb = clampMemory(settings.memoryMb, this.limits_)
+    if (memoryMb !== settings.memoryMb) {
+      logger.warn('stored memory is outside this machine limits; clamped', { was: settings.memoryMb, now: memoryMb })
+      settings.memoryMb = memoryMb
+      store.set(SETTINGS_KEY, settings)
+    }
+    return settings
+  }
+}

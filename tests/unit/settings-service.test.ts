@@ -1,0 +1,104 @@
+import { describe, expect, it, vi } from 'vitest'
+import { MemoryStore } from '../../src/adapters/store/memoryStore'
+import { SETTINGS_KEY, SettingsServiceImpl } from '../../src/core/services/SettingsService'
+import { LauncherError } from '../../src/shared/errors'
+import { spyLogger, system } from '../helpers/testDeps'
+
+const GAME = '/Users/kid/Library/Application Support/MC World Launcher/game'
+function make(gb = 16, store = new MemoryStore(), extra: { assertGameDir?: (d: string) => void } = {}) {
+  const logger = spyLogger()
+  const svc = new SettingsServiceImpl({ store, system: system(gb), defaultGameDir: GAME, logger, ...extra })
+  return { svc, store, logger }
+}
+const codeOf = (fn: () => unknown): unknown => {
+  try { fn() } catch (e) { return e instanceof LauncherError ? e.code : e }
+  return undefined
+}
+
+describe('SettingsService', () => {
+  it('writes defaults on first start', () => {
+    const { svc, store } = make()
+    expect(svc.get()).toMatchObject({ selectedVersion: '1.21.1', memoryMb: 4096, gameDir: GAME, profile: { username: '' } })
+    expect(store.get(SETTINGS_KEY)).toEqual(svc.get())
+  })
+
+  it('update merges, persists and notifies', () => {
+    const { svc, store } = make()
+    const cb = vi.fn()
+    svc.onChange(cb)
+    const next = svc.update({ memoryMb: 6144, window: { width: 1100 } })
+    expect(next.memoryMb).toBe(6144)
+    expect(next.window).toEqual({ width: 1100, height: 650, maximized: false })
+    expect((store.get(SETTINGS_KEY) as { memoryMb: number }).memoryMb).toBe(6144)
+    expect(cb).toHaveBeenCalledTimes(1)
+  })
+
+  it('get returns a copy', () => {
+    const { svc } = make()
+    svc.get().profile.username = 'hacked'
+    expect(svc.get().profile.username).toBe('')
+  })
+
+  it.each([
+    [{ memoryMb: -1 }],
+    [{ memoryMb: 999_999 }],
+    [{ memoryMb: 12 * 1024 + 512 }], // above the 16 GB machine limit
+    [{ java: { mode: 'custom', path: 'rel/java' } }],
+    [{ gameDir: 'relative' }],
+    [{ profile: { username: 'x' } }],
+    [{ bogus: 1 }],
+  ])('rejects invalid patch %j with SETTINGS_INVALID and writes nothing', (patch) => {
+    const { svc, store } = make()
+    const before = structuredClone(store.get(SETTINGS_KEY))
+    const cb = vi.fn()
+    svc.onChange(cb)
+    expect(codeOf(() => svc.update(patch as never))).toBe('SETTINGS_INVALID')
+    expect(store.get(SETTINGS_KEY)).toEqual(before)
+    expect(cb).not.toHaveBeenCalled()
+  })
+
+  it('reports the offending field', () => {
+    const { svc } = make()
+    try { svc.update({ memoryMb: -5 }) } catch (e) { expect((e as LauncherError).params).toMatchObject({ field: 'memoryMb' }) }
+  })
+
+  it('enforces the machine memory limit (8 GB machine: max 6 GB)', () => {
+    const { svc } = make(8)
+    expect(svc.limits().maxMb).toBe(6144)
+    expect(svc.update({ memoryMb: 6144 }).memoryMb).toBe(6144)
+    expect(codeOf(() => svc.update({ memoryMb: 6145 }))).toBe('SETTINGS_INVALID')
+  })
+
+  it('checks a new game dir with assertGameDir and propagates GAME_DIR_FORBIDDEN, writing nothing', () => {
+    const assertGameDir = (d: string) => { if (d.includes('minecraft')) throw new LauncherError('GAME_DIR_FORBIDDEN') }
+    const { svc } = make(16, new MemoryStore(), { assertGameDir })
+    expect(codeOf(() => svc.update({ gameDir: '/Users/kid/Library/Application Support/minecraft' }))).toBe('GAME_DIR_FORBIDDEN')
+    expect(svc.get().gameDir).toBe(GAME)
+    expect(svc.update({ gameDir: '/Users/kid/games' }).gameDir).toBe('/Users/kid/games')
+  })
+
+  it('does not run the game dir check when gameDir is not in the patch', () => {
+    const assertGameDir = vi.fn()
+    const { svc } = make(16, new MemoryStore(), { assertGameDir })
+    svc.update({ showUnverified: true })
+    expect(assertGameDir).not.toHaveBeenCalled()
+  })
+
+  it('keeps a copy of invalid stored settings and falls back to defaults (warning logged)', () => {
+    const store = new MemoryStore()
+    store.set(SETTINGS_KEY, { schemaVersion: 1, memoryMb: 'lots', secretNote: 'keep me' })
+    const { svc, logger } = make(16, store)
+    expect(svc.get().memoryMb).toBe(4096)
+    expect(logger.entries.some((e) => e.level === 'warn')).toBe(true)
+    const backupKey = (logger.entries.find((e) => e.level === 'warn')?.data as { backupKey: string }).backupKey
+    expect(store.get(backupKey)).toMatchObject({ secretNote: 'keep me' })
+  })
+
+  it('clamps stored memory that exceeds this machine (settings moved to a smaller Mac)', () => {
+    const store = new MemoryStore()
+    make(32, store).svc.update({ memoryMb: 16384 })
+    const { svc, logger } = make(8, store)
+    expect(svc.get().memoryMb).toBe(6144)
+    expect(logger.entries.some((e) => e.level === 'warn')).toBe(true)
+  })
+})
