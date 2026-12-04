@@ -75,6 +75,34 @@ describe('VersionService.list', () => {
   })
 })
 
+describe('VersionService concurrency', () => {
+  it('concurrent callers share one fetch and one cache write', async () => {
+    let fetches = 0
+    let writes = 0
+    const cache: ManifestCache = { read: async () => undefined, write: async () => { writes++ } }
+    const svc = new VersionServiceImpl({
+      source: { fetch: async () => { fetches++; await new Promise((r) => setTimeout(r, 20)); return fixture } },
+      cache, clock: { now: () => 1 }, logger: spyLogger(), memoMs: 0,
+    })
+    const [a, b, c] = await Promise.all([svc.list({ includeUnverified: false }), svc.list({ includeUnverified: true }), svc.getMeta('1.21.1')])
+    expect(fetches).toBe(1)
+    expect(writes).toBe(1)
+    expect(a.items).toHaveLength(1)
+    expect(b.items.length).toBeGreaterThan(1)
+    expect(c.id).toBe('1.21.1')
+  })
+
+  it('a failed shared load is not cached: the next call tries again', async () => {
+    let n = 0
+    const svc = new VersionServiceImpl({
+      source: { fetch: async () => { if (++n === 1) throw new Error('boom'); return fixture } },
+      cache: new MemCache(), clock: { now: () => 1 }, logger: spyLogger(), memoMs: 0,
+    })
+    await expect(svc.list({ includeUnverified: false })).rejects.toMatchObject({ code: 'MANIFEST_UNAVAILABLE' })
+    await expect(svc.list({ includeUnverified: false })).resolves.toMatchObject({ source: 'network' })
+  })
+})
+
 describe('VersionService.getMeta', () => {
   it('returns url and 40-char sha1 of 1.21.1', async () => {
     const meta = await make().svc.getMeta('1.21.1')
@@ -110,6 +138,16 @@ describe('manifest parsing, source and file cache', () => {
   it('HTTP errors map to DOWNLOAD_FAILED inside the source', async () => {
     const source = new HttpVersionManifestSource('https://x.invalid/m.json', (async () => new Response('', { status: 503 })) as typeof fetch)
     await expect(source.fetch()).rejects.toMatchObject({ code: 'DOWNLOAD_FAILED' })
+  })
+
+  it('FileManifestCache survives many concurrent writers and the file stays readable', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcwl-cache-'))
+    const cache = new FileManifestCache(join(dir, 'cache', 'version_manifest_v2.json'))
+    await Promise.all(Array.from({ length: 12 }, (_v, i) => cache.write({ fetchedAt: i, manifest: fixture })))
+    const read = await cache.read()
+    expect(read?.manifest.versions.length).toBe(fixture.versions.length)
+    const { readdirSync } = await import('node:fs')
+    expect(readdirSync(join(dir, 'cache')).filter((f) => f.endsWith('.tmp'))).toEqual([])
   })
 
   it('FileManifestCache round-trips and ignores a corrupt file', async () => {

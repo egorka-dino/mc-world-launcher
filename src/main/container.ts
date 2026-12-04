@@ -1,8 +1,10 @@
 import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { FileLogger } from '@adapters/log/fileLogger'
 import { assertAllowedGameDir, resolvePaths } from '@adapters/paths'
 import type { LauncherPaths } from '@adapters/paths'
 import { XmclInstaller } from '@adapters/xmcl/installer'
+import { FileValidationCache } from '@adapters/xmcl/validationCache'
 import { XmclJavaRuntime, managedJavaPath } from '@adapters/xmcl/javaRuntime'
 import { XmclGameLauncher } from '@adapters/xmcl/launcher'
 import { FileManifestCache, HttpVersionManifestSource } from '@adapters/xmcl/versionManifest'
@@ -71,7 +73,7 @@ export function createContainer(input: ContainerInput): Container {
     clock,
     logger,
   })
-  const installer = new XmclInstaller()
+  const installer = new XmclInstaller({ validation: new FileValidationCache(join(paths.cacheDir, 'validated.json')) })
   const installation = new InstallationServiceImpl({ installer, versions, settings, logger })
   const java = new JavaServiceImpl({
     settings,

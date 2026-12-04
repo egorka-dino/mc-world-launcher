@@ -32,6 +32,8 @@ interface Loaded extends CachedManifest {
 
 export class VersionServiceImpl implements VersionService {
   private memo: { at: number; loaded: Loaded } | undefined
+  /** One manifest load serves every concurrent caller (a list and an install start used to race on the cache file). */
+  private inflight: Promise<Loaded> | undefined
   private readonly supported: readonly string[]
 
   constructor(private readonly deps: VersionServiceDeps) {
@@ -55,10 +57,17 @@ export class VersionServiceImpl implements VersionService {
     return { id: v.id, url: v.url, sha1: v.sha1, releaseTime: v.releaseTime }
   }
 
-  private async load(): Promise<Loaded> {
-    const { source, cache, clock, logger } = this.deps
-    const now = clock.now()
-    if (this.memo && now - this.memo.at < (this.deps.memoMs ?? 60_000)) return this.memo.loaded
+  private load(): Promise<Loaded> {
+    const now = this.deps.clock.now()
+    if (this.memo && now - this.memo.at < (this.deps.memoMs ?? 60_000)) return Promise.resolve(this.memo.loaded)
+    this.inflight ??= this.fetchOnce(now).finally(() => {
+      this.inflight = undefined
+    })
+    return this.inflight
+  }
+
+  private async fetchOnce(now: number): Promise<Loaded> {
+    const { source, cache, logger } = this.deps
     try {
       const manifest = await source.fetch()
       const entry = { fetchedAt: now, manifest }

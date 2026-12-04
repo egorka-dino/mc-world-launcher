@@ -150,32 +150,41 @@ function causeOf(e: unknown): unknown {
   return typeof e === 'object' && e !== null && 'cause' in e ? (e as { cause: unknown }).cause : undefined
 }
 
-/** Walk `e` and its `cause` chain (undici wraps socket errors in `TypeError: fetch failed`). */
+/** Walk `e`, its `cause` chain and the members of an `AggregateError` (XMCL groups per-file failures in one), cycle-safe and bounded. */
 function* chain(e: unknown): Generator<unknown> {
   const seen = new Set<unknown>()
-  for (let cur = e, depth = 0; cur !== undefined && cur !== null && depth < 6 && !seen.has(cur); depth++) {
-    seen.add(cur)
-    yield cur
-    cur = causeOf(cur)
+  const queue: { value: unknown; depth: number }[] = [{ value: e, depth: 0 }]
+  while (queue.length > 0 && seen.size < 200) {
+    const { value, depth } = queue.shift()!
+    if (value === undefined || value === null || depth > 6 || seen.has(value)) continue
+    seen.add(value)
+    yield value
+    const cause = causeOf(value)
+    if (cause !== undefined) queue.push({ value: cause, depth: depth + 1 })
+    const members = typeof value === 'object' && 'errors' in value && Array.isArray((value as { errors: unknown }).errors) ? (value as { errors: unknown[] }).errors : []
+    for (const m of members) queue.push({ value: m, depth: depth + 1 })
   }
 }
 
+/** When several different problems are found in one failure, the one the user can act on first wins. */
+const PRIORITY: ErrorCode[] = ['DISK_FULL', 'PERMISSION_DENIED', 'NETWORK_OFFLINE']
+
 function classify(e: unknown): { code: ErrorCode; params?: ErrorParams | undefined } {
-  for (const link of chain(e)) {
-    if (isLauncherError(link)) return { code: link.code, params: link.params }
-  }
-  for (const link of chain(e)) {
-    const name = nameOf(link)
-    if (name === 'AbortError') return { code: 'CANCELLED' }
+  const links = [...chain(e)]
+  for (const link of links) if (isLauncherError(link)) return { code: link.code, params: link.params }
+  if (links.some((l) => nameOf(l) === 'AbortError')) return { code: 'CANCELLED' }
+  const found = new Set<ErrorCode>()
+  for (const link of links) {
     const c = codeOf(link)
     if (c !== undefined) {
       const mapped = ERRNO_TO_CODE[c]
-      if (mapped) return { code: mapped }
-      if (NETWORK_ERRNO.has(c)) return { code: 'NETWORK_OFFLINE' }
+      if (mapped) found.add(mapped)
+      else if (NETWORK_ERRNO.has(c)) found.add('NETWORK_OFFLINE')
     }
-    // @xmcl/installer's InstallError carries a list of broken files after the install ran.
-    if (name === 'InstallError') return { code: 'INSTALL_INCOMPLETE' }
   }
+  for (const code of PRIORITY) if (found.has(code)) return { code }
+  // @xmcl/installer's InstallError carries a list of broken files after the install ran.
+  if (links.some((l) => nameOf(l) === 'InstallError')) return { code: 'INSTALL_INCOMPLETE' }
   return { code: 'UNKNOWN' }
 }
 

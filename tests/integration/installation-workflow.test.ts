@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { XmclInstaller } from '../../src/adapters/xmcl/installer'
+import { MemoryValidationCache } from '../../src/adapters/xmcl/validationCache'
+import type { ValidationCache } from '../../src/adapters/xmcl/validationCache'
 import { InstallationServiceImpl } from '../../src/core/services/InstallationService'
 import type { InstallProgress } from '../../src/shared/lifecycle'
 import { startFixtureServer } from '../helpers/fixtureServer'
@@ -20,9 +22,9 @@ beforeEach(() => {
   gameDir = mkdtempSync(join(tmpdir(), 'mcwl-game-'))
 })
 
-function service(retryBaseDelay = 5) {
+function service(retryBaseDelay = 5, validation?: ValidationCache) {
   const meta = { id: server.version.id, url: `${server.baseUrl}/${server.version.id}.json`, sha1: server.version.jsonSha1, releaseTime: '2026-01-01T00:00:00Z' }
-  const installer = new XmclInstaller({ hosts: { assetsHost: `${server.baseUrl}/assets` }, retryBaseDelay, progressIntervalMs: 10 })
+  const installer = new XmclInstaller({ hosts: { assetsHost: `${server.baseUrl}/assets` }, retryBaseDelay, progressIntervalMs: 10, ...(validation ? { validation } : {}) })
   return new InstallationServiceImpl({ installer, versions: { getMeta: async () => meta }, settings: { get: () => ({ gameDir }) as never }, logger: spyLogger() })
 }
 const id = (): string => server.version.id
@@ -131,5 +133,70 @@ describe('installation workflow against the fixture server', () => {
     const lib = server.version.files.find((f) => f.kind === 'library')!
     writeFileSync(join(gameDir, lib.relPath), 'broken')
     expect(await svc.status(id())).toBe('partial')
+  })
+
+  describe('integrity beyond file sizes (review finding 4)', () => {
+    const flipByte = (rel: string): void => {
+      const p = join(gameDir, rel)
+      const b = readFileSync(p)
+      b[0] = b[0]! ^ 0xff
+      writeFileSync(p, b) // same size, different content
+    }
+
+    it('an asset corrupted without changing its size is detected and repaired', async () => {
+      const svc = service()
+      await svc.install(id(), noop, fresh())
+      flipByte(asset(1).relPath)
+      expect(await svc.status(id())).toBe('partial')
+      server.reset()
+      await svc.install(id(), noop, fresh())
+      expect(server.requests).toEqual([asset(1).urlPath])
+      expect(readFileSync(join(gameDir, asset(1).relPath)).equals(asset(1).body)).toBe(true)
+      expect(await svc.status(id())).toBe('installed')
+    })
+
+    it('still detected when a validation cache exists (the write bumps the mtime)', async () => {
+      const cache = new MemoryValidationCache()
+      const svc = service(5, cache)
+      await svc.install(id(), noop, fresh())
+      expect(await svc.status(id())).toBe('installed') // full pass, remembered
+      await new Promise((r) => setTimeout(r, 20))
+      flipByte(asset(0).relPath)
+      expect(await svc.status(id())).toBe('partial')
+      server.reset()
+      await svc.install(id(), noop, fresh())
+      expect(server.requests).toEqual([asset(0).urlPath])
+    })
+
+    it('a same-size corrupted library is repaired too', async () => {
+      const svc = service()
+      await svc.install(id(), noop, fresh())
+      const lib = server.version.files.find((f) => f.kind === 'library')!
+      flipByte(lib.relPath)
+      expect(await svc.status(id())).toBe('partial')
+    })
+
+    it('a missing or corrupted logging config makes the install partial and is repaired', async () => {
+      const svc = service()
+      await svc.install(id(), noop, fresh())
+      const log = server.version.files.find((f) => f.kind === 'log')!
+      rmSync(join(gameDir, log.relPath))
+      expect(await svc.status(id())).toBe('partial')
+      server.reset()
+      await svc.install(id(), noop, fresh())
+      expect(server.requests).toEqual([log.urlPath])
+      flipByte(log.relPath)
+      expect(await svc.status(id())).toBe('partial')
+    })
+
+    it('a missing asset-index alias (<assets id>.json) makes the install partial and is repaired without downloads', async () => {
+      const svc = service()
+      await svc.install(id(), noop, fresh())
+      rmSync(join(gameDir, 'assets', 'indexes', 'test.json'), { force: true })
+      expect(await svc.status(id())).toBe('partial')
+      server.reset()
+      await svc.install(id(), noop, fresh())
+      expect(await svc.status(id())).toBe('installed')
+    })
   })
 })

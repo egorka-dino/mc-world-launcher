@@ -108,12 +108,13 @@ export class XmclJavaRuntime implements JavaRuntimeInstaller {
 
   async install(component: string, destDir: string, onProgress: (p: InstallProgress) => void, signal: AbortSignal): Promise<string> {
     const key = mojangPlatformKey(this.platform, this.arch)
-    const res = await fetch(DEFAULT_RUNTIME_ALL_URL, { signal })
+    const res = await fetch(DEFAULT_RUNTIME_ALL_URL, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) })
     if (!res.ok) throw new LauncherError('JAVA_DOWNLOAD_FAILED', { details: `HTTP ${res.status} from the runtime index` })
     const all = (await res.json()) as Record<string, Record<string, RuntimeTarget[]>>
     const target = all[key]?.[component]?.[0]
     if (!target) throw new LauncherError('JAVA_NOT_FOUND', { details: `Mojang has no ${component} for ${key}` })
-    const manifest = await fetchJavaRuntimeManifest({ target: component })
+    // Reuse the index we already have and keep the abort signal on this request too.
+    const manifest = await fetchJavaRuntimeManifest({ target: component, manifestIndex: all as never, signal })
     const totalFiles = Object.values(manifest.files).filter((f) => f.type === 'file').length
 
     const tracker = new ProgressTrackerMultiple()

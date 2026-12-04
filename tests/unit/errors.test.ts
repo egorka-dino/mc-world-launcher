@@ -53,6 +53,34 @@ describe('toPublicError: errno mapping', () => {
   })
 })
 
+describe('toPublicError: AggregateError (XMCL groups per-file failures)', () => {
+  const agg = (...errs: unknown[]) => new AggregateError(errs, 'Some downloads failed')
+  it.each([
+    ['ENOSPC', 'DISK_FULL'],
+    ['ENOTFOUND', 'NETWORK_OFFLINE'],
+    ['EACCES', 'PERMISSION_DENIED'],
+  ])('%s inside an AggregateError → %s', (code, expected) => {
+    expect(toPublicError(agg(new Error('x'), errno(code))).code).toBe(expected)
+  })
+  it('finds the errno under a cause inside an aggregate inside another cause', () => {
+    const e = new Error('install failed', { cause: agg(new TypeError('fetch failed', { cause: errno('ECONNRESET') })) })
+    expect(toPublicError(e).code).toBe('NETWORK_OFFLINE')
+  })
+  it('the most actionable problem wins when several are present: disk full > permission > network', () => {
+    expect(toPublicError(agg(errno('ENOTFOUND'), errno('ENOSPC'), errno('EACCES'))).code).toBe('DISK_FULL')
+    expect(toPublicError(agg(errno('ENOTFOUND'), errno('EACCES'))).code).toBe('PERMISSION_DENIED')
+  })
+  it('cancellation and a LauncherError beat everything else', () => {
+    expect(toPublicError(agg(errno('ENOSPC'), new DOMException('x', 'AbortError'))).code).toBe('CANCELLED')
+    expect(toPublicError(agg(errno('ENOSPC'), new LauncherError('CHECKSUM_MISMATCH'))).code).toBe('CHECKSUM_MISMATCH')
+  })
+  it('survives cycles through members', () => {
+    const a: AggregateError = new AggregateError([], 'a')
+    a.errors.push(a, errno('ENOSPC'))
+    expect(toPublicError(a).code).toBe('DISK_FULL')
+  })
+})
+
 describe('LauncherError', () => {
   it('keeps its code, params and cause and wins over errno found deeper', () => {
     const e = new LauncherError('JAVA_WRONG_VERSION', { cause: errno('ENOSPC'), params: { required: 21, found: 17 } })

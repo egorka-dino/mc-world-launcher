@@ -1,7 +1,9 @@
 import { access } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import {
   ProgressTrackerMultiple,
   createDefaultNodeInstallRuntime,
+  diagnoseFile,
   diagnoseInstallation,
   executeInstallManifest,
   resolveAssetMetadataInstallManifest,
@@ -18,12 +20,18 @@ import type { JavaRequirement } from '@shared/java'
 import type { InstallPhase, InstallProgress } from '@shared/lifecycle'
 import type { MinecraftVersionMeta } from '@shared/versions'
 import type { InstallIssueSummary, MinecraftInstaller } from '@core/ports'
+import type { ValidationCache } from './validationCache'
 
 export interface XmclInstallerOptions {
   /** Test-only overrides; production never sets them (only Mojang's official hosts are contacted). */
   hosts?: { assetsHost?: string }
   /** Test-only: shorten the retry back-off. */
   retryBaseDelay?: number
+  /**
+   * Remembers the last full SHA-1 verification. Without it every diagnose hashes every file (about 1 GB); with it only
+   * files modified since are re-hashed. Corruption that keeps the size is caught either way.
+   */
+  validation?: ValidationCache
   /** Minimum interval between progress callbacks (ARCHITECTURE: ≤ 10 updates per second). */
   progressIntervalMs?: number
 }
@@ -71,18 +79,37 @@ export class XmclInstaller implements MinecraftInstaller {
     }
   }
 
+  private validationKey(versionId: string, gameDir: string): string {
+    return `${resolve(gameDir)}|${versionId}`
+  }
+
   async diagnose(versionId: string, gameDir: string): Promise<InstallIssueSummary | null> {
     const resolved = await this.parse(versionId, gameDir)
     if (!resolved) return { missingVersionJson: true, brokenJar: false, brokenLibraries: 0, brokenAssets: 0, assetIndexBroken: false }
-    const issue = await diagnoseInstallation(resolved)
-    if (!issue) return null
-    return {
+    const key = this.validationKey(versionId, gameDir)
+    const since = this.opts.validation?.get(key)
+    const startedAt = Date.now()
+    // XMCL's defaults trust a matching size for assets, and its `strict` flag does the opposite for libraries (size only).
+    // `timestamp` is the one option that makes both hash: 0 = hash everything, otherwise only files modified since the last full pass.
+    const issue = await diagnoseInstallation(resolved, { timestamp: since ?? 0 })
+    const folder = MinecraftFolder.from(gameDir)
+    // Files the installer creates that XMCL's diagnose does not look at: the logging config and the `<assets id>.json` index alias.
+    const logging = resolved.logging?.client?.file
+    const loggingBroken = logging
+      ? (await diagnoseFile({ file: folder.getLogConfig(logging.id), expectedChecksum: logging.sha1 ?? '', role: 'logging', hint: 'Reinstall the logging config.' })) !== undefined
+      : false
+    const aliasMissing = !(await exists(folder.getPath('assets', 'indexes', `${resolved.assets}.json`)))
+    const summary: InstallIssueSummary = {
       missingVersionJson: false,
-      brokenJar: issue.jar !== undefined,
-      brokenLibraries: issue.libraries?.length ?? 0,
-      brokenAssets: issue.assets?.length ?? 0,
-      assetIndexBroken: issue.assetsIndex !== undefined,
+      brokenJar: issue?.jar !== undefined,
+      brokenLibraries: issue?.libraries?.length ?? 0,
+      brokenAssets: (issue?.assets?.length ?? 0) + (loggingBroken ? 1 : 0),
+      assetIndexBroken: issue?.assetsIndex !== undefined || aliasMissing,
     }
+    const clean = !issue && !loggingBroken && !aliasMissing
+    if (clean) this.opts.validation?.set(key, startedAt)
+    else this.opts.validation?.delete(key)
+    return clean ? null : summary
   }
 
   async javaRequirement(versionId: string, gameDir: string): Promise<JavaRequirement | null> {
@@ -159,13 +186,17 @@ export class XmclInstaller implements MinecraftInstaller {
     resolved = await Version.parse(folder, meta.id)
 
     // 3. client jar + libraries, then asset objects
+    const since = this.opts.validation?.get(this.validationKey(meta.id, gameDir))
+    // XMCL marks existing assets as valid when only the size matches: never trust that when repairing.
+    const untrusted = (f: InstallFile): InstallFile => ({ ...f, trustExistingSize: false, ...(since !== undefined ? { validatedAt: since } : {}) })
     const jar = resolveMinecraftJarInstallFile(resolved)
-    const libs = [...(jar ? [jar] : []), ...resolveLibraryInstallFiles(resolved.libraries, folder)]
-    const assets = await resolveAssetObjectInstallFiles(resolved, folder, assetOpts)
+    const libs = [...(jar ? [jar] : []), ...resolveLibraryInstallFiles(resolved.libraries, folder)].map(untrusted)
+    const assets = (await resolveAssetObjectInstallFiles(resolved, folder, assetOpts)).map(untrusted)
     plannedFiles += libs.length + assets.length
     plannedBytes = [...libs, ...assets].reduce((s, f) => s + (f.size ?? 0), 0) + stages.reduce((s, x) => s + x.tracker.total, 0)
     await stage('libraries', 'libraries', filesManifest('libraries', libs))
     await stage('assets', 'assets', filesManifest('assets', assets))
+    this.opts.validation?.delete(this.validationKey(meta.id, gameDir)) // the next diagnose does a full pass
     emit(true)
   }
 }

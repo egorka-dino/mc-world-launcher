@@ -13,7 +13,7 @@ export interface MiniFile {
   relPath: string
   body: Buffer
   sha1: string
-  kind: 'jar' | 'library' | 'asset' | 'index' | 'json'
+  kind: 'jar' | 'library' | 'asset' | 'index' | 'json' | 'log'
 }
 
 export interface MiniVersion {
@@ -84,6 +84,9 @@ export function buildMiniVersion(base: string, id = 'test-1.0'): MiniVersion {
   const indexSha1 = sha1(indexBody)
   files.push({ urlPath: '/indexes/test.json', relPath: `assets/indexes/${indexSha1}.json`, body: indexBody, sha1: indexSha1, kind: 'index' })
 
+  const logBody = Buffer.from('<Configuration status="warn"><Appenders/></Configuration>')
+  files.push({ urlPath: '/log/client-1.12.xml', relPath: 'assets/log_configs/client-1.12.xml', body: logBody, sha1: sha1(logBody), kind: 'log' })
+
   const json = {
     id,
     type: 'release',
@@ -95,6 +98,7 @@ export function buildMiniVersion(base: string, id = 'test-1.0'): MiniVersion {
     assetIndex: { id: 'test', sha1: indexSha1, size: indexBody.length, totalSize: 10_000, url: `${base}/indexes/test.json` },
     downloads: { client: { sha1: sha1(clientBody), size: clientBody.length, url: `${base}/client/client.jar` } },
     libraries,
+    logging: { client: { argument: '-Dlog4j.configurationFile=${path}', type: 'log4j2-xml', file: { id: 'client-1.12.xml', sha1: sha1(logBody), size: logBody.length, url: `${base}/log/client-1.12.xml` } } },
     javaVersion: { component: 'java-runtime-delta', majorVersion: 21 },
     arguments: { game: ['--username', '${auth_player_name}'], jvm: ['-cp', '${classpath}'] },
   }

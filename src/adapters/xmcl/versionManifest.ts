@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { LauncherError } from '@shared/errors'
@@ -53,7 +54,8 @@ export class FileManifestCache implements ManifestCache {
 
   async write(entry: CachedManifest): Promise<void> {
     await mkdir(dirname(this.file), { recursive: true })
-    const tmp = `${this.file}.tmp`
+    // Unique per write: two writers must never share a temp file (one would rename it away from under the other).
+    const tmp = `${this.file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
     await writeFile(tmp, JSON.stringify(entry))
     await rename(tmp, this.file)
   }
