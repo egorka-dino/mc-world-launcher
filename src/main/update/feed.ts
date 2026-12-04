@@ -1,6 +1,7 @@
 import semver from 'semver'
 import { parse } from 'yaml'
 import { z } from 'zod'
+import { readLimited, safeFetch } from './net'
 
 const FEED_FILE = 'latest-mac.yml'
 export const FEED_TIMEOUT_MS = 15_000
@@ -59,13 +60,19 @@ export function isNewer(remote: string, current: string): boolean {
   return semver.valid(remote) !== null && semver.prerelease(remote) === null && semver.valid(current) !== null && semver.gt(remote, current)
 }
 
+const MAX_FEED_BYTES = 256 * 1024
+
 export async function fetchFeed(feedUrl: string, fetchImpl: typeof fetch = fetch): Promise<Feed> {
   const url = `${feedUrl.replace(/\/+$/, '')}/${FEED_FILE}`
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS), redirect: 'follow' })
+  const res = await safeFetch(url, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }, fetchImpl)
   if (!res.ok) throw new FeedError(`the update feed answered ${res.status}`)
-  const text = await res.text()
-  if (text.length > 256 * 1024) throw new FeedError('the update feed is too large')
-  return parseFeed(text, feedUrl)
+  let bytes: Uint8Array
+  try {
+    bytes = await readLimited(res, MAX_FEED_BYTES)
+  } catch {
+    throw new FeedError('the update feed is too large')
+  }
+  return parseFeed(Buffer.from(bytes).toString('utf8'), feedUrl)
 }
 
 /** The log must not carry query strings (signed URLs): keep origin and path only. */

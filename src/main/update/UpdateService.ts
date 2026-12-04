@@ -2,6 +2,7 @@ import type { Logger } from '@core/ports'
 import type { GameState } from '@shared/lifecycle'
 import type { UpdateController, UpdateState } from '@shared/update'
 import { fetchFeed, isNewer } from './feed'
+import { fetchSignedManifest } from './manifest'
 import type { Feed, FeedFile } from './feed'
 
 /** The release the updater should install: the platform file of a newer feed. */
@@ -33,6 +34,8 @@ export interface UpdateServiceDeps {
   feedUrl: string
   downloadPageUrl: string
   fetch?: typeof fetch
+  /** Override of the embedded signing key (tests only). */
+  publicKey?: string
   updater: PlatformUpdater
   /** Kind of the game controller state, to decide whether restarting now is fine. */
   gameKind: () => GameState['kind']
@@ -186,7 +189,16 @@ export class UpdateService implements UpdateController {
       this.set({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
       return
     }
-    const entry: UpdateEntry = { ...file, version: feed.version }
+    // The feed alone is not trusted: a manifest signed with the release key must describe this exact file before anything is downloaded.
+    let entry: UpdateEntry
+    try {
+      const m = await fetchSignedManifest(this.d.feedUrl, feed, file, { ...(this.d.fetch ? { fetch: this.d.fetch } : {}), ...(this.d.publicKey ? { publicKey: this.d.publicKey } : {}) })
+      entry = { url: file.url, sha512: m.sha512, size: m.size, version: m.version }
+    } catch (e) {
+      this.d.logger.warn('update refused: the signed manifest is missing or invalid', { version: feed.version, error: e instanceof Error ? e.message : String(e) })
+      this.set({ kind: 'error', code: 'UPDATE_CHECK_FAILED' })
+      return
+    }
     this.set({ kind: 'downloading', version: feed.version, percent: 0 })
     let last = -1
     try {

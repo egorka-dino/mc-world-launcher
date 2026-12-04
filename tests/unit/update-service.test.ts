@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UpdateService } from '../../src/main/update/UpdateService'
 import type { PlatformUpdater, UpdateEntry } from '../../src/main/update/UpdateService'
@@ -13,14 +14,28 @@ files:
     size: 10
 releaseDate: '2026-12-04T10:00:00.000Z'
 `
+const keys = generateKeyPairSync('ed25519')
+const otherKeys = generateKeyPairSync('ed25519')
+const publicKey = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+const manifestText = (version: string, over: Record<string, unknown> = {}) =>
+  `${JSON.stringify({ schema: 1, product: 'mc-world-launcher', version, file: 'app.zip', size: 10, sha512: 'aaa', ...over })}\n`
+const signedWith = (text: string, k = keys) => sign(null, Buffer.from(text), k.privateKey).toString('base64')
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 
 function setup(opts: { remote?: string; current?: string; inPlace?: boolean; enabled?: boolean; kind?: GameState['kind'] } = {}) {
+  let manifest: 'ok' | 'missing' | 'other-key' | 'tampered' | 'other-file' = 'ok'
   let remote = opts.remote ?? '0.2.1'
   let kind: GameState['kind'] = opts.kind ?? 'idle'
   let net: 'ok' | 'down' | 'bad' = 'ok'
-  const fetchImpl = vi.fn(async () => {
+  const fetchImpl = vi.fn(async (url: string) => {
     if (net === 'down') throw new TypeError('fetch failed')
+    if (url.endsWith('update-manifest.json') || url.endsWith('update-manifest.json.sig')) {
+      if (manifest === 'missing') return new Response('', { status: 404 })
+      const text = manifestText(remote, manifest === 'other-file' ? { file: 'evil.zip' } : {})
+      const sig = signedWith(text, manifest === 'other-key' ? otherKeys : keys)
+      const served = manifest === 'tampered' ? text.replace('"size":10', '"size":11') : text
+      return new Response(url.endsWith('.sig') ? sig : served, { status: 200 })
+    }
     return new Response(net === 'bad' ? 'version: [' : feedYml(remote), { status: 200 })
   }) as unknown as typeof fetch
   const updater = {
@@ -33,11 +48,11 @@ function setup(opts: { remote?: string; current?: string; inPlace?: boolean; ena
   const quit = vi.fn()
   const svc = new UpdateService({
     enabled: opts.enabled ?? true, currentVersion: opts.current ?? '0.2.0', feedUrl: FEED, downloadPageUrl: 'https://dl.test/launcher',
-    fetch: fetchImpl, updater, gameKind: () => kind, quit, logger,
+    fetch: fetchImpl, publicKey, updater, gameKind: () => kind, quit, logger,
   })
   const seen: UpdateState[] = []
   svc.subscribe((s) => seen.push(s))
-  return { svc, updater, fetchImpl, quit, seen, setRemote: (v: string) => (remote = v), setNet: (n: typeof net) => (net = n), setKind: (k: GameState['kind']) => (kind = k) }
+  return { svc, updater, fetchImpl, feeds: () => (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).endsWith('latest-mac.yml')).length, quit, seen, setRemote: (v: string) => (remote = v), setNet: (n: typeof net) => (net = n), setManifest: (m: typeof manifest) => (manifest = m), setKind: (k: GameState['kind']) => (kind = k) }
 }
 
 beforeEach(() => { vi.useFakeTimers(); Object.values(logger).forEach((f) => f.mockClear()) })
@@ -72,6 +87,21 @@ describe('UpdateService: versions', () => {
     expect(logger.warn).toHaveBeenCalled()
   })
 
+  it.each(['missing', 'other-key', 'tampered', 'other-file'] as const)('manifest %s → refused before anything is downloaded', async (kind) => {
+    const t = setup()
+    t.setManifest(kind)
+    await t.svc.check()
+    expect(t.svc.state()).toEqual({ kind: 'error', code: 'UPDATE_CHECK_FAILED' })
+    expect(t.updater.download).not.toHaveBeenCalled()
+    expect(logger.warn).toHaveBeenCalledWith('update refused: the signed manifest is missing or invalid', expect.anything())
+  })
+
+  it('the download uses the size and hash of the signed manifest', async () => {
+    const t = setup()
+    await t.svc.check()
+    expect(t.updater.download.mock.calls[0]?.[0]).toMatchObject({ sha512: 'aaa', size: 10, version: '0.2.1' })
+  })
+
   it('a download failure → UPDATE_DOWNLOAD_FAILED, and a later check can retry', async () => {
     const t = setup()
     t.updater.download.mockRejectedValueOnce(new Error('hash mismatch'))
@@ -104,25 +134,25 @@ describe('UpdateService: schedule', () => {
   it('first check after 15 s, then every 4 h', async () => {
     const t = setup()
     await t.svc.start()
-    expect(t.fetchImpl).not.toHaveBeenCalled()
+    expect(t.feeds()).toBe(0)
     await vi.advanceTimersByTimeAsync(14_999)
-    expect(t.fetchImpl).not.toHaveBeenCalled()
+    expect(t.feeds()).toBe(0)
     await vi.advanceTimersByTimeAsync(2)
-    expect(t.fetchImpl).toHaveBeenCalledTimes(1)
+    expect(t.feeds()).toBe(1)
     t.svc.dispose()
 
     // a ready update stops further checks, so watch the timer with an up-to-date feed
     const u = setup({ remote: '0.2.0' })
     await u.svc.start()
     await vi.advanceTimersByTimeAsync(15_000)
-    expect(u.fetchImpl).toHaveBeenCalledTimes(1)
+    expect(u.feeds()).toBe(1)
     await vi.advanceTimersByTimeAsync(4 * 3600_000 - 15_000 - 1000)
-    expect(u.fetchImpl).toHaveBeenCalledTimes(1)
+    expect(u.feeds()).toBe(1)
     await vi.advanceTimersByTimeAsync(2000)
-    expect(u.fetchImpl).toHaveBeenCalledTimes(2)
+    expect(u.feeds()).toBe(2)
     u.svc.dispose()
     await vi.advanceTimersByTimeAsync(5 * 3600_000)
-    expect(u.fetchImpl).toHaveBeenCalledTimes(2)
+    expect(u.feeds()).toBe(2)
   })
 
   it('a failed check is retried at the next interval', async () => {
@@ -142,7 +172,7 @@ describe('UpdateService: schedule', () => {
     await t.svc.start()
     await vi.advanceTimersByTimeAsync(10 * 3600_000)
     await t.svc.check()
-    expect(t.fetchImpl).not.toHaveBeenCalled()
+    expect(t.feeds()).toBe(0)
     expect(t.updater.startup).not.toHaveBeenCalled()
     expect(t.svc.state()).toEqual({ kind: 'idle' })
   })
@@ -150,7 +180,7 @@ describe('UpdateService: schedule', () => {
   it('does not run two checks at once', async () => {
     const t = setup()
     await Promise.all([t.svc.check(), t.svc.check()])
-    expect(t.fetchImpl).toHaveBeenCalledTimes(1)
+    expect(t.feeds()).toBe(1)
   })
 })
 

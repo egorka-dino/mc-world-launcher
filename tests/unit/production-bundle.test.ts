@@ -56,6 +56,12 @@ describe('production bundle', () => {
     for (const value of Object.values(E2E_ENV)) if (/^(\/|http)/.test(value)) expect(text).not.toContain(value)
   })
 
+  it('main embeds the update public key and never a private key', () => {
+    const text = jsFiles(join(out, 'main')).map((f) => readFileSync(f, 'utf8')).join('\n')
+    expect(text).toMatch(/MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=/) // ed25519 SubjectPublicKeyInfo, base64
+    expect(text).not.toMatch(/PRIVATE KEY|MCWL_UPDATE_SIGNING_KEY/)
+  })
+
   it('the renderer bundle contains no fake bridge', () => {
     const files = jsFiles(join(out, 'renderer'))
     expect(files.length).toBeGreaterThan(0)
