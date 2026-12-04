@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { UPDATE_FEED_URL } from '../../src/shared/release'
 
 // electron-builder.yml is read as text: the only YAML parser available is a transitive one, and a new dependency is not worth these checks.
 const config = readFileSync('electron-builder.yml', 'utf8')
 const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string>; version: string }
-// TODO(V05): compare with UPDATE_FEED_URL from src/shared/release.ts instead of the literal.
-const FEED_URL = 'https://github.com/egorka-dino/mc-world-launcher/releases/latest/download'
+const FEED_URL = UPDATE_FEED_URL
 
 describe('electron-builder.yml (v0.2 release shape)', () => {
   it('registers the mcworld-launcher:// scheme', () => {

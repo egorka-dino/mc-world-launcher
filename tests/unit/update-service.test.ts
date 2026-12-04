@@ -1,0 +1,241 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { UpdateService } from '../../src/main/update/UpdateService'
+import type { PlatformUpdater, UpdateEntry } from '../../src/main/update/UpdateService'
+import { manualUpdater } from '../../src/main/update/manualUpdater'
+import type { GameState } from '../../src/shared/lifecycle'
+import type { UpdateState } from '../../src/shared/update'
+
+const FEED = 'https://example.test/feed'
+const feedYml = (version: string) => `version: ${version}
+files:
+  - url: app.zip
+    sha512: aaa
+    size: 10
+releaseDate: '2026-12-04T10:00:00.000Z'
+`
+const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+
+function setup(opts: { remote?: string; current?: string; inPlace?: boolean; enabled?: boolean; kind?: GameState['kind'] } = {}) {
+  let remote = opts.remote ?? '0.2.1'
+  let kind: GameState['kind'] = opts.kind ?? 'idle'
+  let net: 'ok' | 'down' | 'bad' = 'ok'
+  const fetchImpl = vi.fn(async () => {
+    if (net === 'down') throw new TypeError('fetch failed')
+    return new Response(net === 'bad' ? 'version: [' : feedYml(remote), { status: 200 })
+  }) as unknown as typeof fetch
+  const updater = {
+    canUpdateInPlace: vi.fn(async () => opts.inPlace ?? true),
+    pickFile: vi.fn((f) => f.files[0]),
+    download: vi.fn(async (_e: UpdateEntry, onProgress: (p: number) => void) => { onProgress(10); onProgress(60.7); onProgress(100) }),
+    apply: vi.fn(async () => undefined),
+    startup: vi.fn(async () => ({})),
+  } satisfies PlatformUpdater
+  const quit = vi.fn()
+  const svc = new UpdateService({
+    enabled: opts.enabled ?? true, currentVersion: opts.current ?? '0.2.0', feedUrl: FEED, downloadPageUrl: 'https://dl.test/launcher',
+    fetch: fetchImpl, updater, gameKind: () => kind, quit, logger,
+  })
+  const seen: UpdateState[] = []
+  svc.subscribe((s) => seen.push(s))
+  return { svc, updater, fetchImpl, quit, seen, setRemote: (v: string) => (remote = v), setNet: (n: typeof net) => (net = n), setKind: (k: GameState['kind']) => (kind = k) }
+}
+
+beforeEach(() => { vi.useFakeTimers(); Object.values(logger).forEach((f) => f.mockClear()) })
+afterEach(() => vi.useRealTimers())
+
+describe('UpdateService: versions', () => {
+  it('newer → downloading with progress → ready', async () => {
+    const t = setup()
+    await t.svc.check()
+    expect(t.seen.map((s) => s.kind)).toEqual(['checking', 'downloading', 'downloading', 'downloading', 'downloading', 'ready'])
+    expect(t.seen.filter((s) => s.kind === 'downloading').map((s) => (s as { percent: number }).percent)).toEqual([0, 10, 60, 100])
+    expect(t.svc.state()).toEqual({ kind: 'ready', version: '0.2.1', canApplyNow: true })
+    expect(t.updater.download).toHaveBeenCalledTimes(1)
+    expect(t.updater.download.mock.calls[0]?.[0]).toMatchObject({ version: '0.2.1', url: 'https://example.test/feed/app.zip', sha512: 'aaa', size: 10 })
+  })
+
+  it.each([['same', '0.2.0'], ['older', '0.1.0'], ['prerelease', '0.3.0-beta.1']])('%s version → idle, nothing downloaded', async (_n, remote) => {
+    const t = setup({ remote })
+    await t.svc.check()
+    expect(t.svc.state()).toEqual({ kind: 'idle' })
+    expect(t.updater.download).not.toHaveBeenCalled()
+  })
+
+  it('malformed feed and network failure → UPDATE_CHECK_FAILED, logged without query strings', async () => {
+    const t = setup()
+    t.setNet('bad')
+    await t.svc.check()
+    expect(t.svc.state()).toEqual({ kind: 'error', code: 'UPDATE_CHECK_FAILED' })
+    t.setNet('down')
+    await t.svc.check()
+    expect(t.svc.state()).toEqual({ kind: 'error', code: 'UPDATE_CHECK_FAILED' })
+    expect(logger.warn).toHaveBeenCalled()
+  })
+
+  it('a download failure → UPDATE_DOWNLOAD_FAILED, and a later check can retry', async () => {
+    const t = setup()
+    t.updater.download.mockRejectedValueOnce(new Error('hash mismatch'))
+    await t.svc.check()
+    expect(t.svc.state()).toEqual({ kind: 'error', code: 'UPDATE_DOWNLOAD_FAILED' })
+    await t.svc.check()
+    expect(t.svc.state().kind).toBe('ready')
+  })
+})
+
+describe('UpdateService: manual fallback', () => {
+  it('cannot update in place → manual with the download page', async () => {
+    const t = setup({ inPlace: false })
+    await t.svc.check()
+    expect(t.svc.state()).toEqual({ kind: 'manual', version: '0.2.1', url: 'https://dl.test/launcher' })
+    expect(t.updater.download).not.toHaveBeenCalled()
+  })
+
+  it('the manual updater always says manual', async () => {
+    const svc = new UpdateService({
+      enabled: true, currentVersion: '0.2.0', feedUrl: FEED, downloadPageUrl: 'https://dl.test/launcher',
+      fetch: (async () => new Response(feedYml('0.3.0'))) as unknown as typeof fetch, updater: manualUpdater, gameKind: () => 'idle', quit: vi.fn(), logger,
+    })
+    await svc.check()
+    expect(svc.state()).toMatchObject({ kind: 'manual', version: '0.3.0' })
+  })
+})
+
+describe('UpdateService: schedule', () => {
+  it('first check after 15 s, then every 4 h', async () => {
+    const t = setup()
+    await t.svc.start()
+    expect(t.fetchImpl).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(14_999)
+    expect(t.fetchImpl).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2)
+    expect(t.fetchImpl).toHaveBeenCalledTimes(1)
+    t.svc.dispose()
+
+    // a ready update stops further checks, so watch the timer with an up-to-date feed
+    const u = setup({ remote: '0.2.0' })
+    await u.svc.start()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(u.fetchImpl).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(4 * 3600_000 - 15_000 - 1000)
+    expect(u.fetchImpl).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(u.fetchImpl).toHaveBeenCalledTimes(2)
+    u.svc.dispose()
+    await vi.advanceTimersByTimeAsync(5 * 3600_000)
+    expect(u.fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('a failed check is retried at the next interval', async () => {
+    const t = setup({ remote: '0.2.0' })
+    t.setNet('down')
+    await t.svc.start()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(t.svc.state()).toEqual({ kind: 'error', code: 'UPDATE_CHECK_FAILED' })
+    t.setNet('ok')
+    await vi.advanceTimersByTimeAsync(4 * 3600_000)
+    expect(t.svc.state()).toEqual({ kind: 'idle' })
+    t.svc.dispose()
+  })
+
+  it('nothing runs when the app is not packaged', async () => {
+    const t = setup({ enabled: false })
+    await t.svc.start()
+    await vi.advanceTimersByTimeAsync(10 * 3600_000)
+    await t.svc.check()
+    expect(t.fetchImpl).not.toHaveBeenCalled()
+    expect(t.updater.startup).not.toHaveBeenCalled()
+    expect(t.svc.state()).toEqual({ kind: 'idle' })
+  })
+
+  it('does not run two checks at once', async () => {
+    const t = setup()
+    await Promise.all([t.svc.check(), t.svc.check()])
+    expect(t.fetchImpl).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('UpdateService: canApplyNow', () => {
+  const kinds: [GameState['kind'], boolean][] = [
+    ['idle', true], ['checking', true], ['running', true], ['error', true],
+    ['installing', false], ['launching', false], ['stopping', false],
+  ]
+  it.each(kinds)('controller %s → canApplyNow %s', async (kind, expected) => {
+    const t = setup({ kind })
+    await t.svc.check()
+    expect(t.svc.state()).toMatchObject({ kind: 'ready', canApplyNow: expected })
+  })
+
+  it('follows the controller after the update is ready', async () => {
+    const t = setup({ kind: 'installing' })
+    await t.svc.check()
+    expect(t.svc.state()).toMatchObject({ canApplyNow: false })
+    t.setKind('idle')
+    t.svc.notifyGameState()
+    expect(t.svc.state()).toMatchObject({ canApplyNow: true })
+  })
+})
+
+describe('UpdateService: apply', () => {
+  it('apply hands over with relaunch and quits', async () => {
+    const t = setup()
+    await t.svc.check()
+    await t.svc.apply()
+    expect(t.updater.apply).toHaveBeenCalledWith({ relaunch: true })
+    expect(t.quit).toHaveBeenCalledTimes(1)
+  })
+
+  it('apply with nothing ready rejects and does not quit', async () => {
+    const t = setup()
+    await expect(t.svc.apply()).rejects.toThrow()
+    expect(t.quit).not.toHaveBeenCalled()
+  })
+
+  it('applyOnQuit installs without relaunch and without quitting by itself; only once', async () => {
+    const t = setup()
+    await t.svc.check()
+    await t.svc.applyOnQuit()
+    await t.svc.applyOnQuit()
+    expect(t.updater.apply).toHaveBeenCalledTimes(1)
+    expect(t.updater.apply).toHaveBeenCalledWith({ relaunch: false })
+    expect(t.quit).not.toHaveBeenCalled()
+  })
+
+  it('applyOnQuit does nothing without a ready update', async () => {
+    const t = setup()
+    await t.svc.applyOnQuit()
+    expect(t.updater.apply).not.toHaveBeenCalled()
+  })
+
+  it('a failing handover → UPDATE_APPLY_FAILED, no quit', async () => {
+    const t = setup()
+    await t.svc.check()
+    t.updater.apply.mockRejectedValueOnce(new Error('cannot spawn'))
+    await expect(t.svc.apply()).rejects.toThrow('cannot spawn')
+    expect(t.svc.state()).toEqual({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
+    expect(t.quit).not.toHaveBeenCalled()
+  })
+})
+
+describe('UpdateService: rollback memory', () => {
+  it('a rolled-back previous update shows the error at start; a second failure stops automatic retries', async () => {
+    const t = setup()
+    t.updater.startup.mockResolvedValue({ failed: { version: '0.2.1', attempts: 2 } })
+    await t.svc.start()
+    expect(t.svc.state()).toEqual({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(t.updater.download).not.toHaveBeenCalled()
+    expect(t.svc.state()).toEqual({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
+    await t.svc.check() // the player asks: it tries again
+    expect(t.updater.download).toHaveBeenCalledTimes(1)
+    t.svc.dispose()
+  })
+
+  it('after one rollback it retries once by itself', async () => {
+    const t = setup()
+    t.updater.startup.mockResolvedValue({ failed: { version: '0.2.1', attempts: 1 } })
+    await t.svc.start()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(t.updater.download).toHaveBeenCalledTimes(1)
+    t.svc.dispose()
+  })
+})

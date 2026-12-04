@@ -6,10 +6,14 @@ import { createElectronStore } from '@adapters/store/electronStore'
 import { errorCodeSchema } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { INVOKE_CHANNELS } from '@shared/ipc'
+import { DOWNLOAD_PAGE_URL } from '@shared/release'
 import { createDeepLinkHandler } from './deepLink'
 import { createContainer } from './container'
 import type { Container } from './container'
 import { createIpcHandlers, isTrustedSender } from './ipc'
+import { UpdateService } from './update/UpdateService'
+import { resolveFeedUrl } from './update/feedUrl'
+import { manualUpdater } from './update/manualUpdater'
 import { createLogBatcher, createStatePusher } from './throttle'
 import { attachCloseGuard } from './closeGuard'
 import { createMainWindow } from './window'
@@ -27,6 +31,7 @@ const rendererDevUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDER
 let mainWindow: BrowserWindow | null = null
 let container: Container | null = null
 let ipcRegistered = false
+let updateService: UpdateService | null = null
 
 /** Dev only. The whole branch (and the variable name) is removed from production bundles. */
 function devFakeError(): ErrorCode | undefined {
@@ -45,10 +50,11 @@ function buildContainer(): Container {
     system: { platform, arch, totalMemoryMb: Math.round(totalmem() / 1024 / 1024) },
     store: createElectronStore(),
     fakeError: devFakeError(),
+    updateState: () => updateService?.state() ?? { kind: 'idle' },
   })
 }
 
-function registerIpc(c: Container): void {
+function registerIpc(c: Container, update: UpdateService): void {
   if (ipcRegistered) return
   ipcRegistered = true
   const handlers = createIpcHandlers({
@@ -59,6 +65,7 @@ function registerIpc(c: Container): void {
     java: c.java,
     controller: c.controller,
     diagnostics: c.diagnostics,
+    update,
     redact: c.redact,
     approveJava: c.approveJava,
     platform: {
@@ -98,6 +105,7 @@ function wirePushes(c: Container, win: BrowserWindow): void {
   const unsubscribers = [
     c.controller.subscribe(createStatePusher((s) => send('game:state', s))),
     c.session.onChange((s) => send('session:changed', s)),
+    ...(updateService ? [updateService.subscribe((s) => send('update:state', s))] : []),
   ]
   const batcher = createLogBatcher((lines) => send('game:log', lines))
   unsubscribers.push(c.diagnostics.onGameLine((_stream, line) => batcher.push(line)))
@@ -152,14 +160,29 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.focus()
   })
   app.on('window-all-closed', () => app.quit())
+  // A downloaded update is installed when the launcher quits (no relaunch); the installer runs after this process is gone.
+  app.on('before-quit', () => void updateService?.applyOnQuit())
   app.on('activate', () => {
     if (!mainWindow && container) openMainWindow(container)
   })
   void app.whenReady().then(() => {
     container = buildContainer()
-    registerIpc(container)
+    const c = container
+    updateService = new UpdateService({
+      enabled: app.isPackaged,
+      currentVersion: app.getVersion(),
+      feedUrl: resolveFeedUrl(process.env),
+      downloadPageUrl: DOWNLOAD_PAGE_URL,
+      updater: manualUpdater,
+      gameKind: () => c.controller.state().kind,
+      quit: () => app.quit(),
+      logger: c.logger,
+    })
+    c.controller.subscribe(() => updateService?.notifyGameState())
+    registerIpc(c, updateService)
     openMainWindow(container)
     deepLinks.onReady()
+    void updateService.start()
     void container.controller
       .adoptRunning()
       .then((adopted) => (adopted ? undefined : container?.controller.refresh()))

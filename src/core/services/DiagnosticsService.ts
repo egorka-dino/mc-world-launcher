@@ -29,6 +29,8 @@ export interface DiagnosticsServiceDeps {
   system: SystemInfo
   settings: { get(): Settings }
   snapshot: () => Promise<DiagnosticsSnapshot>
+  /** One line for the report: `Launcher update: <kind> <version?>`. */
+  updateLine?: () => string
 }
 
 const stamp = (ms: number): string => new Date(ms).toISOString().replace(/[:.]/g, '-').replace('Z', '')
@@ -95,6 +97,7 @@ export class DiagnosticsServiceImpl implements DiagnosticsService {
       `Java preference: ${s.java.mode === 'auto' ? 'auto' : `custom ${s.java.path}`}`,
       `Game dir: ${s.gameDir}`,
       `Last state: ${last}`,
+      ...(this.d.updateLine ? [this.d.updateLine()] : []),
       '',
       '--- launcher log (last 50 lines) ---',
       ...this.d.launcherTail(50),

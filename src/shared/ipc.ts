@@ -4,6 +4,7 @@ import type { JavaProbe } from './java'
 import type { GameState } from './lifecycle'
 import type { SessionSummary } from './session'
 import type { Settings, SettingsPatch } from './settings'
+import type { UpdateState } from './update'
 import { absolutePathSchema, settingsPatchSchema, usernameSchema } from './settings'
 import type { VersionList } from './versions'
 
@@ -41,11 +42,14 @@ export const INVOKE_CHANNELS = [
   'shell:openLogsDir',
   'diag:collect',
   'diag:recentLog',
+  'update:state',
+  'update:check',
+  'update:apply',
 ] as const
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
 
 /** Push channels (main → renderer). */
-export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed'] as const
+export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed', 'update:state'] as const
 export type PushChannel = (typeof PUSH_CHANNELS)[number]
 
 export const MAX_LOG_LINES = 2000
@@ -117,11 +121,19 @@ export interface LauncherBridge {
     collect(): Promise<IpcResult<string>>
     recentLog(req: RecentLogRequest): Promise<IpcResult<string[]>>
   }
+  update: {
+    state(): Promise<IpcResult<UpdateState>>
+    /** Check for a new launcher version now. */
+    check(): Promise<IpcResult<void>>
+    /** Install the downloaded update and restart the launcher. */
+    apply(): Promise<IpcResult<void>>
+  }
   on: {
     gameState(cb: (state: GameState) => void): Unsubscribe
     /** Batched lines, at most 4 batches per second. */
     gameLog(cb: (lines: string[]) => void): Unsubscribe
     sessionChanged(cb: (session: SessionSummary) => void): Unsubscribe
+    updateState(cb: (state: UpdateState) => void): Unsubscribe
   }
 }
 

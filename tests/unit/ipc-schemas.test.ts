@@ -95,3 +95,27 @@ describe('IPC payload schemas', () => {
     })
   })
 })
+
+describe('update channels', () => {
+  it('are namespaced, carry no payload and the state push exists', () => {
+    for (const c of ['update:state', 'update:check', 'update:apply']) {
+      expect(INVOKE_CHANNELS).toContain(c)
+      expect(Object.keys(ipcPayloadSchemas)).not.toContain(c)
+    }
+    expect(PUSH_CHANNELS).toContain('update:state')
+  })
+
+  it('UpdateState values are validated', async () => {
+    const { updateStateSchema } = await import('../../src/shared/update')
+    for (const ok of [
+      { kind: 'idle' },
+      { kind: 'checking' },
+      { kind: 'downloading', version: '0.2.1', percent: 40 },
+      { kind: 'ready', version: '0.2.1', canApplyNow: true },
+      { kind: 'manual', version: '0.2.1', url: 'https://mc-world.egorka.fun/launcher' },
+      { kind: 'error', code: 'UPDATE_APPLY_FAILED' },
+    ]) expect(updateStateSchema.safeParse(ok).success).toBe(true)
+    for (const bad of [{ kind: 'error', code: 'NOPE' }, { kind: 'downloading', version: '1', percent: 101 }, { kind: 'ready', version: '1' }, {}])
+      expect(updateStateSchema.safeParse(bad).success).toBe(false)
+  })
+})

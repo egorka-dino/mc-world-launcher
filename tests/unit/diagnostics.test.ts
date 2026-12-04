@@ -27,6 +27,7 @@ function make() {
     appVersion: '0.1.0',
     system: { platform: 'darwin', arch: 'arm64', totalMemoryMb: 16384 },
     settings: { get: () => settings },
+    updateLine: () => 'Launcher update: ready 0.2.1',
     snapshot: async () => ({ installStatus: 'installed', java: `${HOME}/Library/Application Support/MC World Launcher/runtimes/java-runtime-delta/jre.bundle/Contents/Home/bin/java 21.0.13.1 arm64` }),
   })
   return { svc, logger, logsDir, launcherLog }
@@ -113,7 +114,7 @@ describe('DiagnosticsService', () => {
     const report = await svc.collect({ kind: 'error', error: { ...publicError('GAME_CRASHED', { code: 1 }), details: `exit in ${HOME}/game` }, retry: 'play' })
 
     for (const needle of ['MC World Launcher 0.1.0', 'darwin arm64', '16384 MB', '1.21.1', 'install status: installed', 'java-runtime-delta', '21.0.13.1 arm64',
-      'Memory setting: 4096 MB', 'Game dir: ~/Library/Application Support/MC World Launcher/game', 'Last state: error GAME_CRASHED']) {
+      'Memory setting: 4096 MB', 'Game dir: ~/Library/Application Support/MC World Launcher/game', 'Last state: error GAME_CRASHED', 'Launcher update: ready 0.2.1']) {
       expect(report).toContain(needle)
     }
     expect(report).toContain('launcher line 59')

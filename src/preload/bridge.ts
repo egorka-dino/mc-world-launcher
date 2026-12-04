@@ -40,10 +40,12 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       collect: () => call('diag:collect'),
       recentLog: (req) => call('diag:recentLog', req.source === undefined ? { lines: req.lines } : { lines: req.lines, source: req.source }),
     },
+    update: { state: () => call('update:state'), check: () => call('update:check'), apply: () => call('update:apply') },
     on: {
       gameState: (cb) => subscribe('game:state', cb),
       gameLog: (cb) => subscribe('game:log', cb),
       sessionChanged: (cb) => subscribe('session:changed', cb),
+      updateState: (cb) => subscribe('update:state', cb),
     },
   }
 }

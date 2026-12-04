@@ -5,6 +5,7 @@ import type { PublicError } from '@shared/errors'
 import { INVOKE_CHANNELS, ipcPayloadSchemas } from '@shared/ipc'
 import type { AppInfo, InvokeChannel, IpcPayloadChannel, IpcResult } from '@shared/ipc'
 import type { SettingsPatch } from '@shared/settings'
+import type { UpdateController } from '@shared/update'
 import type { GameController, DiagnosticsService, JavaService, SessionService, SettingsService, VersionService } from '@core/services/types'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
@@ -22,6 +23,7 @@ export interface IpcDeps {
   java: JavaService
   controller: GameController
   diagnostics: DiagnosticsService
+  update: UpdateController
   platform: PlatformApi
   redact: (text: string) => string
   /** Remember a Java the player chose in the native dialog (the only way a custom Java becomes runnable). */
@@ -113,6 +115,9 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       await d.platform.openPath(dir)
     }),
     'diag:collect': plain(() => d.diagnostics.collect(d.controller.state())),
+    'update:state': plain(() => d.update.state()),
+    'update:check': plain(() => d.update.check()),
+    'update:apply': plain(() => d.update.apply()),
     'diag:recentLog': guarded('diag:recentLog', (p: { lines: number; source?: 'game' | 'launcher' }) => d.diagnostics.recentLog(p.source ?? 'game', p.lines)),
   }
   // Compile-time/ runtime guard: every channel in the contract has a handler.

@@ -5,6 +5,7 @@ import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { GameEvent, GameState } from '@shared/lifecycle'
 import type { SessionSummary } from '@shared/session'
 import { applySettingsPatch, defaultSettings, settingsLimits, settingsSchemaFor } from '@shared/settings'
+import type { UpdateState } from '@shared/update'
 import type { VersionList } from '@shared/versions'
 import { isBusy, reduce } from '../../core/lifecycle'
 
@@ -73,6 +74,12 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
   const states = events<GameState>()
   const sessions = events<SessionSummary>()
   const logs = events<string[]>()
+  const updates = events<UpdateState>()
+  let update: UpdateState = { kind: 'idle' }
+  function setUpdate(next: UpdateState) {
+    update = next
+    updates.emit(next)
+  }
 
   function setGame(next: GameState) {
     game = next
@@ -265,7 +272,21 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         return ok((source === 'launcher' ? launcherLog : gameLog).slice(-lines))
       },
     },
-    on: { gameState: states.subscribe, sessionChanged: sessions.subscribe, gameLog: logs.subscribe },
+    update: {
+      state: async () => ok(update),
+      check: async () => {
+        setUpdate({ kind: 'checking' })
+        setTimeout(() => setUpdate({ kind: 'idle' }), 600)
+        return ok(undefined)
+      },
+      apply: async () => ok(undefined),
+    },
+    on: {
+      gameState: states.subscribe,
+      sessionChanged: sessions.subscribe,
+      gameLog: logs.subscribe,
+      updateState: updates.subscribe,
+    },
   }
 
   function scenario(name: string) {
@@ -339,7 +360,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     }
   }
 
-  return { bridge, scenario, toggleNickname }
+  return { bridge, scenario, toggleNickname, setUpdate }
 }
 
 export function startPreview(refreshVersions: () => void) {

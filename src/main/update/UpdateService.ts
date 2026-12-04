@@ -1,0 +1,214 @@
+import type { Logger } from '@core/ports'
+import type { GameState } from '@shared/lifecycle'
+import type { UpdateController, UpdateState } from '@shared/update'
+import { fetchFeed, isNewer } from './feed'
+import type { Feed, FeedFile } from './feed'
+
+/** The release the updater should install: the platform file of a newer feed. */
+export interface UpdateEntry extends FeedFile {
+  version: string
+}
+
+/** Platform half of the update: how a downloaded release is verified, staged and swapped in. */
+export interface PlatformUpdater {
+  /** Can this installation replace itself? When false the service offers the manual path. */
+  canUpdateInPlace(): Promise<boolean> | boolean
+  /** The file of the feed this platform installs (e.g. the zip on macOS); undefined = none, treat as manual. */
+  pickFile(feed: Feed): FeedFile | undefined
+  /** Download to a staging area and verify it. Throws on any failure (the staging area is cleaned by the updater). */
+  download(entry: UpdateEntry, onProgress: (percent: number) => void, signal: AbortSignal): Promise<void>
+  /** Hand over to the swap script and return; the caller quits right after. Throws when it cannot start. */
+  apply(opts: { relaunch: boolean }): Promise<void>
+  /**
+   * After a start: finish the previous update (clean up, log) and say whether it failed. `failed.attempts` counts the
+   * times this version was rolled back.
+   */
+  startup(): Promise<{ failed?: { version: string; attempts: number } }>
+}
+
+export interface UpdateServiceDeps {
+  /** `app.isPackaged`: nothing runs in development. */
+  enabled: boolean
+  currentVersion: string
+  feedUrl: string
+  downloadPageUrl: string
+  fetch?: typeof fetch
+  updater: PlatformUpdater
+  /** Kind of the game controller state, to decide whether restarting now is fine. */
+  gameKind: () => GameState['kind']
+  quit: () => void
+  logger: Logger
+  firstCheckDelayMs?: number
+  intervalMs?: number
+}
+
+export const FIRST_CHECK_DELAY_MS = 15_000
+export const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000
+/** An update is never installed while the game is being downloaded or started/stopped; a running game is fine. */
+const BLOCKING_KINDS: readonly GameState['kind'][] = ['installing', 'launching', 'stopping']
+const MAX_AUTO_ATTEMPTS = 2
+
+export class UpdateService implements UpdateController {
+  private current: UpdateState = { kind: 'idle' }
+  private readonly listeners = new Set<(s: UpdateState) => void>()
+  private readonly abort = new AbortController()
+  private first: ReturnType<typeof setTimeout> | undefined
+  private every: ReturnType<typeof setInterval> | undefined
+  private running = false
+  private readyVersion: string | undefined
+  private applying = false
+  private failed: { version: string; attempts: number } | undefined
+
+  constructor(private readonly d: UpdateServiceDeps) {}
+
+  state(): UpdateState {
+    return this.current
+  }
+
+  subscribe(cb: (s: UpdateState) => void): () => void {
+    this.listeners.add(cb)
+    return () => this.listeners.delete(cb)
+  }
+
+  /** Schedule the first check and the periodic ones. Does nothing when not enabled (development). */
+  async start(): Promise<void> {
+    if (!this.d.enabled) return
+    try {
+      const { failed } = await this.d.updater.startup()
+      this.failed = failed
+      if (failed) {
+        this.d.logger.warn('the previous update was rolled back', { version: failed.version, attempts: failed.attempts })
+        this.set({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
+      }
+    } catch (e) {
+      this.d.logger.warn('update startup check failed', { error: String(e) })
+    }
+    this.first = setTimeout(() => void this.run(false), this.d.firstCheckDelayMs ?? FIRST_CHECK_DELAY_MS)
+    this.every = setInterval(() => void this.run(false), this.d.intervalMs ?? CHECK_INTERVAL_MS)
+  }
+
+  dispose(): void {
+    clearTimeout(this.first)
+    clearInterval(this.every)
+    this.abort.abort()
+    this.listeners.clear()
+  }
+
+  /** Forced check (the Settings button). */
+  async check(): Promise<void> {
+    if (!this.d.enabled) return
+    await this.run(true)
+  }
+
+  /** The game controller changed: a ready update may become (un)installable. */
+  notifyGameState(): void {
+    if (this.current.kind === 'ready') this.set({ ...this.current, canApplyNow: this.canApplyNow() })
+  }
+
+  hasReady(): boolean {
+    return this.readyVersion !== undefined && !this.applying
+  }
+
+  /** Restart and update. */
+  async apply(): Promise<void> {
+    await this.applyNow(true)
+  }
+
+  /** Quit path: install the downloaded update without relaunching. Never throws. */
+  async applyOnQuit(): Promise<void> {
+    if (!this.hasReady()) return
+    try {
+      await this.applyNow(false)
+    } catch {
+      // logged by applyNow; quitting must not be blocked
+    }
+  }
+
+  private async applyNow(relaunch: boolean): Promise<void> {
+    if (this.readyVersion === undefined || this.applying) throw new Error('no update is ready')
+    this.applying = true
+    try {
+      await this.d.updater.apply({ relaunch })
+    } catch (e) {
+      this.applying = false
+      this.d.logger.error('could not start the update', { error: String(e) })
+      this.set({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
+      throw e
+    }
+    this.d.logger.info('update handed over to the installer', { version: this.readyVersion, relaunch })
+    if (relaunch) this.d.quit()
+  }
+
+  private canApplyNow(): boolean {
+    return !BLOCKING_KINDS.includes(this.d.gameKind())
+  }
+
+  private set(next: UpdateState): void {
+    this.current = next
+    for (const cb of [...this.listeners]) cb(next)
+  }
+
+  private async run(forced: boolean): Promise<void> {
+    if (this.running || this.applying || this.current.kind === 'ready') return
+    this.running = true
+    this.set({ kind: 'checking' })
+    let feed: Feed
+    try {
+      feed = await fetchFeed(this.d.feedUrl, this.d.fetch)
+    } catch (e) {
+      this.running = false
+      this.d.logger.warn('update check failed', { error: e instanceof Error ? e.message : String(e) })
+      this.set({ kind: 'error', code: 'UPDATE_CHECK_FAILED' })
+      return
+    }
+    try {
+      await this.handle(feed, forced)
+    } finally {
+      this.running = false
+    }
+  }
+
+  private async handle(feed: Feed, forced: boolean): Promise<void> {
+    if (!isNewer(feed.version, this.d.currentVersion)) {
+      this.d.logger.info('launcher is up to date', { current: this.d.currentVersion, latest: feed.version })
+      this.set({ kind: 'idle' })
+      return
+    }
+    const manual: UpdateState = { kind: 'manual', version: feed.version, url: this.d.downloadPageUrl }
+    const file = this.d.updater.pickFile(feed)
+    if (!file || !(await this.d.updater.canUpdateInPlace())) {
+      this.d.logger.info('a newer version exists; this install cannot update itself', { version: feed.version })
+      this.set(manual)
+      return
+    }
+    if (!forced && this.failed?.version === feed.version && this.failed.attempts >= MAX_AUTO_ATTEMPTS) {
+      // Rolled back twice: stop retrying by itself until the player asks.
+      this.set({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
+      return
+    }
+    const entry: UpdateEntry = { ...file, version: feed.version }
+    this.set({ kind: 'downloading', version: feed.version, percent: 0 })
+    let last = -1
+    try {
+      await this.d.updater.download(
+        entry,
+        (percent) => {
+          const p = Math.max(0, Math.min(100, Math.floor(percent)))
+          if (p !== last) {
+            last = p
+            this.set({ kind: 'downloading', version: feed.version, percent: p })
+          }
+        },
+        this.abort.signal,
+      )
+    } catch (e) {
+      if (this.abort.signal.aborted) return
+      this.d.logger.warn('update download failed', { version: feed.version, error: e instanceof Error ? e.message : String(e) })
+      this.set({ kind: 'error', code: 'UPDATE_DOWNLOAD_FAILED' })
+      return
+    }
+    this.readyVersion = feed.version
+    this.d.logger.info('update downloaded and verified', { version: feed.version })
+    this.set({ kind: 'ready', version: feed.version, canApplyNow: this.canApplyNow() })
+  }
+}

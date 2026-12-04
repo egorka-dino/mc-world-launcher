@@ -25,6 +25,7 @@ import { LauncherError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo } from '@shared/ipc'
 import { createRedactor } from '@shared/redact'
+import type { UpdateState } from '@shared/update'
 
 export interface ContainerInput {
   /** `app.getPath('userData')` after `app.setName('MC World Launcher')`. */
@@ -36,6 +37,8 @@ export interface ContainerInput {
   store: KeyValueStore
   /** Dev only: the next `primary()` fails with this code. The caller passes it only in development builds. */
   fakeError?: ErrorCode | undefined
+  /** Current state of the launcher self-update, for the diagnostics report (the service is built after the container). */
+  updateState?: (() => UpdateState) | undefined
 }
 
 export interface Container {
@@ -126,6 +129,11 @@ export function createContainer(input: ContainerInput): Container {
     appVersion: input.appVersion,
     system: input.system,
     settings,
+    updateLine: () => {
+      const u = input.updateState?.() ?? { kind: 'idle' as const }
+      const detail = 'version' in u ? ` ${u.version}` : u.kind === 'error' ? ` ${u.code}` : ''
+      return `Launcher update: ${u.kind}${detail}`
+    },
     snapshot: async () => {
       const id = settings.get().selectedVersion
       const installStatus = await installation.status(id).catch(() => 'unknown')

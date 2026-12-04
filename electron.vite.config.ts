@@ -22,9 +22,11 @@ const devCsp = {
   },
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   main: {
     resolve: { alias },
+    // True only for the local update test build (`--mode e2e`); see src/main/update/feedUrl.ts.
+    define: { __MCWL_E2E__: JSON.stringify(mode === 'e2e') },
     build: { rollupOptions: { output: { format: 'es' } } },
   },
   preload: {
@@ -36,4 +38,4 @@ export default defineConfig({
     resolve: { alias },
     plugins: [react(), tailwindcss(), devCsp],
   },
-})
+}))

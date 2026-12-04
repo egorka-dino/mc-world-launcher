@@ -28,6 +28,8 @@ function deps(over: Partial<IpcDeps> = {}) {
     recentLog: vi.fn(() => ['l1']),
     openPath: vi.fn(async () => undefined),
     approveJava: vi.fn(),
+    updateCheck: vi.fn(async () => undefined),
+    updateApply: vi.fn(async () => undefined),
   }
   const session = new FakeSession()
   session.setNickname = (n: string) => { spies.setNickname(n); return { nickname: n, uuid: 'u' } }
@@ -44,6 +46,7 @@ function deps(over: Partial<IpcDeps> = {}) {
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
     platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, openPath: spies.openPath },
+    update: { state: () => ({ kind: 'idle' as const }), check: spies.updateCheck, apply: spies.updateApply, subscribe: () => () => undefined },
     redact: (s) => s.replaceAll('/Users/kid', '~'),
     approveJava: spies.approveJava,
     ...over,
@@ -222,6 +225,25 @@ describe('custom Java approval and busy settings (review findings 1 and 5)', () 
   })
 })
 
+describe('update channels', () => {
+  it('update:state returns the service state; check and apply call the service; extra payloads are ignored', async () => {
+    const { handlers, spies } = deps()
+    expect(await handlers['update:state'](undefined)).toEqual({ ok: true, value: { kind: 'idle' } })
+    expect(await handlers['update:check'](undefined)).toMatchObject({ ok: true })
+    expect(spies.updateCheck).toHaveBeenCalledTimes(1)
+    expect(await handlers['update:apply'](undefined)).toMatchObject({ ok: true })
+    expect(spies.updateApply).toHaveBeenCalledTimes(1)
+  })
+
+  it('update:apply failures come back as a public error, never a throw', async () => {
+    const { handlers, spies } = deps()
+    spies.updateApply.mockRejectedValueOnce(new Error('boom at /Users/kid/x'))
+    const r = await handlers['update:apply'](undefined)
+    expect(r).toMatchObject({ ok: false })
+    expect(JSON.stringify(r)).not.toContain('/Users/kid')
+  })
+})
+
 describe('preload bridge', () => {
   function fakeIpc() {
     const calls: [string, unknown[]][] = []
@@ -240,6 +262,7 @@ describe('preload bridge', () => {
     await b.versions.list({ includeUnverified: false }); await b.game.state(); await b.game.primary(); await b.game.install(); await b.game.cancel()
     await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
+    await b.update.state(); await b.update.check(); await b.update.apply()
   }
 
   it('uses exactly the contract channels, with the right payload shapes', async () => {
@@ -256,7 +279,7 @@ describe('preload bridge', () => {
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'on', 'session', 'settings', 'shell', 'versions'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'on', 'session', 'settings', 'shell', 'update', 'versions'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 
@@ -264,7 +287,7 @@ describe('preload bridge', () => {
     const { ipc, listeners } = fakeIpc()
     const b = createBridge(ipc)
     const got: unknown[] = []
-    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s))]
+    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s))]
     expect([...listeners.keys()].sort()).toEqual([...PUSH_CHANNELS].sort())
     for (const l of listeners.get('game:log')!) l({}, ['a'] as never)
     expect(got).toEqual([['a']])
