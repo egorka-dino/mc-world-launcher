@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MC World Launcher mockups</title>
+<!-- Static mockup for DESIGN.md. The real app bundles fonts locally (@fontsource); Google Fonts is used here only for convenience. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&family=Press+Start+2P&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+:root{
+  --bg:#1a1d22;--panel:#2a2e35;--panel-2:#343941;--panel-3:#3d424a;--border:#4a4f58;
+  --text:#e8e6df;--text-soft:#b9bdc2;--muted:#9aa0a6;
+  --accent:#6ab04c;--accent-hover:#77bd58;--accent-shadow:#3f7a2a;--on-accent:#12150f;
+  --accent-2:#ffb347;--accent-3:#8ab4f8;--danger:#ee5555;--danger-text:#ff8a8a;
+  --code-bg:#0e1013;--code-text:#a7e85f;--link:#c1dcf7;
+}
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:#101215;color:var(--text);font:400 16px/1.4 Jost,sans-serif}
+h2.caption{font:600 15px/1.3 Jost;color:var(--text-soft);margin:28px 0 10px}
+h2.caption:first-child{margin-top:0}
+.win{position:relative;width:1000px;height:650px;max-width:100%;overflow:hidden;border-radius:10px;border:1px solid #000;
+  background:var(--bg);display:flex;flex-direction:column;box-shadow:0 24px 64px rgba(0,0,0,.5);
+  background-image:radial-gradient(circle at 20% 0%,rgba(106,176,76,.08) 0%,transparent 40%),radial-gradient(circle at 80% 100%,rgba(255,179,71,.06) 0%,transparent 40%)}
+.win.small{width:800px;height:550px}
+/* top bar */
+.top{height:56px;flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:0 16px 0 80px;border-bottom:1px solid var(--border);background:rgba(26,29,34,.96)}
+.lights{position:absolute;left:16px;top:21px;display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.brand{display:flex;align-items:center;gap:10px;color:var(--accent);font:14px/1 "Press Start 2P",monospace}
+.brand .logo{width:28px;height:28px;border-radius:4px;background:linear-gradient(#86b84c 0 45%,#744832 45%);border:1px solid var(--border)}
+.spacer{flex:1}
+.icon-btn{width:44px;height:44px;display:grid;place-items:center;border-radius:4px;border:1px solid transparent;background:transparent;color:var(--link);font:500 18px/1 Jost}
+.icon-btn:hover{background:var(--panel-2)}
+/* hero */
+.hero{position:relative;flex:1;min-height:0;overflow:hidden;background:linear-gradient(#2b3a55,#1a1d22 85%)}
+.hero svg{position:absolute;inset:auto 0 0 0;width:100%;height:78%}
+.hero .title{position:absolute;left:24px;top:28px}
+.hero h1{margin:0;font:400 22px/1.35 "Press Start 2P",monospace;color:var(--text);text-shadow:0 2px 0 rgba(0,0,0,.6)}
+.hero h1 span{color:var(--accent)}
+.hero p{margin:6px 0 0;color:var(--text-soft);font-size:16px;text-shadow:0 1px 2px #000}
+/* banner */
+.banner{margin:0 24px 12px;display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:8px;background:var(--panel);border:1px solid var(--danger)}
+.banner .ic{color:var(--danger-text);font-weight:700}
+.banner b{display:block;font-weight:600}
+.banner small{color:var(--text-soft);font-size:14px}
+.banner .acts{margin-left:auto;display:flex;gap:8px;flex:0 0 auto}
+.banner.warn{border-color:var(--accent-2);padding:8px 16px}.banner.warn .ic{color:var(--accent-2)}
+/* play bar */
+.bar{flex:0 0 auto;height:120px;display:grid;grid-template-columns:280px 1fr 236px;gap:24px;align-items:center;padding:16px 24px;background:var(--panel);border-top:1px solid var(--border)}
+.small .bar{grid-template-columns:260px 1fr 220px;gap:16px;padding:16px}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.label{font:500 14px/1.3 Jost;color:var(--text)}
+.input,.select{height:44px;display:flex;align-items:center;padding:0 12px;border-radius:4px;border:1px solid var(--border);background:var(--code-bg);color:var(--text);font:16px/1.2 Jost}
+.select{justify-content:space-between}.select .chev{color:var(--muted)}
+.select .meta{color:var(--muted);font-size:13px;margin-left:auto;margin-right:12px}
+.sub{font-size:13px;color:var(--text-soft);display:flex;align-items:center;gap:6px;height:18px}
+.sub .ok{color:var(--accent)}
+.status{display:inline-flex;align-items:center;gap:8px;font-size:14px}
+.status::before{content:"";width:10px;height:10px;border-radius:2px;background:currentColor}
+.s-ok{color:var(--accent)}.s-idle{color:var(--muted)}.s-warn{color:var(--accent-2)}.s-busy{color:var(--accent-3)}
+.btn{height:44px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 18px;border-radius:4px;border:1px solid var(--border);background:var(--panel-2);color:var(--text);font:500 16px/1 Jost;white-space:nowrap}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--link);padding:0 6px;height:28px;font-size:14px}
+.btn.primary{border-color:transparent;background:var(--accent);color:var(--on-accent);font-weight:600;box-shadow:0 3px 0 var(--accent-shadow)}
+.btn.play{height:56px;width:100%;font-size:20px}
+.btn.danger{background:transparent;border-color:var(--danger);color:var(--danger-text)}
+.btn.sm{height:36px;padding:0 12px;font-size:14px}
+.prog{display:flex;flex-direction:column;gap:6px}
+.prog .row{display:flex;justify-content:space-between;font-size:14px;color:var(--text)}
+.prog .row b{font-weight:600;font-variant-numeric:tabular-nums}
+.prog .meta{font-size:13px;color:var(--text-soft);font-variant-numeric:tabular-nums}
+.track{height:8px;border-radius:4px;background:var(--panel-3);overflow:hidden}.track i{display:block;height:100%;width:47%;background:var(--accent)}
+.disabled{opacity:.45}
+/* dialog */
+.overlay{position:absolute;inset:0;background:rgba(0,0,0,.6);display:grid;place-items:center}
+.modal{width:520px;border-radius:8px;border:1px solid var(--border);background:var(--panel);box-shadow:0 24px 64px rgba(0,0,0,.5)}
+.modal .head{display:flex;justify-content:space-between;padding:16px 12px 8px 20px}.modal .head b{font:600 20px/1.3 Jost}
+.modal .body{padding:0 20px 20px;display:flex;flex-direction:column;gap:16px;color:var(--text-soft);font-size:15px}
+.step{display:flex;gap:12px}.step .n{width:24px;height:24px;flex:0 0 auto;border-radius:4px;background:var(--panel-2);display:grid;place-items:center;font-weight:600;color:var(--text)}
+.step .c{display:flex;flex-direction:column;gap:8px;color:var(--text)}
+.code{display:flex;align-items:center;gap:16px;padding:12px 12px 12px 18px;border-radius:8px;background:var(--code-bg);border:1px solid var(--accent);width:max-content}
+.code span{font:500 28px/1.2 "JetBrains Mono",monospace;letter-spacing:.08em;color:var(--code-text)}
+.wait{display:flex;align-items:center;gap:8px;color:var(--text-soft);font-size:14px}
+.modal .foot{display:flex;justify-content:flex-end;padding:12px 20px;border-top:1px solid var(--border)}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="land" viewBox="0 0 1000 300" preserveAspectRatio="xMidYMax slice">
+      <rect x="420" y="60" width="60" height="14" fill="#3d424a"/><rect x="440" y="48" width="40" height="12" fill="#3d424a"/>
+      <rect x="700" y="50" width="80" height="14" fill="#3d424a"/><rect x="720" y="38" width="36" height="12" fill="#3d424a"/>
+      <path fill="#38682f" d="M0 170h80v-30h70v20h90v-40h80v30h100v-50h90v40h80v-20h110v30h90v-40h110v60h100v300H0z"/>
+      <path fill="#548436" d="M0 200h120v-20h100v30h120v-30h90v20h130v-30h110v30h100v-20h130v40h100v200H0z"/>
+      <rect y="225" width="1000" height="14" fill="#86b84c"/><rect y="225" width="1000" height="5" fill="#a1d35d"/>
+      <rect y="239" width="1000" height="61" fill="#744832"/>
+      <g fill="#a77048"><rect x="40" y="252" width="22" height="12"/><rect x="230" y="270" width="24" height="12"/><rect x="470" y="256" width="20" height="10"/><rect x="690" y="276" width="26" height="12"/><rect x="900" y="258" width="22" height="12"/></g>
+      <g fill="#4b2e23"><rect x="130" y="282" width="18" height="12"/><rect x="360" y="250" width="22" height="12"/><rect x="590" y="284" width="20" height="10"/><rect x="800" y="250" width="18" height="12"/></g>
+    </symbol>
+  </defs>
+</svg>
+
+<h2 class="caption">1 · Idle, not installed, signed in (1000 × 650)</h2>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="top"><div class="brand"><div class="logo"></div>MC World</div><div class="spacer"></div>
+    <button class="icon-btn" aria-label="Журнал" title="Журнал  ⌘L">≡</button><button class="icon-btn" aria-label="Настройки" title="Настройки  ⌘,">⚙</button></div>
+  <div class="hero"><svg><use href="#land"/></svg><div class="title"><h1>Играй в<br><span>Minecraft!</span></h1><p>Java Edition</p></div></div>
+  <div class="bar">
+    <div class="field"><span class="label">Имя игрока</span><div class="input">Steve</div><div class="sub"><span class="ok">✓</span> Microsoft: Steve</div></div>
+    <div class="field"><span class="label">Версия</span><div class="select">1.21.1<span class="meta">Не установлена</span><span class="chev">⌄</span></div><div class="sub"><span class="status s-idle">Не установлена</span></div></div>
+    <button class="btn primary play">⤓ Установить и играть</button>
+  </div>
+</div>
+
+<h2 class="caption">2 · Installing, offline banner absent (1000 × 650)</h2>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="top"><div class="brand"><div class="logo"></div>MC World</div><div class="spacer"></div><button class="icon-btn">≡</button><button class="icon-btn">⚙</button></div>
+  <div class="hero"><svg><use href="#land"/></svg><div class="title"><h1>Играй в<br><span>Minecraft!</span></h1><p>Java Edition</p></div></div>
+  <div class="bar">
+    <div class="field disabled"><span class="label">Имя игрока</span><div class="input">Steve</div><div class="sub"><span class="ok">✓</span> Microsoft: Steve</div></div>
+    <div class="prog" role="status"><div class="row"><span>Скачиваем игру · библиотеки</span><b>47 %</b></div><div class="track"><i></i></div><div class="meta">312 из 604 МБ · 1 840 из 3 912 файлов</div></div>
+    <button class="btn play" style="height:56px">✕ Отменить</button>
+  </div>
+</div>
+
+<h2 class="caption">3 · Error after a failed download, minimum size (800 × 550)</h2>
+<div class="win small">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="top"><div class="brand"><div class="logo"></div>MC World</div><div class="spacer"></div><button class="icon-btn">≡</button><button class="icon-btn">⚙</button></div>
+  <div class="hero"><svg><use href="#land"/></svg><div class="title"><h1>Играй в<br><span>Minecraft!</span></h1></div></div>
+  <div class="banner" role="alert"><span class="ic">!</span><div><b>Нет интернета</b><small>Проверь Wi-Fi и нажми «Повторить». Скачанное не пропадёт.</small></div>
+    <div class="acts"><button class="btn sm">Подробнее</button><button class="btn sm">Скопировать диагностику</button></div></div>
+  <div class="bar">
+    <div class="field"><span class="label">Имя игрока</span><div class="input">Steve</div><div class="sub"><span class="ok">✓</span> Microsoft: Steve</div></div>
+    <div class="field"><span class="label">Версия</span><div class="select">1.21.1<span class="chev">⌄</span></div><div class="sub"><span class="status s-warn">Установлена не полностью</span></div></div>
+    <button class="btn primary play">↻ Повторить</button>
+  </div>
+</div>
+
+<h2 class="caption">4 · Running</h2>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="top"><div class="brand"><div class="logo"></div>MC World</div><div class="spacer"></div><button class="icon-btn">≡</button><button class="icon-btn">⚙</button></div>
+  <div class="hero"><svg><use href="#land"/></svg><div class="title"><h1>Играй в<br><span>Minecraft!</span></h1><p>Java Edition</p></div></div>
+  <div class="bar">
+    <div class="field disabled"><span class="label">Имя игрока</span><div class="input">Steve</div><div class="sub"><span class="ok">✓</span> Microsoft: Steve</div></div>
+    <div class="field"><span class="label">Версия</span><div class="select disabled">1.21.1<span class="chev">⌄</span></div><div class="sub"><span class="status s-ok">Игра запущена</span> · идёт 12 мин</div></div>
+    <button class="btn danger play" style="height:56px">■ Остановить игру</button>
+  </div>
+</div>
+
+<h2 class="caption">5 · Sign-in dialog (Microsoft device code), signed out</h2>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="top"><div class="brand"><div class="logo"></div>MC World</div><div class="spacer"></div><button class="icon-btn">≡</button><button class="icon-btn">⚙</button></div>
+  <div class="hero"><svg><use href="#land"/></svg></div>
+  <div class="bar">
+    <div class="field"><span class="label">Имя игрока</span><div class="input">Steve</div><div class="sub"><button class="btn ghost">→ Войти через Microsoft</button></div></div>
+    <div class="field"><span class="label">Версия</span><div class="select">1.21.1<span class="chev">⌄</span></div><div class="sub"><span class="status s-ok">Установлена</span></div></div>
+    <button class="btn primary play">▶ Играть</button>
+  </div>
+  <div class="overlay"><div class="modal" role="dialog" aria-label="Вход через Microsoft">
+    <div class="head"><b>Вход через Microsoft</b><button class="icon-btn" aria-label="Закрыть">✕</button></div>
+    <div class="body">
+      <div>Нужен аккаунт Microsoft, где куплена Minecraft: Java Edition. Можно попросить взрослого помочь.</div>
+      <div class="step"><span class="n">1</span><div class="c">Открой страницу microsoft.com/link<button class="btn sm" style="width:max-content">↗ Открыть страницу</button></div></div>
+      <div class="step"><span class="n">2</span><div class="c">Введи этот код<div class="code"><span>ABCD-EFGH</span><button class="icon-btn" aria-label="Скопировать код">⧉</button></div></div></div>
+      <div class="wait"><span class="status s-busy"></span>Ждём, пока ты войдёшь… (код действует 15 мин)</div>
+    </div>
+    <div class="foot"><button class="btn">Отмена</button></div>
+  </div></div>
+</div>
+
+</body>
+</html>
