@@ -2,7 +2,7 @@
 //   --exit=N        exit with code N after printing
 //   --ignore-term   ignore SIGTERM (only SIGKILL ends it)
 //   --xml           print a log4j XML event the way the real game does
-// Without --exit it keeps running until SIGTERM, then exits 143 (like a JVM).
+// Without --exit it keeps running until SIGTERM, then exits 143 (like a JVM); it prints `ready` once its SIGTERM handler is installed.
 const args = process.argv.slice(2)
 const flag = (name) => args.find((a) => a.startsWith(`--${name}`))
 const exitArg = flag('exit')
@@ -24,4 +24,5 @@ if (exitArg) {
   if (flag('ignore-term')) process.on('SIGTERM', () => process.stdout.write('ignoring SIGTERM\n'))
   else process.on('SIGTERM', () => process.exit(143))
   setInterval(() => undefined, 1000)
+  process.stdout.write('ready\n')
 }
