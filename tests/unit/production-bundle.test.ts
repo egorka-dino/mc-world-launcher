@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -32,7 +33,9 @@ describe('production bundle', () => {
     if (external) return
     scratch = mkdtempSync(join(tmpdir(), 'mcwl-prod-'))
     out = join(scratch, 'out')
-    execFileSync('pnpm', ['exec', 'electron-vite', 'build', '--outDir', out], { stdio: 'pipe', env: { ...process.env, ...E2E_ENV } })
+    const require = createRequire(import.meta.url)
+    const cli = join(require.resolve('electron-vite/package.json'), '..', 'bin', 'electron-vite.js')
+    execFileSync(process.execPath, [cli, 'build', '--outDir', out], { stdio: 'pipe', env: { ...process.env, ...E2E_ENV } })
   }, 240_000)
   afterAll(() => {
     if (scratch) rmSync(scratch, { recursive: true, force: true })

@@ -31,12 +31,15 @@ const req = { versionId: '1.21.1', java, session }
 describe('buildLaunchOptions', () => {
   const lr: LaunchRequest = { gameDir: '/g', versionId: '1.21.1', javaPath: '/j/bin/java', memoryMb: 3072, session }
   it('takes memory from settings, the profile and token from the session, and the launcher identity', () => {
-    expect(buildLaunchOptions(lr)).toMatchObject({
+    expect(buildLaunchOptions(lr, 'darwin')).toMatchObject({
       gamePath: '/g', resourcePath: '/g', version: '1.21.1', javaPath: '/j/bin/java',
       maxMemory: 3072, minMemory: 1024,
       gameProfile: { name: 'Steve', id: session.uuid }, accessToken: 'tok', userType: 'legacy',
-      launcherName: 'mc-world-launcher', launcherBrand: 'MC World', extraExecOption: { detached: false },
+      launcherName: 'mc-world-launcher', launcherBrand: 'MC World', extraExecOption: { detached: false, windowsHide: true },
     })
+  })
+  it('lets the Windows game process survive when the launcher exits', () => {
+    expect(buildLaunchOptions(lr, 'win32').extraExecOption).toMatchObject({ detached: true, windowsHide: true })
   })
   it('never asks for more minimum memory than the maximum', () => {
     expect(buildLaunchOptions({ ...lr, memoryMb: 512 })).toMatchObject({ minMemory: 512, maxMemory: 512 })

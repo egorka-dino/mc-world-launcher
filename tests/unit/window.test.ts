@@ -5,7 +5,7 @@ vi.mock('electron', () => ({ BrowserWindow: class {}, shell: { openExternal: vi.
 const { mainWindowOptions, isAllowedExternalUrl } = await import('../../src/main/window')
 
 describe('mainWindowOptions', () => {
-  const o = mainWindowOptions('/x/preload.cjs')
+  const o = mainWindowOptions('/x/preload.cjs', undefined, 'darwin')
 
   it('has the required size and macOS chrome', () => {
     expect(o).toMatchObject({
@@ -28,6 +28,12 @@ describe('mainWindowOptions', () => {
       sandbox: true,
       webSecurity: true,
     })
+  })
+
+  it('uses the native title bar on Windows', () => {
+    const windows = mainWindowOptions('/x/preload.cjs', undefined, 'win32')
+    expect(windows.titleBarStyle).toBeUndefined()
+    expect(windows.trafficLightPosition).toBeUndefined()
   })
 })
 

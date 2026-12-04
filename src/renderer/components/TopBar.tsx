@@ -9,15 +9,18 @@ export function TopBar({
   onSettings,
   onLogs,
   preview,
+  mac,
 }: {
   screen: 'play' | 'settings'
   onBack(): void
   onSettings(): void
   onLogs(): void
   preview: boolean
+  mac: boolean
 }) {
+  const modifier = mac ? '⌘' : 'Ctrl+'
   return (
-    <header className="top-bar flex h-14 shrink-0 items-center gap-3 border-b border-border bg-bg/96 pr-4 pl-[86px]">
+    <header className={`top-bar flex h-14 shrink-0 items-center gap-3 border-b border-border bg-bg/96 pr-4 ${mac ? 'pl-[86px]' : 'pl-4'}`}>
       {preview && (
         <span aria-hidden className="absolute top-[21px] left-4 flex gap-2">
           <i className="size-3 rounded-full bg-[#ff5f57]" />
@@ -39,11 +42,11 @@ export function TopBar({
           <h1 className="flex-1 text-lg font-semibold">{t('settings.title')}</h1>
         </>
       )}
-      <IconButton label={t('top.logs')} shortcut="⌘L" onClick={onLogs}>
+      <IconButton label={t('top.logs')} shortcut={`${modifier}L`} onClick={onLogs}>
         <List size={20} aria-hidden />
       </IconButton>
       {screen === 'play' && (
-        <IconButton label={t('top.settings')} shortcut="⌘," onClick={onSettings}>
+        <IconButton label={t('top.settings')} shortcut={`${modifier},`} onClick={onSettings}>
           <Settings size={20} aria-hidden />
         </IconButton>
       )}

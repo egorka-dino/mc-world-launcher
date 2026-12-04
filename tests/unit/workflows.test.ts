@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const read = (f: string) => readFileSync(`.github/workflows/${f}`, 'utf8')
+const read = (f: string) => readFileSync(`.github/workflows/${f}`, 'utf8').replaceAll('\r\n', '\n')
 const workflows = { 'ci.yml': read('ci.yml'), 'release.yml': read('release.yml') }
 
 describe('GitHub workflows', () => {

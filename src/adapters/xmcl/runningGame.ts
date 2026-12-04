@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { GameProcessHandle } from '@core/ports'
 import type { RunningGameRecord, RunningGameRegistry, ProcessInspector } from '@core/services/LaunchService'
 
@@ -40,8 +40,32 @@ const ps = (pid: number, column: 'lstart' | 'command'): Promise<string | null> =
     execFile('ps', ['-p', String(pid), '-o', `${column}=`], { timeout: 5000 }, (err, stdout) => resolve(err ? null : stdout.trim() || null))
   })
 
-/** Identity of a live process (`ps`, macOS/Linux): its start time and command line, or null when it does not exist. */
+const inspectWindowsProcess: ProcessInspector = (pid) =>
+  new Promise((resolve) => {
+    const powershell = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const script = [
+      '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+      `$proc = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'`,
+      'if ($proc.CommandLine -and $proc.CreationDate) {',
+      '  @{ started = $proc.CreationDate.ToUniversalTime().Ticks.ToString(); command = $proc.CommandLine } | ConvertTo-Json -Compress',
+      '}',
+    ].join('\n')
+    // A cold PowerShell/CIM start can take several seconds on a busy machine.
+    execFile(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15_000, windowsHide: true }, (err, stdout) => {
+      if (err || !stdout.trim()) return resolve(null)
+      try {
+        const info = JSON.parse(stdout) as { started?: unknown; command?: unknown }
+        resolve(typeof info.started === 'string' && typeof info.command === 'string' ? { started: info.started, command: info.command } : null)
+      } catch {
+        resolve(null)
+      }
+    })
+  })
+
+/** Identity of a live process: its start time and command line. */
 export const inspectProcess: ProcessInspector = async (pid) => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null
+  if (process.platform === 'win32') return inspectWindowsProcess(pid)
   const [started, command] = await Promise.all([ps(pid, 'lstart'), ps(pid, 'command')])
   return started && command ? { started, command } : null
 }

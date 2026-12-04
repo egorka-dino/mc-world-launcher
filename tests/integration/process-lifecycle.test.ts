@@ -53,18 +53,18 @@ describe('process lifecycle with a fake game', () => {
     expect(code).toBe(5)
   })
 
-  it('stop() ends a cooperative process with SIGTERM (exit 143) and clears isRunning', async () => {
+  it('stop() terminates the child and clears isRunning', async () => {
     const svc = service(launcherFor())
     const h = await svc.start(req)
     const { exit } = collect(h)
     await new Promise((r) => setTimeout(r, 200))
     expect(svc.isRunning()).toBe(true)
     await svc.stop()
-    expect((await exit)[0]).toBe(143)
+    expect(await exit).toEqual(process.platform === 'win32' ? [null, 'SIGTERM'] : [143, null])
     expect(svc.isRunning()).toBe(false)
   })
 
-  it('stop() kills a process that ignores SIGTERM within the (shortened) kill timeout', async () => {
+  it.skipIf(process.platform === 'win32')('stop() kills a process that ignores SIGTERM within the (shortened) kill timeout', async () => {
     const svc = service(launcherFor('--ignore-term'), 300)
     const h = await svc.start(req)
     const { exit } = collect(h)

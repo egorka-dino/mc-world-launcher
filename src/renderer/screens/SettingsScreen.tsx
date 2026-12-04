@@ -71,14 +71,14 @@ export default function SettingsScreen({
   useEffect(() => {
     function back(event: KeyboardEvent) {
       if (event.defaultPrevented || document.querySelector('dialog[open]')) return
-      if (event.key === 'Escape' || (event.metaKey && event.key === '[')) {
+      if (event.key === 'Escape' || ((appInfo?.platform === 'darwin' ? event.metaKey : event.ctrlKey) && event.key === '[')) {
         event.preventDefault()
         onBack()
       }
     }
     window.addEventListener('keydown', back)
     return () => window.removeEventListener('keydown', back)
-  }, [onBack])
+  }, [appInfo?.platform, onBack])
 
   if (!settings || !appInfo) {
     const error = settingsError ?? appError

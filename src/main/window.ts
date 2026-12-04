@@ -14,7 +14,11 @@ export function isAllowedExternalUrl(raw: string): boolean {
 }
 
 /** Pure: the exact BrowserWindow options required by ARCHITECTURE §2. `bounds` are restored window preferences (S11). */
-export function mainWindowOptions(preloadPath: string, bounds?: { width: number; height: number; x?: number; y?: number }): BrowserWindowConstructorOptions {
+export function mainWindowOptions(
+  preloadPath: string,
+  bounds?: { width: number; height: number; x?: number; y?: number },
+  platform = process.platform,
+): BrowserWindowConstructorOptions {
   return {
     width: bounds?.width ?? 1000,
     height: bounds?.height ?? 650,
@@ -24,9 +28,9 @@ export function mainWindowOptions(preloadPath: string, bounds?: { width: number;
     resizable: true,
     show: false,
     title: 'MC World Launcher',
-    titleBarStyle: 'hiddenInset',
-    // Centre of the three buttons on the centre line of the 56 px top bar (icon and title share it).
-    trafficLightPosition: { x: 16, y: 22 },
+    ...(platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 22 } }
+      : {}),
     backgroundColor: '#1a1d22',
     webPreferences: {
       preload: preloadPath,
@@ -44,6 +48,7 @@ export function createMainWindow(
   bounds?: { width: number; height: number; x?: number; y?: number },
 ): BrowserWindow {
   const win = new BrowserWindow(mainWindowOptions(preloadPath, bounds))
+  if (process.platform === 'win32') win.removeMenu()
 
   win.once('ready-to-show', () => win.show())
 

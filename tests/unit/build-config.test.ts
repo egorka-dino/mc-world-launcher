@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { UPDATE_FEED_URL } from '../../src/shared/release'
 
 // electron-builder.yml is read as text: the only YAML parser available is a transitive one, and a new dependency is not worth these checks.
-const config = readFileSync('electron-builder.yml', 'utf8')
+const config = readFileSync('electron-builder.yml', 'utf8').replaceAll('\r\n', '\n')
 const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string>; version: string }
 const FEED_URL = UPDATE_FEED_URL
 
@@ -21,7 +21,7 @@ describe('electron-builder.yml (v0.2 release shape)', () => {
   })
 
   it('ships the swap script of the in-place updater in Resources', () => {
-    expect(config).toMatch(/^extraResources:\n {2}- from: build\/mac-apply-update\.sh\n {4}to: mac-apply-update\.sh$/m)
+    expect(config).toMatch(/^ {2}extraResources:\n {4}- from: build\/mac-apply-update\.sh\n {6}to: mac-apply-update\.sh$/m)
   })
 
   it('publishes through the generic provider at the release feed', () => {
@@ -41,7 +41,7 @@ describe('package.json (v0.2)', () => {
 })
 
 describe('release workflow (D8: CI publishes, guarded)', () => {
-  const wf = readFileSync('.github/workflows/release.yml', 'utf8')
+  const wf = readFileSync('.github/workflows/release.yml', 'utf8').replaceAll('\r\n', '\n')
   it('ends with a published release (a draft only while the assets are uploaded and checked)', () => {
     expect(wf).toContain('gh release create')
     expect(wf).toContain('--draft=false')

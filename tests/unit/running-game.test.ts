@@ -105,28 +105,32 @@ describe('real process: the game survives a launcher restart (integration)', () 
 
   it('a second LaunchService over the same registry finds the live process by pid, start time and command, and stops it', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mcwl-run-'))
-    const gameDir = join(dir, 'game')
+    const gameDir = join(dir, 'Папка игры')
+    const gameDirArg = process.platform === 'win32' ? gameDir.replaceAll('\\', '/') : gameDir
     const file = join(dir, 'running-game.json')
     const mk = () => new LaunchServiceImpl({
-      launcher: { start: () => spawnGameProcess(process.execPath, [fakeGame, '--gameDir', gameDir]) },
+      launcher: { start: () => spawnGameProcess(process.execPath, [fakeGame, '--gameDir', gameDirArg]) },
       settings: { get: () => ({ gameDir, memoryMb: 1024 }) as never }, logger: spyLogger(), killTimeoutMs: 1000,
       registry: new FileRunningGameRegistry(file), inspect: inspectProcess, adopt: (pid) => adoptGameProcess(pid, 50),
     })
     const first = mk()
     const handle = await first.start({ versionId: 'v', java: { ...java, path: process.execPath }, session })
-    for (let i = 0; i < 50 && !existsSync(file); i++) await new Promise((r) => setTimeout(r, 20))
-    expect(existsSync(file)).toBe(true)
+    try {
+      await vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 17_000, interval: 50 })
+      expect(new FileRunningGameRegistry(file).load()?.processStart).toBeTruthy()
 
-    const restarted = mk() // "the launcher was closed and opened again": no handle, only the record on disk
-    const found = await restarted.recover()
-    expect(found?.record.pid).toBe(handle.pid)
-    expect(restarted.isRunning()).toBe(true)
-    await expect(restarted.start({ versionId: 'v', java: { ...java, path: process.execPath }, session })).rejects.toMatchObject({ code: 'ALREADY_RUNNING' })
+      const restarted = mk()
+      const found = await restarted.recover()
+      expect(found?.record.pid).toBe(handle.pid)
+      expect(restarted.isRunning()).toBe(true)
+      await expect(restarted.start({ versionId: 'v', java: { ...java, path: process.execPath }, session })).rejects.toMatchObject({ code: 'ALREADY_RUNNING' })
 
-    await restarted.stop() // SIGTERM to a process this instance never spawned
-    expect(restarted.isRunning()).toBe(false)
-    await new Promise((r) => setTimeout(r, 100))
-    expect(await inspectProcess(handle.pid)).toBeNull()
-    expect(new FileRunningGameRegistry(file).load()).toBeNull()
-  })
+      await restarted.stop()
+      expect(restarted.isRunning()).toBe(false)
+      expect(await inspectProcess(handle.pid)).toBeNull()
+      expect(new FileRunningGameRegistry(file).load()).toBeNull()
+    } finally {
+      await first.stop()
+    }
+  }, 50_000)
 })

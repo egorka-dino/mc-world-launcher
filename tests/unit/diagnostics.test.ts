@@ -47,8 +47,8 @@ describe('FileLogger', () => {
 
   it('rotates at 5 MB and keeps at most 3 files', () => {
     const { logger, logsDir } = make()
-    const chunk = 'x'.repeat(1000)
-    for (let i = 0; i < 16_000; i++) logger.info(chunk) // ≈ 16 MB
+    const chunk = 'x'.repeat(80_000)
+    for (let i = 0; i < 210; i++) logger.info(chunk) // ≈ 16 MB
     const files = readdirSync(logsDir).filter((f) => f.startsWith('launcher'))
     expect(files.sort()).toEqual(['launcher.1.log', 'launcher.2.log', 'launcher.log'])
     for (const f of files) expect(statSync(join(logsDir, f)).size).toBeLessThanOrEqual(5 * 1024 * 1024)
