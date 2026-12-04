@@ -137,6 +137,9 @@ if (!app.requestSingleInstanceLock()) {
     container = buildContainer()
     registerIpc(container)
     openMainWindow(container)
-    void container.controller.refresh().catch(() => undefined)
+    void container.controller
+      .adoptRunning()
+      .then((adopted) => (adopted ? undefined : container?.controller.refresh()))
+      .catch(() => undefined)
   })
 }

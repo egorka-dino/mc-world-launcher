@@ -4,12 +4,36 @@ import type { LaunchSession } from '@shared/session'
 import type { GameProcessHandle, GameProcessLauncher, Logger } from '../ports'
 import type { LaunchService, SettingsService } from './types'
 
+/** The game process this launcher started; kept on disk so a restarted launcher can find it again (review finding 3). */
+export interface RunningGameRecord {
+  pid: number
+  startedAt: number
+  versionId: string
+  javaPath: string
+  gameDir: string
+  /** `ps lstart` of the process: together with the command it tells the game from an unrelated process that reuses the pid. */
+  processStart: string
+}
+
+export interface RunningGameRegistry {
+  save(record: RunningGameRecord): void
+  load(): RunningGameRecord | null
+  clear(): void
+}
+
+export type ProcessInspector = (pid: number) => Promise<{ started: string; command: string } | null>
+
 export interface LaunchServiceDeps {
   launcher: GameProcessLauncher
   settings: Pick<SettingsService, 'get'>
   logger: Logger
   /** SIGTERM → SIGKILL grace period (10 s in production). */
   killTimeoutMs?: number
+  /** Persisting the running game and recognising it again after a launcher restart. */
+  registry?: RunningGameRegistry
+  inspect?: ProcessInspector
+  adopt?: (pid: number) => GameProcessHandle
+  clock?: { now(): number }
 }
 
 /** One game process at a time. Duplicate starts are rejected (second layer after the single-instance lock). */
@@ -30,16 +54,59 @@ export class LaunchServiceImpl implements LaunchService {
     try {
       const { gameDir, memoryMb } = this.d.settings.get()
       const handle = await this.d.launcher.start({ gameDir, versionId: req.versionId, javaPath: req.java.path, memoryMb, session: req.session })
-      this.handle = handle
-      handle.onExit((code, signal) => {
-        this.d.logger.info('game exited', { code, signal })
-        if (this.handle === handle) this.handle = null
-        for (const w of this.exitWaiters.splice(0)) w()
-      })
+      this.track(handle)
+      void this.remember(handle, req.versionId, req.java.path, gameDir)
       return handle
     } finally {
       this.starting = false
     }
+  }
+
+  private track(handle: GameProcessHandle): void {
+    this.handle = handle
+    handle.onExit((code, signal) => {
+      this.d.logger.info('game exited', { code, signal })
+      if (this.handle === handle) {
+        this.handle = null
+        this.d.registry?.clear()
+      }
+      for (const w of this.exitWaiters.splice(0)) w()
+    })
+  }
+
+  private async remember(handle: GameProcessHandle, versionId: string, javaPath: string, gameDir: string): Promise<void> {
+    const { registry, inspect } = this.d
+    if (!registry || !inspect) return
+    const info = await inspect(handle.pid).catch(() => null)
+    if (this.handle !== handle) return // already gone
+    registry.save({ pid: handle.pid, startedAt: this.d.clock?.now() ?? Date.now(), versionId, javaPath, gameDir, processStart: info?.started ?? '' })
+  }
+
+  /**
+   * After a launcher restart: is the game started by the previous run still alive? Only a process whose start time and command line
+   * match the saved record (same Java, same `--gameDir`) is taken over; a reused pid is not. Returns the record and a handle that
+   * can stop it, or null (and forgets the record).
+   */
+  async recover(): Promise<{ handle: GameProcessHandle; record: RunningGameRecord } | null> {
+    const { registry, inspect, adopt } = this.d
+    if (!registry || !inspect || !adopt || this.isRunning()) return null
+    const record = registry.load()
+    if (!record) return null
+    const info = await inspect(record.pid).catch(() => null)
+    const same =
+      info !== null &&
+      info.command.includes(record.javaPath) &&
+      info.command.includes('--gameDir') &&
+      info.command.includes(record.gameDir) &&
+      (record.processStart === '' || info.started === record.processStart)
+    if (!same) {
+      registry.clear()
+      return null
+    }
+    const handle = adopt(record.pid)
+    this.track(handle)
+    this.d.logger.info('took over a running game from the previous launcher run', { pid: record.pid, versionId: record.versionId })
+    return { handle, record }
   }
 
   /** SIGTERM, then SIGKILL after the grace period; resolves when the process is gone. */

@@ -7,6 +7,7 @@ import { XmclInstaller } from '@adapters/xmcl/installer'
 import { FileValidationCache } from '@adapters/xmcl/validationCache'
 import { XmclJavaRuntime, managedJavaPath } from '@adapters/xmcl/javaRuntime'
 import { XmclGameLauncher } from '@adapters/xmcl/launcher'
+import { FileRunningGameRegistry, adoptGameProcess, inspectProcess } from '@adapters/xmcl/runningGame'
 import { FileManifestCache, HttpVersionManifestSource } from '@adapters/xmcl/versionManifest'
 import { GameControllerImpl } from '@core/GameController'
 import type { KeyValueStore, Logger, SystemInfo } from '@core/ports'
@@ -105,7 +106,15 @@ export function createContainer(input: ContainerInput): Container {
     managedJavaPath: (dir) => managedJavaPath(dir, input.system.platform),
     logger,
   })
-  const launch = new LaunchServiceImpl({ launcher: new XmclGameLauncher({ logger, redact }), settings: guardedSettings, logger })
+  const launch = new LaunchServiceImpl({
+    launcher: new XmclGameLauncher({ logger, redact }),
+    settings: guardedSettings,
+    logger,
+    registry: new FileRunningGameRegistry(join(input.userDataDir, 'running-game.json')),
+    inspect: inspectProcess,
+    adopt: (pid) => adoptGameProcess(pid),
+    clock,
+  })
 
   const diagnostics = new DiagnosticsServiceImpl({
     paths: { logsDir: paths.logsDir, launcherLog: paths.launcherLog },
@@ -130,7 +139,7 @@ export function createContainer(input: ContainerInput): Container {
     },
   })
 
-  const controller = new GameControllerImpl({ settings, installation, java, launch, session, diagnostics, logger, clock, fakeError: input.fakeError, redact })
+  const controller = new GameControllerImpl({ settings, installation, java, launch, session, diagnostics, logger, clock, fakeError: input.fakeError, redact, recover: () => launch.recover() })
   return {
     paths,
     logger,

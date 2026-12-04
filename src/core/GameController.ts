@@ -3,7 +3,7 @@ import type { ErrorCode, ErrorParams, PublicError } from '@shared/errors'
 import type { Unsubscribe } from '@shared/ipc'
 import { INITIAL_GAME_STATE } from '@shared/lifecycle'
 import type { GameEvent, GameState, InstallProgress, InstallStatus, RetryAction } from '@shared/lifecycle'
-import type { Clock, Logger } from './ports'
+import type { Clock, GameProcessHandle, Logger } from './ports'
 import { reduce } from './lifecycle'
 import type {
   DiagnosticsService,
@@ -34,6 +34,8 @@ export interface GameControllerDeps {
   clock: Clock
   /** Dev only (composition root): the next `primary()` fails with this code. Never set in production builds. */
   fakeError?: ErrorCode | undefined
+  /** After a launcher restart: take over the game that the previous run left running (LaunchServiceImpl.recover). */
+  recover?: (() => Promise<{ handle: GameProcessHandle; record: { pid: number; startedAt: number } } | null>) | undefined
   /** Redacts technical details of errors before they reach the UI. */
   redact?: ((text: string) => string) | undefined
 }
@@ -75,6 +77,20 @@ export class GameControllerImpl implements GameController {
   /** Resolves when no background work is pending. */
   async settled(): Promise<void> {
     while (this.looping && this.driving) await this.driving
+  }
+
+  /**
+   * Call once at start, before the first refresh: if the previous launcher run left a game running, show it as running (so
+   * Play is refused and Stop works) instead of offering to start a second copy. Returns whether a game was taken over.
+   */
+  async adoptRunning(): Promise<boolean> {
+    if (this.current.kind !== 'idle' && this.current.kind !== 'error') return false
+    const found = await this.d.recover?.().catch(() => null)
+    if (!found) return false
+    this.commit({ kind: 'running', pid: found.record.pid, startedAt: found.record.startedAt })
+    found.handle.onOutput((stream, line) => this.d.diagnostics.appendGameLine(stream, line))
+    found.handle.onExit((code) => this.dispatch({ type: 'EXITED', code }))
+    return true
   }
 
   async primary(): Promise<void> {
