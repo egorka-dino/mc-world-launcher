@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "types": ["node"] },
+  "include": [
+    "src/main/**/*",
+    "src/preload/**/*",
+    "src/core/**/*",
+    "src/shared/**/*",
+    "src/adapters/**/*",
+    "scripts/**/*",
+    "tests/**/*",
+    "*.config.ts"
+  ],
+  "exclude": ["tests/unit/renderer/**/*"]
+}

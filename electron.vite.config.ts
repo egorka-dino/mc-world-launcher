@@ -1,0 +1,39 @@
+import { resolve } from 'node:path'
+import { defineConfig } from 'electron-vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+
+const alias = {
+  '@shared': resolve('src/shared'),
+  '@core': resolve('src/core'),
+  '@adapters': resolve('src/adapters'),
+  '@renderer': resolve('src/renderer'),
+}
+
+/** Dev only: Vite's HMR needs inline scripts and a websocket, so relax the CSP while serving. Builds keep the strict meta tag. */
+const devCsp = {
+  name: 'mcwl-dev-csp',
+  apply: 'serve' as const,
+  transformIndexHtml(html: string) {
+    return html.replace(
+      /(<meta\s+http-equiv="Content-Security-Policy"\s+content=")[^"]*(")/,
+      `$1default-src 'self'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' ws://localhost:*; object-src 'none'; base-uri 'none'$2`,
+    )
+  },
+}
+
+export default defineConfig({
+  main: {
+    resolve: { alias },
+    build: { rollupOptions: { output: { format: 'es' } } },
+  },
+  preload: {
+    resolve: { alias },
+    // Sandboxed preload scripts cannot be ES modules (ARCHITECTURE §12): force CommonJS.
+    build: { rollupOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } } },
+  },
+  renderer: {
+    resolve: { alias },
+    plugins: [react(), tailwindcss(), devCsp],
+  },
+})

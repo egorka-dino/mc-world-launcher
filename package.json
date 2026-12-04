@@ -1,0 +1,72 @@
+{
+  "name": "mc-world-launcher",
+  "productName": "MC World Launcher",
+  "version": "0.1.0",
+  "description": "MC World launcher for Minecraft Java Edition",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.33.2",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "dev:ui": "echo 'dev:ui is added in S12' && exit 1",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:network": "MCWL_NETWORK=1 vitest run",
+    "build": "electron-vite build",
+    "dist:mac": "echo 'dist:mac is added in S16' && exit 1",
+    "spike": "tsx scripts/spike.ts"
+  },
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "@fontsource/jost": "5.3.0",
+    "@fontsource/press-start-2p": "5.3.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@vitejs/plugin-react": "6.3.1",
+    "@xmcl/core": "2.16.3",
+    "@xmcl/installer": "6.3.7",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "electron": "45.6.1",
+    "electron-store": "12.0.0",
+    "electron-vite": "6.0.0",
+    "lucide-react": "1.87.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sonner": "2.0.8",
+    "tailwind-merge": "3.7.3",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.14",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "conf": "16.0.0",
+    "electron-builder": "26.18.0",
+    "eslint": "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
+    "jsdom": "31.0.1",
+    "prettier": "3.10.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  }
+}
