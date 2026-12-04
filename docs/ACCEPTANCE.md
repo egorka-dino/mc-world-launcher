@@ -83,3 +83,24 @@ An independent review of `09d85ce` found 11 defects and some UI points (all fixe
 ## Still not verified
 
 Finder double-click and the real Gatekeeper flow, the native file/folder pickers, a real Wi-Fi-off test (simulated here), VoiceOver / full keyboard route / reduced motion, Intel Mac, Windows, Minecraft 26.3, a screenshot of Minecraft's own window (screen recording is not permitted to this session).
+
+---
+
+# Re-run 3: real windows and the first-open flow (HEAD `c2c4580`)
+
+Screen Recording is granted to this session now, so `screencapture` works; screenshots are in `/tmp/mcwl-acceptance-3/` (not committed). The packaged app was rebuilt from `c2c4580` (`pnpm dist:mac`, dmg 129.7 MB). Accessibility is **not** granted to `osascript`/System Events (`osascript is not allowed assistive access`), so nothing could be clicked with a mouse or key event; Finder itself could be driven through Apple events (`tell application "Finder" to open …`). The launcher UI was driven through the Chrome DevTools protocol (`--remote-debugging-port`), the same way as before. Window shots are per window (`screencapture -l`) because a full-screen capture also contained unrelated personal windows.
+
+| # | Scenario | Result | Evidence |
+| --- | --- | --- | --- |
+| G1 | Packaged app from the dmg, nickname Steve, Играть, Minecraft's own window opens | **Pass**: Java process started, window «Minecraft 1.21.1» (854×508) appeared about 20 s after the click and rendered with real graphics; launcher showed «Игра запущена · идёт 0 мин» and only «Остановить игру» | `30-minecraft-window.png`, `31-launcher-running.png` |
+| G2 | Game's main menu | **Partial**: the window shows the Minecraft logo over the panorama with the game's first-run overlay «Welcome to Minecraft! Would you like to enable the Narrator…» (Narrator: OFF, Accessibility Settings, Language, Continue). The menu buttons behind it were not reached because «Continue» needs a click and Accessibility is missing. The overlay is the vanilla first start of a fresh `options.txt`, not a launcher error. | `30-minecraft-window.png` |
+| G3 | Stop from the launcher | **Pass**: «Остановить игру» ended the Java process and the game window disappeared within 4 s; launcher back to «Установлена» / «Играть» | `32-launcher-stopped.png` |
+| F1 | First open in Finder of the unsigned app (copied from the mounted dmg to a temp folder, quarantine attribute added by hand to imitate a download because `ditto`/`cp` do not set it; opened with Finder's `open`) | **Fail (expected for an unsigned build, but worse than the documented «Всё равно открыть» flow)**: Gatekeeper shows **«"MC World Launcher" is damaged and can't be opened. You should move it to the Bin.»** with buttons «Cancel» / «Move to Bin» only — no «Open Anyway». The app does not start. `codesign --verify --deep --strict` on the app **inside the dmg** reports `code has no resources but signature indicates they must be present`: the bundle carries only the linker-generated ad-hoc signature of the main binary, with no sealed resources, so macOS treats the quarantined bundle as broken. Unquarantined, the same copy runs fine (G1–G3 used it). | `20-gatekeeper-first-open.png` (shows the Orca window behind the dialog) |
+
+## Defect found
+
+- **D1 (release, not fixed here):** the unsigned mac build cannot be opened by a user who downloaded it (quarantine) — Gatekeeper calls it damaged and offers only «Move to Bin». Likely cause: electron-builder skipped signing (`CSC_IDENTITY_AUTO_DISCOVERY=false`), leaving Electron's linker ad-hoc signature that no longer matches the modified bundle. Candidates for the owner: ad-hoc sign the whole bundle after packing (`codesign --force --deep --sign -`, or `mac.identity: "-"` in electron-builder), which should give the usual «cannot verify the developer» dialog with «Open Anyway» in System Settings → Privacy & Security; or document `xattr -cr "/Applications/MC World Launcher.app"` in the install instructions; or sign and notarize with a Developer ID. Not tried in this run.
+
+## Still not verified after this run
+
+The Gatekeeper «Open Anyway» path (blocked by D1), the game's main menu past its first-run overlay, a side-by-side screenshot of launcher and game in one frame (windows were captured separately), the native file/folder pickers, a real Wi-Fi-off test, VoiceOver / full keyboard route / reduced motion, Intel Mac, Windows, Minecraft 26.3.
