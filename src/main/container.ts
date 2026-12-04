@@ -8,7 +8,7 @@ import { FileValidationCache } from '@adapters/xmcl/validationCache'
 import { XmclJavaRuntime, managedJavaPath } from '@adapters/xmcl/javaRuntime'
 import { XmclGameLauncher } from '@adapters/xmcl/launcher'
 import { FileRunningGameRegistry, adoptGameProcess, inspectProcess } from '@adapters/xmcl/runningGame'
-import { FileManifestCache, HttpVersionManifestSource } from '@adapters/xmcl/versionManifest'
+import { FileManifestCache, HttpVersionManifestSource, createJavaRequirementFetcher } from '@adapters/xmcl/versionManifest'
 import { GameControllerImpl } from '@core/GameController'
 import type { KeyValueStore, Logger, SystemInfo } from '@core/ports'
 import { ApprovedJava } from '@core/services/ApprovedJava'
@@ -99,6 +99,7 @@ export function createContainer(input: ContainerInput): Container {
   const java = new JavaServiceImpl({
     settings: guardedSettings,
     isApprovedCustom: (p) => approvedJava.isApproved(p),
+    fetchRequirement: createJavaRequirementFetcher((id) => versions.getMeta(id)),
     installer,
     runtime: new XmclJavaRuntime(),
     system: input.system,

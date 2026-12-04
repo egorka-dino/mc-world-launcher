@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { LauncherError } from '@shared/errors'
@@ -6,6 +6,8 @@ import { rawVersionEntrySchema } from '@shared/versions'
 import type { RawVersionManifest } from '@shared/versions'
 import type { VersionManifestSource } from '@core/ports'
 import type { CachedManifest, ManifestCache } from '@core/services/VersionService'
+import type { JavaRequirement } from '@shared/java'
+import type { MinecraftVersionMeta } from '@shared/versions'
 
 export const VERSION_MANIFEST_V2_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
 export const MANIFEST_TIMEOUT_MS = 10_000
@@ -58,5 +60,28 @@ export class FileManifestCache implements ManifestCache {
     const tmp = `${this.file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
     await writeFile(tmp, JSON.stringify(entry))
     await rename(tmp, this.file)
+  }
+}
+
+/**
+ * The Java a Minecraft version needs, read from its official version JSON: downloaded from the URL in the manifest and accepted only
+ * if its SHA-1 equals the manifest's. Versions older than 1.17 have no `javaVersion` and run on Mojang's legacy Java 8.
+ */
+export function createJavaRequirementFetcher(getMeta: (id: string) => Promise<MinecraftVersionMeta>, fetchImpl: typeof fetch = fetch) {
+  const cache = new Map<string, JavaRequirement>()
+  return async (versionId: string): Promise<JavaRequirement> => {
+    const hit = cache.get(versionId)
+    if (hit) return hit
+    const meta = await getMeta(versionId)
+    const res = await fetchImpl(meta.url, { signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS) })
+    if (!res.ok) throw new LauncherError('DOWNLOAD_FAILED', { details: `HTTP ${res.status} from ${meta.url}` })
+    const body = Buffer.from(await res.arrayBuffer())
+    if (createHash('sha1').update(body).digest('hex') !== meta.sha1) throw new LauncherError('CHECKSUM_MISMATCH', { details: `version JSON of ${versionId} does not match the manifest` })
+    const json = JSON.parse(body.toString('utf8')) as { javaVersion?: { component?: unknown; majorVersion?: unknown } }
+    const jv = json.javaVersion
+    const req: JavaRequirement =
+      typeof jv?.component === 'string' && typeof jv.majorVersion === 'number' ? { component: jv.component, major: jv.majorVersion } : { component: 'jre-legacy', major: 8 }
+    cache.set(versionId, req)
+    return req
   }
 }

@@ -60,7 +60,7 @@ describe('probe parsing and helpers', () => {
 })
 
 describe('JavaService (fake runtime)', () => {
-  function make(opts: { probes?: Record<string, JavaProbe>; scan?: JavaProbe[]; installError?: unknown; java?: object; approved?: string[] | 'all' } = {}) {
+  function make(opts: { fetchRequirement?: (id: string) => Promise<{ component: string; major: number }>; probes?: Record<string, JavaProbe>; scan?: JavaProbe[]; installError?: unknown; java?: object; approved?: string[] | 'all' } = {}) {
     const settings = new SettingsServiceImpl({ store: new MemoryStore(), system: system(16), defaultGameDir: '/g', logger: spyLogger() })
     const probeSpy = vi.fn()
     if (opts.java) settings.update({ java: opts.java as never })
@@ -79,6 +79,7 @@ describe('JavaService (fake runtime)', () => {
     const svc = new JavaServiceImpl({
       settings, runtime, system: system(16), runtimesDir: '/rt', logger: spyLogger(),
       installer: { javaRequirement: async () => null },
+      ...(opts.fetchRequirement ? { fetchRequirement: opts.fetchRequirement } : {}),
       isApprovedCustom: (path) => opts.approved === undefined || opts.approved === 'all' || opts.approved.includes(path),
       managedJavaPath: (d) => `${d}/jre.bundle/Contents/Home/bin/java`,
     })
@@ -125,6 +126,22 @@ describe('JavaService (fake runtime)', () => {
     await expect(svc.validateCustom('/a')).rejects.toMatchObject({ code: 'JAVA_WRONG_VERSION' })
     await expect(svc.validateCustom('/b')).rejects.toMatchObject({ code: 'JAVA_WRONG_ARCH', params: { arch: 'arm64' } })
     expect((await svc.validateCustom('/c')).major).toBe(21)
+  })
+
+  it('an unverified version that is not installed and not in the table gets its requirement from the official version JSON (review finding 10)', async () => {
+    const fetchRequirement = vi.fn(async () => ({ component: 'java-runtime-gamma', major: 17 }))
+    const { svc } = make({ fetchRequirement, scan: [p('/sys/java17', 17)] })
+    expect(await svc.requirement('1.20.4')).toEqual({ component: 'java-runtime-gamma', major: 17 })
+    expect(await svc.resolve('1.20.4')).toMatchObject({ found: { path: '/sys/java17' } })
+    const ensured = await svc.ensure('1.20.4', () => undefined, new AbortController().signal)
+    expect(ensured.major).toBe(17)
+    expect(await svc.requirement('1.21.1')).toEqual(REQ) // the known table wins without a download
+    expect(fetchRequirement).not.toHaveBeenCalledWith('1.21.1')
+  })
+
+  it('a failing requirement download is reported with its own code, not as a missing Java', async () => {
+    const { svc } = make({ fetchRequirement: async () => { throw Object.assign(new Error('x'), { code: 'ENOTFOUND' }) } })
+    await expect(svc.requirement('1.20.4')).rejects.toMatchObject({ code: 'ENOTFOUND' })
   })
 
   it('a custom Java that was not chosen with the dialog is never run (review finding 1)', async () => {

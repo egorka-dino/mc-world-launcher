@@ -2,9 +2,10 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { FileManifestCache, HttpVersionManifestSource, parseVersionManifest } from '../../src/adapters/xmcl/versionManifest'
+import { FileManifestCache, HttpVersionManifestSource, createJavaRequirementFetcher, parseVersionManifest } from '../../src/adapters/xmcl/versionManifest'
 import { VersionServiceImpl } from '../../src/core/services/VersionService'
 import type { CachedManifest, ManifestCache } from '../../src/core/services/VersionService'
+import { createHash } from 'node:crypto'
 import { LauncherError } from '../../src/shared/errors'
 import type { RawVersionManifest } from '../../src/shared/versions'
 import { spyLogger } from '../helpers/testDeps'
@@ -159,5 +160,31 @@ describe('manifest parsing, source and file cache', () => {
     const { writeFileSync } = await import('node:fs')
     writeFileSync(join(dir, 'cache', 'version_manifest_v2.json'), '{oops')
     expect(await cache.read()).toBeUndefined()
+  })
+})
+
+describe('createJavaRequirementFetcher (review finding 10)', () => {
+  const sha = (b: string) => createHash('sha1').update(b).digest('hex')
+  const body = JSON.stringify({ id: '1.20.4', javaVersion: { component: 'java-runtime-gamma', majorVersion: 17 } })
+  const meta = (b: string) => async (id: string) => ({ id, url: `https://x.invalid/${id}.json`, sha1: sha(b), releaseTime: 't' })
+  const resp = (b: string, status = 200) => (async () => new Response(b, { status })) as unknown as typeof fetch
+
+  it('reads component and major from the verified version JSON and caches it', async () => {
+    let calls = 0
+    const f = createJavaRequirementFetcher(meta(body), (async () => { calls++; return new Response(body) }) as unknown as typeof fetch)
+    expect(await f('1.20.4')).toEqual({ component: 'java-runtime-gamma', major: 17 })
+    await f('1.20.4')
+    expect(calls).toBe(1)
+  })
+  it('refuses a JSON whose SHA-1 differs from the manifest', async () => {
+    const f = createJavaRequirementFetcher(meta('something else'), resp(body))
+    await expect(f('1.20.4')).rejects.toMatchObject({ code: 'CHECKSUM_MISMATCH' })
+  })
+  it('versions without javaVersion run on the legacy Java 8', async () => {
+    const old = JSON.stringify({ id: '1.12.2' })
+    expect(await createJavaRequirementFetcher(meta(old), resp(old))('1.12.2')).toEqual({ component: 'jre-legacy', major: 8 })
+  })
+  it('HTTP errors map to DOWNLOAD_FAILED', async () => {
+    await expect(createJavaRequirementFetcher(meta(body), resp('', 503))('1.20.4')).rejects.toMatchObject({ code: 'DOWNLOAD_FAILED' })
   })
 })

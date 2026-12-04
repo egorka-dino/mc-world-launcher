@@ -124,6 +124,23 @@ describe('DiagnosticsService', () => {
     expect(report).not.toMatch(/eyJ|accessToken [^<]/)
   })
 
+  it('a synthetic secret in every channel (launcher log message and data, game stdout/stderr, ring buffer, game file, report) never appears', async () => {
+    const { svc, logger, logsDir, launcherLog } = make()
+    const SECRET = 'SYNTH-SECRET-77c1'
+    logger.info(`starting accessToken="${SECRET}"`, { token: SECRET, nested: { cmd: `java --accessToken '${SECRET}'` }, note: `password: '${SECRET}'` })
+    logger.error(`failed {'refresh_token': '${SECRET}'}`)
+    svc.startGameLog('1.21.1')
+    svc.appendGameLine('stdout', `--accessToken "${SECRET}"`)
+    svc.appendGameLine('stderr', `access_token=${SECRET}&x=1`)
+    const report = await svc.collect(null)
+    const everything = [
+      readFileSync(launcherLog, 'utf8'), report, ...svc.recentLog('game', 50), ...svc.recentLog('launcher', 50),
+      ...readdirSync(logsDir).filter((f) => f.startsWith('game-')).map((f) => readFileSync(join(logsDir, f), 'utf8')),
+    ].join('\n')
+    expect(everything).not.toContain(SECRET)
+    expect(everything).toContain('<redacted>')
+  })
+
   it('collect() still works when the snapshot fails or the state is unknown', async () => {
     const { svc } = make()
     const bad = new DiagnosticsServiceImpl({ ...(svc as unknown as { d: ConstructorParameters<typeof DiagnosticsServiceImpl>[0] }).d, snapshot: async () => { throw new Error('probe failed') } })

@@ -10,6 +10,7 @@ import {
   settingsSchemaFor,
 } from '@shared/settings'
 import type { Settings, SettingsLimits, SettingsPatch } from '@shared/settings'
+import { DEFAULT_VERSION, SUPPORTED_VERSIONS } from '@shared/versions'
 import type { Clock, KeyValueStore, Logger, SystemInfo } from '../ports'
 import type { SettingsService } from './types'
 
@@ -63,7 +64,12 @@ export class SettingsServiceImpl implements SettingsService {
       const issue = parsedPatch.error.issues[0]
       throw new LauncherError('SETTINGS_INVALID', { params: describeIssue(issue?.path ?? [], issue?.message ?? 'invalid'), cause: parsedPatch.error })
     }
-    const merged = applySettingsPatch(this.current, parsedPatch.data)
+    let data = parsedPatch.data
+    // Hiding unverified versions while one is selected would leave the selector empty but Play still using it: go back to a verified one.
+    if (data.showUnverified === false && data.selectedVersion === undefined && !SUPPORTED_VERSIONS.includes(this.current.selectedVersion)) {
+      data = { ...data, selectedVersion: DEFAULT_VERSION }
+    }
+    const merged = applySettingsPatch(this.current, data)
     const result = settingsSchemaFor(this.limits_).safeParse(merged)
     if (!result.success) {
       const issue = result.error.issues[0]

@@ -33,6 +33,8 @@ export interface JavaServiceDeps {
   /** Absolute java path inside a managed runtime folder (adapters/xmcl/javaRuntime.ts `managedJavaPath`). */
   managedJavaPath: (runtimeDir: string) => string
   logger: Logger
+  /** Reads the Java requirement from the official version JSON (downloaded and checked against the manifest's sha1) for versions that are not installed and not in the known table. */
+  fetchRequirement?: (versionId: string) => Promise<JavaRequirement>
   /** True for a custom Java the player picked in the native dialog. Anything else is never executed. */
   isApprovedCustom: (path: string) => boolean
 }
@@ -44,7 +46,8 @@ export class JavaServiceImpl implements JavaService {
 
   async requirement(versionId: string): Promise<JavaRequirement> {
     const installed = await this.d.installer.javaRequirement(versionId, this.d.settings.get().gameDir).catch(() => null)
-    const req = installed ?? KNOWN_JAVA_REQUIREMENTS[versionId]
+    let req = installed ?? KNOWN_JAVA_REQUIREMENTS[versionId]
+    if (!req && this.d.fetchRequirement) req = await this.d.fetchRequirement(versionId)
     if (!req) throw new LauncherError('JAVA_NOT_FOUND', { details: `the Java requirement of ${versionId} is unknown until the version is installed` })
     return req
   }

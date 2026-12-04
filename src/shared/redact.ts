@@ -23,14 +23,14 @@ export function createRedactor(options: RedactOptions = {}): Redactor {
   const home = options.home && options.home.length > 1 ? options.home.replace(/[\\/]+$/, '') : undefined
   const homeRe = home ? new RegExp(escapeRegExp(home), 'g') : undefined
 
-  // JSON: "refresh_token":"abc", "user_code": "ABCD-EFGH" (string values only, escapes respected)
-  const jsonPair = new RegExp(`("${SECRET_KEY.slice(3, -1)}"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`, 'gi')
-  // `--accessToken x`, `--accessToken=x`, `--token x`
-  const cliArg = /(--(?:access-?token|token|refresh-?token|password|secret)(?:=|\s+))(?!<redacted>)("[^"]*"|\S+)/gi
+  // JSON-ish: "refresh_token":"abc", 'user_code': 'ABCD-EFGH' (double or single quotes, escapes respected)
+  const jsonPair = new RegExp(`((["'])${SECRET_KEY.slice(3, -1)}\\2\\s*:\\s*)(["'])(?:(?!\\3)[^\\\\]|\\\\.)*\\3`, 'gi')
+  // `--accessToken x`, `--accessToken=x`, `--token "x y"`, also inside a JSON-escaped string (`\"x y\"`)
+  const cliArg = /(--(?:access-?token|token|refresh-?token|password|secret)(?:=|\s+))(?!<redacted>)(\\?["'][^"']*?\\?["']|\S+)/gi
   const bearer = /\b(Authorization\s*[:=]\s*)?\b(Bearer|Basic)\s+(?!<redacted>)[A-Za-z0-9._~+/=-]{6,}/gi
   const jwt = /eyJ[\w-]+\.[\w-]+\.[\w-]+/g
-  // key=value / key: value, unquoted (query strings, env dumps, "user_code: ABCD-EFGH")
-  const pair = new RegExp(`\\b(${SECRET_KEY})(\\s*[=:]\\s*)(?!<redacted>|Bearer\\b|Basic\\b|"|\\s)([^\\s"&,;]+)`, 'gi')
+  // key=value / key: value in plain text, quoted or not (query strings, env dumps, `accessToken="x y"`, "user_code: ABCD-EFGH")
+  const pair = new RegExp(`\\b(${SECRET_KEY})(\\s*[=:]\\s*)(?!<redacted>|Bearer\\b|Basic\\b|\\s)(?:\\\\?(["'])[^"']*?\\\\?\\3|[^\\s"'&,;\\\\]+)`, 'gi')
 
   // Cheap pre-check: most lines contain nothing worth rewriting.
   const interesting = /eyJ|token|secret|password|passwd|authorization|refresh|user[_-]?code|device[_-]?code|auth[_-]?code|verification[_-]?code|bearer|basic|--/i
@@ -42,7 +42,7 @@ export function createRedactor(options: RedactOptions = {}): Redactor {
     out = out.replace(jwt, REDACTED)
     out = out.replace(bearer, (_m, prefix: string | undefined, scheme: string) => `${prefix ?? ''}${scheme} ${REDACTED}`)
     out = out.replace(cliArg, `$1${REDACTED}`)
-    out = out.replace(jsonPair, `$1"${REDACTED}"`)
+    out = out.replace(jsonPair, `$1$3${REDACTED}$3`)
     out = out.replace(pair, `$1$2${REDACTED}`)
     if (homeRe) out = out.replace(homeRe, '~')
     return out

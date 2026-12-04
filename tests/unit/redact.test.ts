@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createRedactor } from '../../src/shared/redact'
+import { summarizeLaunchCommand } from '../../src/adapters/xmcl/launcher'
 
 const HOME = '/Users/kid'
 const redact = createRedactor({ home: HOME })
@@ -69,5 +70,45 @@ describe('redact', () => {
   it('is idempotent', () => {
     const once = redact(`--accessToken abc ${JWT} Authorization: Bearer abcdefghijkl`)
     expect(redact(once)).toBe(once)
+  })
+})
+
+describe('redaction of text formats and the launch command (review finding 11)', () => {
+  const SECRET = 'SYNTH-SECRET-9f3a'
+  const formats = [
+    `accessToken="${SECRET}"`,
+    `accessToken='${SECRET}'`,
+    `access_token = "${SECRET} with spaces"`,
+    `password: '${SECRET}'`,
+    `{'refresh_token': '${SECRET}'}`,
+    `{"access_token":"${SECRET}"}`,
+    `--accessToken "${SECRET}"`,
+    `--accessToken '${SECRET} x'`,
+    `--accessToken ${SECRET}`,
+    `--accessToken=${SECRET}`,
+    `GET /x?client_secret=${SECRET}&a=1`,
+    `Authorization: Bearer ${SECRET}`,
+    `{"command":"java --accessToken \\"${SECRET} y\\" --uuid 1"}`,
+    `token: "${SECRET}"`,
+    `user_code: ${SECRET}`,
+  ]
+  it.each(formats)('no secret survives in %s', (input) => {
+    const out = redact(input)
+    expect(out).not.toContain(SECRET)
+    expect(out).not.toContain('with spaces')
+    expect(out).toContain('<redacted>')
+  })
+
+  it('the logged launch command is an allow-list: no classpath, no credentials-shaped arguments', () => {
+    const args = ['/rt/bin/java', '-Xdock:name=Minecraft', '-Xms1024M', '-Xmx4096M', '-XstartOnFirstThread', '-Djava.library.path=/g/natives', '-Dminecraft.launcher.brand=mc-world-launcher', '-cp', '/g/libraries/a.jar:/g/libraries/b.jar', '-Dlog4j.configurationFile=/g/x.xml', 'net.minecraft.client.main.Main', '--username', 'Steve', '--version', '1.21.1', '--gameDir', '/g', '--uuid', 'u-u-i-d', '--accessToken', SECRET, '--clientId', 'CID-123', '--xuid', 'XUID-9', '--userType', 'legacy']
+    const out = summarizeLaunchCommand(args)
+    for (const bad of [SECRET, 'CID-123', 'XUID-9', '/g/libraries/a.jar', 'natives']) expect(out).not.toContain(bad)
+    expect(out).toContain('/rt/bin/java')
+    expect(out).toContain('-Xmx4096M')
+    expect(out).toContain('net.minecraft.client.main.Main')
+    expect(out).toContain('--username Steve')
+    expect(out).toContain('--gameDir /g')
+    expect(out).toContain('--accessToken <omitted>')
+    expect(out).toContain('--clientId <omitted>')
   })
 })

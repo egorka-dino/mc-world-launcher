@@ -27,6 +27,21 @@ describe('SettingsService: custom Java must be approved (review finding 1)', () 
   })
 })
 
+describe('SettingsService: unverified versions (review finding 10)', () => {
+  it('hiding unverified versions while one is selected goes back to the verified version', () => {
+    const { svc } = make()
+    svc.update({ showUnverified: true })
+    svc.update({ selectedVersion: '1.20.4' })
+    expect(svc.update({ showUnverified: false })).toMatchObject({ showUnverified: false, selectedVersion: '1.21.1' })
+  })
+  it('keeps the selection when it is verified or when the patch chooses a version itself', () => {
+    const { svc } = make()
+    expect(svc.update({ showUnverified: false }).selectedVersion).toBe('1.21.1')
+    svc.update({ showUnverified: true })
+    expect(svc.update({ showUnverified: false, selectedVersion: '1.21.1' }).selectedVersion).toBe('1.21.1')
+  })
+})
+
 describe('SettingsService', () => {
   it('writes defaults on first start', () => {
     const { svc, store } = make()

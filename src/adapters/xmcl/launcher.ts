@@ -79,6 +79,28 @@ export function spawnGameProcess(command: string, args: string[], cwd?: string):
   return attachGameProcess(spawn(command, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }))
 }
 
+const SAFE_JVM = [/^-Xm[sx]\d+[KMGkmg]?$/, /^-XX:/, /^-XstartOnFirstThread$/, /^-Xdock:name=/, /^-Dminecraft\.launcher\./]
+const SAFE_GAME_ARGS = new Set(['--username', '--version', '--gameDir', '--assetsDir', '--assetIndex', '--uuid', '--userType', '--versionType'])
+
+/**
+ * What goes into the launcher log about a started game: an allow-list (Java, memory and GC flags, main class and the harmless game
+ * arguments). The full command line is never logged: it contains the classpath and credentials-shaped arguments
+ * (`--accessToken`, `--clientId`, `--xuid`), and redaction alone is a second line of defence, not the first.
+ */
+export function summarizeLaunchCommand(spawnargs: readonly string[]): string {
+  const firstGameArg = spawnargs.findIndex((a, i) => i > 0 && a.startsWith('--'))
+  const gameStart = firstGameArg === -1 ? spawnargs.length : firstGameArg
+  const mainClass = gameStart > 1 ? spawnargs[gameStart - 1] : undefined
+  const jvm = spawnargs.slice(1, Math.max(1, gameStart - 1)).filter((a) => SAFE_JVM.some((re) => re.test(a)))
+  const game: string[] = []
+  for (let i = gameStart; i < spawnargs.length; i++) {
+    const a = spawnargs[i]!
+    if (!a.startsWith('--')) continue
+    game.push(SAFE_GAME_ARGS.has(a) ? `${a} ${spawnargs[i + 1] ?? ''}` : `${a} <omitted>`)
+  }
+  return [spawnargs[0] ?? '', ...jvm, mainClass ?? '', ...game].filter(Boolean).join(' ')
+}
+
 export class XmclGameLauncher implements GameProcessLauncher {
   /** `redact` is applied to the command line before it is logged (it contains the access token). */
   constructor(private readonly deps: { logger: Logger; redact: (text: string) => string }) {}
@@ -90,7 +112,7 @@ export class XmclGameLauncher implements GameProcessLauncher {
     } catch (e) {
       throw new LauncherError('LAUNCH_FAILED', { cause: e, details: e instanceof Error ? e.message : String(e) })
     }
-    this.deps.logger.info('game process spawned', { pid: child.pid, command: this.deps.redact(child.spawnargs.join(' ')) })
+    this.deps.logger.info('game process spawned', { pid: child.pid, command: this.deps.redact(summarizeLaunchCommand(child.spawnargs)) })
     return attachGameProcess(child)
   }
 }
