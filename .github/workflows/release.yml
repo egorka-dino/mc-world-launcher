@@ -1,35 +1,59 @@
 name: Release
 
-# Builds the macOS artifacts for a version tag and attaches them to a DRAFT GitHub Release.
-# Unsigned unless the signing secrets exist (CSC_LINK, CSC_KEY_PASSWORD); notarized only when the Apple secrets
+# Builds the universal macOS app for a version tag (or a manual run) and attaches it to a DRAFT GitHub Release.
+# Ad-hoc signed unless the signing secrets exist (CSC_LINK, CSC_KEY_PASSWORD); notarized only when the Apple secrets
 # (APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID) exist as well.
+#
+# Assets (stable names, see docs/PLAN-v0.2.md §2):
+#   MC-World-Launcher-mac-universal.dmg, MC-World-Launcher-mac-universal.zip, latest-mac.yml, SHA256SUMS.txt
+#
+# workflow_dispatch defaults to a dry run: it builds and uploads the workflow artifact but creates no release.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and upload the workflow artifact only; create no release
+        type: boolean
+        default: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, x64]
-    # Both architectures are built on the arm64 runner: the app has no native modules, so cross-building is safe.
     runs-on: macos-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v4 # pnpm version comes from "packageManager" in package.json
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
+
+      - name: Check the version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" != "v$version" ]; then
+            echo "::error::tag $REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck && pnpm lint && pnpm test
 
       # Signing/notarization variables are exported only when the secret is non-empty: an empty value must not
-      # be mistaken for "signing configured".
+      # be mistaken for "signing configured". Without a certificate the whole bundle is ad-hoc signed by the
+      # electron-builder afterSign hook (build/adhoc-sign.cjs); otherwise a downloaded copy is reported as damaged.
       - name: Configure signing (optional)
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -54,30 +78,83 @@ jobs:
               echo "Signing enabled, notarization disabled (Apple secrets missing)"
             fi
           else
-            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
-            echo "Unsigned build (no signing secrets)"
+            {
+              echo "CSC_IDENTITY_AUTO_DISCOVERY=false"
+              echo "MCWL_ADHOC_SIGN=1"
+            } >> "$GITHUB_ENV"
+            echo "Ad-hoc signed build (no signing secrets)"
           fi
 
       - run: pnpm build
-      - run: pnpm exec electron-builder --mac --${{ matrix.arch }} --publish never
+      - run: pnpm exec electron-builder --mac --universal --publish never
+
+      - name: Check the build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          for f in MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip latest-mac.yml; do
+            test -f "$f" || { echo "::error::missing $f"; exit 1; }
+          done
+          # every file named in latest-mac.yml must exist next to it
+          names=$(sed -nE 's/^[[:space:]]*(- )?(url|path):[[:space:]]*(.+)$/\3/p' latest-mac.yml | sort -u)
+          [ -n "$names" ] || { echo "::error::latest-mac.yml names no files"; exit 1; }
+          for n in $names; do test -f "$n" || { echo "::error::latest-mac.yml names $n, which does not exist"; exit 1; }; done
+          grep -qx "version: $VERSION" latest-mac.yml || { echo "::error::latest-mac.yml version is not $VERSION"; exit 1; }
+
+          # the app inside the dmg: signature valid, both architectures, right version
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" MC-World-Launcher-mac-universal.dmg
+          trap 'hdiutil detach "$mnt" -force >/dev/null || true' EXIT
+          app="$mnt/MC World Launcher.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          archs=$(lipo -archs "$app/Contents/MacOS/MC World Launcher")
+          echo "architectures: $archs"
+          case " $archs " in *" arm64 "*) ;; *) echo "::error::arm64 missing"; exit 1 ;; esac
+          case " $archs " in *" x86_64 "*) ;; *) echo "::error::x86_64 missing"; exit 1 ;; esac
+          short=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          [ "$short" = "$VERSION" ] || { echo "::error::CFBundleShortVersionString $short is not $VERSION"; exit 1; }
+          scheme=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Contents/Info.plist")
+          [ "$scheme" = "mcworld-launcher" ] || { echo "::error::URL scheme $scheme is not mcworld-launcher"; exit 1; }
+
+          shasum -a 256 MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - uses: actions/upload-artifact@v4
         with:
-          name: mac-${{ matrix.arch }}
+          name: mac-universal
           path: |
-            dist/*.dmg
-            dist/*.zip
+            dist/MC-World-Launcher-mac-universal.dmg
+            dist/MC-World-Launcher-mac-universal.zip
+            dist/latest-mac.yml
+            dist/SHA256SUMS.txt
           if-no-files-found: error
 
-  draft-release:
+  # Skipped for a dry run. Only this job can write to the repository.
+  release:
     needs: build
+    if: github.event_name == 'push' || inputs.dry_run == false
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
-          merge-multiple: true
-      - name: Create draft release
+          name: mac-universal
+          path: assets
+      - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "MC World Launcher $GITHUB_REF_NAME" artifacts/*
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --draft \
+            --title "MC World Launcher $TAG" \
+            --generate-notes \
+            assets/MC-World-Launcher-mac-universal.dmg \
+            assets/MC-World-Launcher-mac-universal.zip \
+            assets/latest-mac.yml \
+            assets/SHA256SUMS.txt
