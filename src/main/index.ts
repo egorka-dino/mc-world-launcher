@@ -61,8 +61,41 @@ function buildContainer(): Container {
   })
 }
 
+/** E2E only: type names into the real name field, capture the window page and measure that nothing moves. */
+async function uiCheck(dir: string): Promise<void> {
+  mkdirSync(dir, { recursive: true })
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  await sleep(2500)
+  const w = mainWindow
+  if (!w) return
+  const measure = (): Promise<string> =>
+    w.webContents.executeJavaScript(`JSON.stringify((() => {
+      const r = (el) => { const b = el?.getBoundingClientRect(); return b && { top: Math.round(b.top), height: Math.round(b.height), left: Math.round(b.left) } }
+      const input = document.querySelector('input')
+      return { header: r(document.querySelector('header')), brand: r(document.querySelector('header img')), input: r(input), hint: r(document.querySelector('[id$="-hint"]')), select: r(document.querySelector('button[aria-haspopup], select, [role=combobox]')), play: r(document.querySelector('.ui-button-play')) }
+    })())`)
+  const type = (text: string): Promise<unknown> =>
+    w.webContents.executeJavaScript(`(() => {
+      const el = document.querySelector('input'); el.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(text)})
+      el.dispatchEvent(new Event('input', { bubbles: true })); el.blur()
+    })()`)
+  const lines: string[] = []
+  let i = 0
+  for (const [label, text] of [['empty', ''], ['invalid-a', 'a'], ['valid-Steve', 'Steve'], ['invalid-long-chars', 'Ab#$'], ['valid-Alex_99', 'Alex_99'], ['empty-again', '']] as const) {
+    await type(text)
+    await sleep(500)
+    writeFileSync(join(dir, `${String(i++).padStart(2, '0')}-name-${label}.png`), (await w.webContents.capturePage()).toPNG())
+    lines.push(`${label}\t${await measure()}`)
+  }
+  const pos = process.platform === 'darwin' ? w.getWindowButtonPosition() : null
+  lines.push(`trafficLights\t${JSON.stringify(pos)}`)
+  writeFileSync(join(dir, 'layout.tsv'), lines.join('\n') + '\n')
+}
+
 /** Local update test builds only (`--mode e2e`): auto-apply and window-only captures; inert in releases (the overrides it reads are always empty there). */
 function wireE2e(service: UpdateService): void {
+  if (e2e.uiShotDir) void uiCheck(e2e.uiShotDir)
   if (!e2e.autoApply && !e2e.shotDir) return
   const dir = e2e.shotDir
   if (dir) mkdirSync(dir, { recursive: true })

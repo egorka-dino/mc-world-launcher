@@ -119,7 +119,7 @@ it('preserves invalid nickname text and opens the dialog on one Enter press', as
   await user.type(input, 'ab')
   await user.tab()
   expect(input.value).toBe('ab')
-  expect(screen.getByText('От 3 до 16 символов: латинские буквы, цифры и _')).toBeTruthy()
+  expect(screen.getByText('Нужно 3–16 символов: A–Z, 0–9, _')).toBeTruthy()
   screen.getByRole('button', { name: 'Играть' }).focus()
   await user.keyboard('{Enter}')
   expect(onNeedNickname).toHaveBeenCalledExactlyOnceWith('ab')
@@ -139,10 +139,22 @@ function playScreen(over: Record<string, unknown>) {
   )
 }
 
-it('an empty nickname shows the rule as a hint, not the offline line (DESIGN §5.1)', () => {
+it('an empty nickname shows no hint under the field (the line stays reserved)', () => {
   playScreen({})
-  expect(screen.getByText('От 3 до 16 символов: латинские буквы, цифры и _')).toBeTruthy()
+  expect(screen.queryByText(/От 3 до 16 символов/)).toBeNull()
   expect(screen.queryByText('Без входа в аккаунт')).toBeNull()
+  expect(document.querySelector('[id$="-hint"]')?.className).toContain('h-[18px]')
+})
+
+it('an invalid name shows a one-line error in the same reserved line', async () => {
+  playScreen({})
+  const input = screen.getByRole('textbox')
+  await userEvent.type(input, 'a')
+  await userEvent.tab()
+  expect(screen.getByText('Нужно 3–16 символов: A–Z, 0–9, _')).toBeTruthy()
+  const line = document.querySelector('[id$="-hint"]')!
+  expect(line.className).toContain('h-[18px]')
+  expect(line.className).toContain('whitespace-nowrap')
 })
 
 it('a saved nickname shows the offline line', () => {

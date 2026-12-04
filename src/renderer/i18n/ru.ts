@@ -9,6 +9,7 @@ export const ru = {
   'profile.label': 'Имя игрока',
   'profile.placeholder': 'Например, Steve',
   'profile.error': 'От 3 до 16 символов: латинские буквы, цифры и _',
+  'profile.short': 'Нужно 3–16 символов: A–Z, 0–9, _',
   'session.offline': 'Без входа в аккаунт',
   'session.offlineHint': 'Подходит для одиночной игры и серверов без проверки лицензии.',
   'version.label': 'Версия',

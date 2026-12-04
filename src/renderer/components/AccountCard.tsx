@@ -36,14 +36,14 @@ export function AccountCard({
         onChange={(event) => onChange(event.target.value)}
         onBlur={onBlur}
       />
+      {/* One fixed line, always reserved: typing a valid or invalid name never moves the layout. */}
       <div
         id={hint}
-        className={`min-h-4.5 text-[13px] leading-[1.35] ${invalid ? 'text-danger-text' : 'text-text-soft'}`}
+        className={`h-[18px] overflow-hidden text-[13px] leading-[18px] whitespace-nowrap ${invalid ? 'text-danger-text' : 'text-text-soft'}`}
       >
-        {invalid || draft === '' ? (
-          // An empty name gets the rule as a calm hint (DESIGN §5.1), not the offline line and not an error colour.
-          t('profile.error')
-        ) : (
+        {invalid ? (
+          t('profile.short')
+        ) : draft === '' ? null : (
           <span className="flex items-center gap-1.5">
             <User size={14} className="text-accent" aria-hidden />
             {t('session.offline')}

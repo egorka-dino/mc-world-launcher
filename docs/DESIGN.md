@@ -359,6 +359,7 @@ As built (v0.2): the dismiss state of the ready banner lives in `App.tsx` (it su
 | `top.settings` | Настройки | Settings |
 | `profile.label` | Имя игрока | Player name |
 | `profile.placeholder` | Например, Steve | For example, Steve |
+| `profile.short` | Нужно 3–16 символов: A–Z, 0–9, _ | Needs 3–16 characters: A–Z, 0–9, _ |
 | `profile.error` | От 3 до 16 символов: латинские буквы, цифры и _ | 3–16 characters: Latin letters, digits and _ |
 | `session.offline` | Без входа в аккаунт | No account sign-in |
 | `session.offlineHint` | Подходит для одиночной игры и серверов без проверки лицензии. | Works for single player and servers that do not check licenses. |
@@ -524,3 +525,4 @@ Notes for unsupported platforms (short, friendly, «ты»):
 
 Detection traps handled: iPad Safari reports a Mac user agent, so `Macintosh` with `maxTouchPoints > 1` counts as iPad; browsers do not reveal Apple Silicon vs Intel, so there is one universal dmg and no chip question. The status line is `role="status"`; the page never navigates away by itself. The `/launcher` page shows the download for Mac to everyone (a parent may read it on a phone), with the platform note on top for unsupported visitors.
 
+As built (v0.2, owner feedback): the line under the name field is one fixed 18 px line that is always reserved. An empty field shows nothing there (the long rule is no longer a hint), an invalid name shows `profile.short` in `danger-text`, a valid one the offline line; the layout does not move between these. The macOS traffic lights sit at `trafficLightPosition { x: 16, y: 22 }` so their centre is on the centre line of the 56 px top bar, shared with the icon and the title.

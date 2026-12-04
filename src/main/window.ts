@@ -25,6 +25,8 @@ export function mainWindowOptions(preloadPath: string, bounds?: { width: number;
     show: false,
     title: 'MC World Launcher',
     titleBarStyle: 'hiddenInset',
+    // Centre of the three buttons on the centre line of the 56 px top bar (icon and title share it).
+    trafficLightPosition: { x: 16, y: 22 },
     backgroundColor: '#1a1d22',
     webPreferences: {
       preload: preloadPath,
