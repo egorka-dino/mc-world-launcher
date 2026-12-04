@@ -116,7 +116,7 @@ describe('real process: the game survives a launcher restart (integration)', () 
     const first = mk()
     const handle = await first.start({ versionId: 'v', java: { ...java, path: process.execPath }, session })
     try {
-      await vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 8000, interval: 50 })
+      await vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 17_000, interval: 50 })
       expect(new FileRunningGameRegistry(file).load()?.processStart).toBeTruthy()
 
       const restarted = mk()
@@ -132,5 +132,5 @@ describe('real process: the game survives a launcher restart (integration)', () 
     } finally {
       await first.stop()
     }
-  }, 20_000)
+  }, 50_000)
 })

@@ -36,5 +36,5 @@ describe('java probe against fake executables', () => {
   it('scan() on this machine never throws and returns only valid probes', async () => {
     const found = await new XmclJavaRuntime().scan()
     for (const f of found) expect(f.major).toBeGreaterThan(0)
-  })
+  }, 25_000)
 })

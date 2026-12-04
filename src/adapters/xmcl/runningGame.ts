@@ -50,7 +50,8 @@ const inspectWindowsProcess: ProcessInspector = (pid) =>
       '  @{ started = $proc.CreationDate.ToUniversalTime().Ticks.ToString(); command = $proc.CommandLine } | ConvertTo-Json -Compress',
       '}',
     ].join('\n')
-    execFile(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 5000, windowsHide: true }, (err, stdout) => {
+    // A cold PowerShell/CIM start can take several seconds on a busy machine.
+    execFile(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15_000, windowsHide: true }, (err, stdout) => {
       if (err || !stdout.trim()) return resolve(null)
       try {
         const info = JSON.parse(stdout) as { started?: unknown; command?: unknown }
