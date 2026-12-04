@@ -59,7 +59,7 @@ describe('production bundle', () => {
   it('main embeds the update public key and never a private key', () => {
     const text = jsFiles(join(out, 'main')).map((f) => readFileSync(f, 'utf8')).join('\n')
     expect(text).toMatch(/MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=/) // ed25519 SubjectPublicKeyInfo, base64
-    expect(text).not.toMatch(/PRIVATE KEY|MCWL_UPDATE_SIGNING_KEY/)
+    expect(text).not.toMatch(/MC4CAQAwBQYDK2VwBCIEI|MCWL_UPDATE_SIGNING_KEY/)
   })
 
   it('the renderer bundle contains no fake bridge', () => {
