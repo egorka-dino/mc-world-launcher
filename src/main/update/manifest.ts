@@ -1,7 +1,7 @@
 import { createPublicKey, verify } from 'node:crypto'
 import { posix } from 'node:path'
 import { z } from 'zod'
-import { UPDATE_PUBLIC_KEY } from '@shared/updateKey'
+import { UPDATE_PUBLIC_KEYS } from '@shared/updateKey'
 import type { Feed, FeedFile } from './feed'
 import { readLimited, safeFetch } from './net'
 
@@ -28,16 +28,18 @@ const manifestSchema = z.object({
 })
 export type Manifest = z.infer<typeof manifestSchema>
 
-/** Verify the signature first, then parse. Throws `ManifestError` for a bad signature, a bad key or bad content. */
-export function verifyManifest(bytes: Uint8Array, signatureBase64: string, publicKeyBase64: string = UPDATE_PUBLIC_KEY): Manifest {
+/** Verify the signature first (against any accepted key), then parse. Throws `ManifestError` for a bad signature, a bad key or bad content. */
+export function verifyManifest(bytes: Uint8Array, signatureBase64: string, publicKeys: string | readonly string[] = UPDATE_PUBLIC_KEYS): Manifest {
   const sig = Buffer.from(signatureBase64.trim(), 'base64')
-  let ok: boolean
-  try {
-    const key = createPublicKey({ key: Buffer.from(publicKeyBase64, 'base64'), format: 'der', type: 'spki' })
-    ok = sig.length === 64 && verify(null, bytes, key, sig)
-  } catch {
-    ok = false
+  const verifies = (publicKeyBase64: string): boolean => {
+    try {
+      const key = createPublicKey({ key: Buffer.from(publicKeyBase64, 'base64'), format: 'der', type: 'spki' })
+      return sig.length === 64 && verify(null, bytes, key, sig)
+    } catch {
+      return false
+    }
   }
+  const ok = (typeof publicKeys === 'string' ? [publicKeys] : publicKeys).some(verifies)
   if (!ok) throw new ManifestError('the update manifest signature is invalid')
   let raw: unknown
   try {

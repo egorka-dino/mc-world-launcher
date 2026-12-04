@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { checkAgainstFeed, fetchSignedManifest, verifyManifest, ManifestError } from '../../src/main/update/manifest'
 import { readLimited, safeFetch } from '../../src/main/update/net'
-import { UPDATE_PUBLIC_KEY } from '../../src/shared/updateKey'
+import { UPDATE_PUBLIC_KEY, UPDATE_PUBLIC_KEYS } from '../../src/shared/updateKey'
 import { buildManifest, signText, verifyText } from '../../scripts/sign-update-manifest.mjs'
 
 const pair = () => {
@@ -19,6 +19,7 @@ describe('the embedded public key', () => {
   it('is the key in build/update-public-key.pem (what the release script verifies against)', () => {
     const pem = readFileSync(resolve('build/update-public-key.pem'), 'utf8')
     expect(pem.replace(/-----[A-Z ]+-----|\s/g, '')).toBe(UPDATE_PUBLIC_KEY)
+    expect(UPDATE_PUBLIC_KEYS[0]).toBe(UPDATE_PUBLIC_KEY)
   })
 })
 
@@ -34,6 +35,12 @@ describe('verifyManifest', () => {
     ['empty', () => ''],
   ])('rejects a signature from %s', (_n, sig) => {
     expect(() => verifyManifest(Buffer.from(text), sig(), k.pub)).toThrow(ManifestError)
+  })
+  it('during a rotation either of the accepted keys verifies', () => {
+    const next = pair()
+    expect(verifyManifest(Buffer.from(text), signText(text, next.priv), [k.pub, next.pub]).version).toBe('0.2.1')
+    expect(verifyManifest(Buffer.from(text), signText(text, k.priv), [k.pub, next.pub]).version).toBe('0.2.1')
+    expect(() => verifyManifest(Buffer.from(text), signText(text, pair().priv), [k.pub, next.pub])).toThrow(ManifestError)
   })
   it('rejects a bad public key and a signed manifest with unexpected content', () => {
     expect(() => verifyManifest(Buffer.from(text), signText(text, k.priv), 'not a key')).toThrow(ManifestError)

@@ -5,3 +5,8 @@
  * Rotation: docs/RELEASE-SECURITY.md.
  */
 export const UPDATE_PUBLIC_KEY = 'MCowBQYDK2VwAyEABIG1iaeNUc5jGfTbOVM7liDtEYGCqnj3TigJcfqi3Lw='
+/**
+ * Keys the launcher accepts. Normally just the current one; during a key rotation a release carries the old and the new key
+ * (RELEASE-SECURITY.md), so launchers that update to it can verify the release signed with the next key.
+ */
+export const UPDATE_PUBLIC_KEYS: readonly string[] = [UPDATE_PUBLIC_KEY]
