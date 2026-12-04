@@ -3,6 +3,8 @@ import type { ErrorCode, ErrorParams, PublicError } from '@shared/errors'
 import type { Unsubscribe } from '@shared/ipc'
 import { INITIAL_GAME_STATE } from '@shared/lifecycle'
 import type { GameEvent, GameState, InstallProgress, InstallStatus, RetryAction } from '@shared/lifecycle'
+import { DEFAULT_MINECRAFT_PORT } from '@shared/servers'
+import type { JoinTarget, LauncherServer } from '@shared/servers'
 import type { Clock, GameProcessHandle, Logger } from './ports'
 import { reduce } from './lifecycle'
 import type {
@@ -38,6 +40,14 @@ export interface GameControllerDeps {
   recover?: (() => Promise<{ handle: GameProcessHandle; record: { pid: number; startedAt: number } } | null>) | undefined
   /** Redacts technical details of errors before they reach the UI. */
   redact?: ((text: string) => string) | undefined
+  /** MC-World servers (item #61): look one up for quick play, and write the list into the game folder's servers.dat. */
+  servers?: ServerJoin | undefined
+}
+
+export interface ServerJoin {
+  find(id: string): LauncherServer | undefined
+  /** servers.dat of the current game folder. A failure is logged and never stops the launch. */
+  syncGameDir(): Promise<void>
 }
 
 /**
@@ -53,6 +63,8 @@ export class GameControllerImpl implements GameController {
   private looping = false
   private fakeError: ErrorCode | undefined
   private watched: { version: string; gameDir: string; java: string }
+  /** Server of the last play request; kept for "Повторить"/"Играть" after an error, replaced by every new request. */
+  private join: JoinTarget | undefined
 
   constructor(private readonly d: GameControllerDeps) {
     this.fakeError = d.fakeError
@@ -94,14 +106,26 @@ export class GameControllerImpl implements GameController {
   }
 
   async primary(): Promise<void> {
-    if (this.fakeError && !this.isBusy()) {
+    this.play(undefined)
+  }
+
+  async playOnServer(serverId: string): Promise<void> {
+    const server = this.d.servers?.find(serverId)
+    if (!server) throw new LauncherError('INVALID_INPUT', { details: `unknown server ${serverId}` })
+    this.play({ host: server.address, port: server.port ?? DEFAULT_MINECRAFT_PORT })
+  }
+
+  private play(target: JoinTarget | undefined): void {
+    if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
+    this.join = target
+    if (this.fakeError) {
       const code = this.fakeError
       this.fakeError = undefined
       this.dispatch({ type: 'FAIL', error: publicError(code, FAKE_ERROR_PARAMS[code]), retry: 'play' })
       return
     }
     // Ask for the name before downloading a gigabyte: without a nickname there is nothing to play as.
-    if (!this.isBusy() && this.d.session.get().nickname === null) {
+    if (this.d.session.get().nickname === null) {
       this.dispatch({ type: 'FAIL', error: publicError('NICKNAME_REQUIRED'), retry: 'play' })
       return
     }
@@ -247,8 +271,11 @@ export class GameControllerImpl implements GameController {
       // The state may be minutes old (files moved or deleted since the last check): verify right before starting.
       if ((await this.d.installation.status(id)) !== 'installed') throw new LauncherError('INSTALL_INCOMPLETE')
       const java = await this.d.java.ensure(id, () => undefined, new AbortController().signal)
+      if (this.d.servers) await this.d.servers.syncGameDir().catch((e: unknown) => this.d.logger.warn('could not update servers.dat', { error: e instanceof Error ? e.message : String(e) }))
       this.d.diagnostics.startGameLog(id)
-      const handle = await this.d.launch.start({ versionId: id, java, session })
+      const server = this.join
+      const handle = await this.d.launch.start({ versionId: id, java, session, server })
+      if (server) this.d.logger.info('joining a server on start', { server: `${server.host}:${server.port}` })
       this.dispatch({ type: 'STARTED', pid: handle.pid, startedAt: this.d.clock.now() })
       // Registered after STARTED: both handles buffer, so nothing that happened in between is lost.
       handle.onOutput((stream, line) => this.d.diagnostics.appendGameLine(stream, line))

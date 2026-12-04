@@ -1,4 +1,5 @@
 import { UPDATE_FEED_URL } from '@shared/release'
+import { SERVERS_URL } from '@shared/servers'
 
 /**
  * Compile-time switch, set only by `electron-vite build --mode e2e` (the local update test, docs/ARCHITECTURE.md). In every
@@ -10,6 +11,12 @@ declare const __MCWL_E2E__: boolean
 export function resolveFeedUrl(env: NodeJS.ProcessEnv): string {
   if (typeof __MCWL_E2E__ !== 'undefined' && __MCWL_E2E__) return env['MCWL_UPDATE_FEED_URL'] || UPDATE_FEED_URL
   return UPDATE_FEED_URL
+}
+
+/** The MC-World server list. Same compile-time switch: only a local test build can point it at a mock list. */
+export function resolveServersUrl(env: NodeJS.ProcessEnv): string {
+  if (typeof __MCWL_E2E__ !== 'undefined' && __MCWL_E2E__) return env['MCWL_SERVERS_URL'] || SERVERS_URL
+  return SERVERS_URL
 }
 
 /**

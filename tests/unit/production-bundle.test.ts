@@ -20,6 +20,7 @@ const jsFiles = (dir: string): string[] =>
 
 const E2E_ENV = {
   MCWL_UPDATE_FEED_URL: 'http://127.0.0.1:1/feed',
+  MCWL_SERVERS_URL: 'http://127.0.0.1:1/servers',
   MCWL_E2E_USER_DATA: '/tmp/mcwl-e2e',
   MCWL_E2E_DEBUG_PORT: '9229',
   MCWL_E2E_AUTO_APPLY: '1',
@@ -49,13 +50,14 @@ describe('production bundle', () => {
       expect(text, f).not.toContain('MCWL_FAKE_ERROR')
       expect(text, f).not.toMatch(/dev-offline|MCWL_DEV_OFFLINE/)
       // The feed override and the update-test hooks exist only in `--mode e2e` builds.
-      expect(text, f).not.toMatch(/MCWL_UPDATE_FEED_URL|MCWL_E2E_|__MCWL_E2E__/)
+      expect(text, f).not.toMatch(/MCWL_UPDATE_FEED_URL|MCWL_SERVERS_URL|MCWL_E2E_|__MCWL_E2E__/)
     }
   })
 
   it('the feed resolves to GitHub only and e2e overrides are empty, whatever the environment says', async () => {
     const text = jsFiles(join(out, 'main')).map((f) => readFileSync(f, 'utf8')).join('\n')
     expect(text).toContain('https://github.com/egorka-dino/mc-world-launcher/releases/latest/download')
+    expect(text).toContain('https://mc-world.egorka.fun/api/launcher/servers')
     for (const value of Object.values(E2E_ENV)) if (/^(\/|http)/.test(value)) expect(text).not.toContain(value)
   })
 

@@ -333,6 +333,22 @@ Settings, row **Лаунчер** (replaces the plain version line): `MC World La
 
 As built (v0.2): the dismiss state of the ready banner lives in `App.tsx` (it survives going to Settings and back, and resets on the next start); the `manual` state also appears in the Settings row as the text `update.manualTitle` with a «Скачать» button; the download button opens the page with `window.open`, which the main process allows only for `mc-world.egorka.fun` over https. `pnpm dev:ui` has a second selector, «Состояние обновления», and accepts `?update=<state>`.
 
+### 5.10 Servers (item #61)
+
+A panel «Серверы MC World» over the right side of the hero (the title stays on the left over the sky): `panel` fill at 96 %, 1 px `border`, radius 8, popover shadow, `top: 16px`, width `min(420px, 100% − 2·gutter − 300px)`, at most the hero height minus 32 px with its own vertical scroll. Header: title (Jost 18/600) and an icon button «Обновить список серверов» (RotateCw, spins while loading).
+
+| State | Content |
+| --- | --- |
+| first load | status `busy` «Загружаем серверы…» |
+| failed, nothing saved | «Не получилось загрузить серверы. Проверь интернет.» + «Повторить» |
+| saved list, site unreachable | one line in `accent-2`: «Нет связи с сайтом. Показываем сохранённый список.», then the list |
+| empty list | «Сейчас серверов нет. Загляни позже!» |
+| list | one row per server, divided by 1 px `border` lines (no cards) |
+
+Row: name (Jost 16/600, truncated with a `title`), status (`Status`: `online` «Работает» ok, `starting` «Просыпается» busy, `offline` «Сервер спит» idle, `unknown` «Не знаем, работает ли» idle), players «3 из 20 игроков» only when online. When the server's Minecraft version (read out of texts like `26.3 (0.20.1)`) differs from the selected version: `accent-2` 13 px «Сервер на версии 1.21.1, а у тебя 26.3. Может не пустить.» plus a link «Выбрать 1.21.1» when that version is in the version list. Right: default button «Играть на сервере» (Play icon; accessible name «Играть на сервере {name}»).
+
+Sleeping servers wake up when someone joins (Exaroton autostart), so the button stays enabled for every status. When any server is `offline` or `starting`, one note under the header explains it once for the list (not on every row): «Спящий сервер просыпается, когда ты на него заходишь. Это займёт около минуты. Если игра напишет, что сервер запускается, подожди и зайди ещё раз.»; those rows' buttons point to it with `aria-describedby`. All join buttons are disabled while the game is checking, installing, launching, running or stopping. Without a valid nickname the nickname dialog opens and, after saving, joins that server.
+
 ### 5.7 Window close
 
 - During `installing`: confirm dialog "Остановить скачивание? Скачанные файлы сохранятся, продолжим в следующий раз." [Продолжить скачивание] [Закрыть]. Default focus: continue.

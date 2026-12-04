@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo, IpcResult, LauncherBridge, Unsubscribe } from '@shared/ipc'
 import type { GameState, InstallStatus } from '@shared/lifecycle'
+import type { ServerListState } from '@shared/servers'
 import type { SessionSummary } from '@shared/session'
 import type { Settings, SettingsPatch } from '@shared/settings'
 import type { UpdateState } from '@shared/update'
@@ -104,4 +105,30 @@ export function useAppInfo(bridge: LauncherBridge) {
 export function useUpdateState(bridge: LauncherBridge) {
   const { value } = useBridgeValue<UpdateState>(bridge.update.state, bridge.on.updateState)
   return value
+}
+
+/** A list older than this is fetched again when the window comes back to the front. */
+const SERVERS_STALE_MS = 60_000
+
+export function useServers(bridge: LauncherBridge) {
+  const { value, setValue } = useBridgeValue<ServerListState>(bridge.servers.state, bridge.on.serversState)
+  const lastAttempt = useRef(0)
+  const refresh = useCallback(async () => {
+    lastAttempt.current = Date.now()
+    const result = await invoke(bridge.servers.refresh)
+    if (result.ok) setValue(result.value)
+  }, [bridge, setValue])
+  const fetchedAt = value?.fetchedAt ?? null
+  const source = value?.source ?? null
+  useEffect(() => {
+    function onFocus() {
+      // A saved copy (source 'cache') is old by definition: try the site again.
+      if (source === 'network' && fetchedAt !== null && Date.now() - fetchedAt < SERVERS_STALE_MS) return
+      if (Date.now() - lastAttempt.current < SERVERS_STALE_MS / 2) return
+      void refresh()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [fetchedAt, source, refresh])
+  return { servers: value, refreshServers: refresh }
 }

@@ -3,6 +3,8 @@ import type { ErrorCode } from '@shared/errors'
 import { ipcPayloadSchemas } from '@shared/ipc'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { GameEvent, GameState } from '@shared/lifecycle'
+import { EMPTY_SERVER_LIST_STATE } from '@shared/servers'
+import type { ServerListState } from '@shared/servers'
 import type { SessionSummary } from '@shared/session'
 import { applySettingsPatch, defaultSettings, settingsLimits, settingsSchemaFor } from '@shared/settings'
 import type { UpdateState } from '@shared/update'
@@ -55,6 +57,19 @@ const sampleGameLog = (nickname: string | null) => [
   '[INFO] Render thread: Sound engine started',
   '[stderr] Sample diagnostic line',
 ]
+const sampleServers: ServerListState['servers'] = [
+  { id: 'survival', name: 'MC World: Выживание', address: 'play.mc-world.example', port: null, version: '26.3', status: 'online', players: { online: 3, max: 20 } },
+  { id: 'creative', name: 'Креатив с друзьями', address: 'creative.mc-world.example', port: 25570, version: '1.21.1', status: 'starting', players: null },
+  { id: 'minigames', name: 'Мини-игры', address: 'mini.mc-world.example', port: null, version: '26.3', status: 'offline', players: null },
+]
+const serverScenarios: Record<string, ServerListState> = {
+  list: { servers: sampleServers, source: 'network', fetchedAt: Date.now(), loading: false, failed: false },
+  loading: { ...EMPTY_SERVER_LIST_STATE, loading: true },
+  failed: { ...EMPTY_SERVER_LIST_STATE, failed: true },
+  stale: { servers: sampleServers, source: 'cache', fetchedAt: Date.now() - 86_400_000, loading: false, failed: true },
+  empty: { servers: [], source: 'network', fetchedAt: Date.now(), loading: false, failed: false },
+}
+
 const launcherLog = [
   '[INFO] MC World Launcher 0.1.0',
   '[INFO] Версия Minecraft 1.21.1',
@@ -76,6 +91,12 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
   const logs = events<string[]>()
   const updates = events<UpdateState>()
   let update: UpdateState = { kind: 'idle' }
+  let serverState: ServerListState = serverScenarios['list']!
+  const serverEvents = events<ServerListState>()
+  function setServers(next: ServerListState) {
+    serverState = next
+    serverEvents.emit(next)
+  }
   function setUpdate(next: UpdateState) {
     update = next
     updates.emit(next)
@@ -251,6 +272,19 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
       },
       stop: async () => dispatch({ type: 'STOP' }),
       retry: async () => dispatch({ type: 'RETRY' }),
+      playServer: async (serverId) => {
+        if (!serverState.servers.some((server) => server.id === serverId)) return fail('INVALID_INPUT')
+        return primary()
+      },
+    },
+    servers: {
+      state: async () => ok(serverState),
+      refresh: async () => {
+        setServers({ ...serverState, loading: true })
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        setServers({ ...serverState, loading: false })
+        return ok(serverState)
+      },
     },
     java: {
       detect: async () => ok(missingJava ? [] : [java]),
@@ -286,6 +320,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
       sessionChanged: sessions.subscribe,
       gameLog: logs.subscribe,
       updateState: updates.subscribe,
+      serversState: serverEvents.subscribe,
     },
   }
 
@@ -360,7 +395,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     }
   }
 
-  return { bridge, scenario, toggleNickname, setUpdate }
+  return { bridge, scenario, toggleNickname, setUpdate, setServers }
 }
 
 export function startPreview(refreshVersions: () => void) {
@@ -447,11 +482,30 @@ export function startPreview(refreshVersions: () => void) {
   updateSelect.value = initialUpdate in updateStates ? initialUpdate : 'idle'
   fake.setUpdate(updateStates[updateSelect.value] ?? { kind: 'idle' })
   updateSelect.onchange = () => fake.setUpdate(updateStates[updateSelect.value] ?? { kind: 'idle' })
+  const serversSelect = document.createElement('select')
+  serversSelect.className = 'm-1 block bg-code-bg p-2'
+  serversSelect.setAttribute('aria-label', 'Серверы')
+  for (const [value, label] of [
+    ['list', 'Серверы: список'],
+    ['loading', 'Серверы: загружаем'],
+    ['failed', 'Серверы: не загрузились'],
+    ['stale', 'Серверы: сохранённый список'],
+    ['empty', 'Серверы: пусто'],
+  ] as const) {
+    const option = document.createElement('option')
+    option.value = value
+    option.textContent = label
+    serversSelect.append(option)
+  }
+  const initialServers = query.get('servers') ?? 'list'
+  serversSelect.value = initialServers in serverScenarios ? initialServers : 'list'
+  fake.setServers(serverScenarios[serversSelect.value] ?? serverScenarios['list']!)
+  serversSelect.onchange = () => fake.setServers(serverScenarios[serversSelect.value] ?? serverScenarios['list']!)
   const nickname = document.createElement('button')
   nickname.textContent = 'Сбросить / вернуть ник'
   nickname.className = 'ui-button m-1'
   nickname.onclick = fake.toggleNickname
-  panel.append(summary, select, updateSelect, nickname)
+  panel.append(summary, select, updateSelect, serversSelect, nickname)
   document.body.append(panel)
   panel.hidden = query.has('capture')
   return { bridge: fake.bridge, dispose: () => panel.remove() }

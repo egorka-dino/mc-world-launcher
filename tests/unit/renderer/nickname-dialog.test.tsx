@@ -102,3 +102,15 @@ it('saves from Settings without starting the game', async () => {
   expect(save).toHaveBeenCalledExactlyOnceWith('New_Steve')
   expect(launch).not.toHaveBeenCalled()
 })
+
+it('opened by "Играть на сервере": after saving it joins that server, not the plain Play', async () => {
+  const { bridge } = createFakeBridge()
+  const primary = vi.spyOn(bridge.game, 'primary').mockResolvedValue({ ok: true, value: undefined })
+  const join = vi.spyOn(bridge.game, 'playServer').mockResolvedValue({ ok: true, value: undefined })
+  render(<NicknameDialog initialName="" play serverId="survival" bridge={bridge} saveNickname={bridge.session.setNickname} onDismiss={vi.fn()} onPlayFailure={vi.fn()} />)
+  const user = userEvent.setup()
+  await user.type(screen.getByRole('textbox', { name: 'Имя игрока' }), 'New_Steve')
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(join).toHaveBeenCalledExactlyOnceWith('survival'))
+  expect(primary).not.toHaveBeenCalled()
+})

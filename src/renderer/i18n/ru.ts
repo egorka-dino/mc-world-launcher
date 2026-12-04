@@ -113,6 +113,24 @@ export const ru = {
   'app.bridgeUnavailable': 'Не удалось подключиться к лаунчеру',
   'diag.failed': 'Не удалось скопировать диагностику',
   'common.empty': '—',
+  'servers.title': 'Серверы MC World',
+  'servers.refresh': 'Обновить список серверов',
+  'servers.play': 'Играть на сервере',
+  'servers.playOn': 'Играть на сервере {name}',
+  'servers.loading': 'Загружаем серверы…',
+  'servers.failed': 'Не получилось загрузить серверы. Проверь интернет.',
+  'servers.retry': 'Повторить',
+  'servers.stale': 'Нет связи с сайтом. Показываем сохранённый список.',
+  'servers.empty': 'Сейчас серверов нет. Загляни позже!',
+  'servers.online': 'Работает',
+  'servers.starting': 'Просыпается',
+  'servers.offline': 'Сервер спит',
+  'servers.offlineHint':
+    'Спящий сервер просыпается, когда ты на него заходишь. Это займёт около минуты. Если игра напишет, что сервер запускается, подожди и зайди ещё раз.',
+  'servers.unknown': 'Не знаем, работает ли',
+  'servers.players': '{online} из {max} игроков',
+  'servers.versionMismatch': 'Сервер на версии {server}, а у тебя {game}. Может не пустить.',
+  'servers.switchVersion': 'Выбрать {version}',
 } as const
 
 export const errorsRu = {

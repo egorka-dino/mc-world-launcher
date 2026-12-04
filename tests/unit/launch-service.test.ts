@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { GameLogLineParser } from '../../src/adapters/xmcl/gameLog'
-import { buildLaunchOptions } from '../../src/adapters/xmcl/launcher'
+import { buildLaunchOptions, summarizeLaunchCommand, supportsQuickPlay } from '../../src/adapters/xmcl/launcher'
 import type { GameProcessHandle, LaunchRequest } from '../../src/core/ports'
 import { LaunchServiceImpl } from '../../src/core/services/LaunchService'
 import type { ResolvedJava } from '../../src/shared/java'
@@ -43,6 +43,27 @@ describe('buildLaunchOptions', () => {
   })
   it('never asks for more minimum memory than the maximum', () => {
     expect(buildLaunchOptions({ ...lr, memoryMb: 512 })).toMatchObject({ minMemory: 512, maxMemory: 512 })
+  })
+  it('joins a server with --quickPlayMultiplayer when the version supports it, --server/--port otherwise', () => {
+    const server = { host: 'play.mc-world.example', port: 25570 }
+    const modern = { arguments: { game: ['--demo', { rules: [{ action: 'allow', features: { is_quick_play_multiplayer: true } }], value: ['--quickPlayMultiplayer', '${quick_play_multiplayer}'] }], jvm: [] } }
+    const old = { arguments: { game: ['--username', '${auth_player_name}'], jvm: [] } }
+    expect(supportsQuickPlay(modern as never)).toBe(true)
+    expect(supportsQuickPlay(old as never)).toBe(false)
+    const quick = buildLaunchOptions({ ...lr, server }, 'darwin', modern as never)
+    expect(quick).toMatchObject({ quickPlayMultiplayer: 'play.mc-world.example:25570' })
+    expect(quick.server).toBeUndefined()
+    const legacy = buildLaunchOptions({ ...lr, server }, 'darwin', old as never)
+    expect(legacy).toMatchObject({ server: { ip: 'play.mc-world.example', port: 25570 } })
+    expect(legacy.quickPlayMultiplayer).toBeUndefined()
+    const plain = buildLaunchOptions(lr, 'darwin')
+    expect(plain.server).toBeUndefined()
+    expect(plain.quickPlayMultiplayer).toBeUndefined()
+  })
+  it('logs the server a game joins (the address is not a secret)', () => {
+    expect(summarizeLaunchCommand(['java', '-Xmx2G', 'net.minecraft.client.main.Main', '--accessToken', 'secret', '--quickPlayMultiplayer', 'a.example:25570'])).toBe(
+      'java -Xmx2G net.minecraft.client.main.Main --accessToken <omitted> --quickPlayMultiplayer a.example:25570',
+    )
   })
 })
 
