@@ -17,7 +17,7 @@ export function TopBar({
   preview: boolean
 }) {
   return (
-    <header className="top-bar flex h-14 shrink-0 items-center gap-3 border-b border-border bg-bg/96 pr-4 pl-20">
+    <header className="top-bar flex h-14 shrink-0 items-center gap-3 border-b border-border bg-bg/96 pr-4 pl-[86px]">
       {preview && (
         <span aria-hidden className="absolute top-[21px] left-4 flex gap-2">
           <i className="size-3 rounded-full bg-[#ff5f57]" />
