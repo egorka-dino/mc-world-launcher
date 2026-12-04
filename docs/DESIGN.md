@@ -1,6 +1,8 @@
-# MC World Launcher: design (v0.1)
+# MC World Launcher: design (v0.1, with v0.2 additions)
 
 Status: design, 2026-12-04. Target OS: macOS (Ivan's decision). Read with [ARCHITECTURE.md](ARCHITECTURE.md) (states, error codes, IPC) and [PLAN.md](PLAN.md). An HTML mockup with the exact tokens is in [mockups/play.html](mockups/play.html); open it in a browser.
+
+**v0.2** ([PLAN-v0.2.md](PLAN-v0.2.md)), still macOS only: the update banner and Settings row (§5.9, copy §6.4) and the site's MC-Launcher button states (§9). Everything else is unchanged.
 
 ## 1. Audience, task, tone
 
@@ -314,6 +316,21 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 - While `installing`, `launching`, `running` or `stopping`: memory, Java and game directory controls are disabled with one line at the top: "Эти настройки можно менять, когда игра не запущена и не скачивается."
 - Back: button, Esc, or ⌘[. Shortcut to open Settings: ⌘,.
 
+### 5.9 Launcher update (v0.2)
+
+The update banner uses the banner slot above the play bar (§4) with tone `info` (`accent-3` border, icon `ArrowUpCircle`). Only one banner shows at a time, in priority order: error → offline → update. It is `role="status"` (never `alert`) and never blocks Play.
+
+| `UpdateState` | Banner | Action |
+| --- | --- | --- |
+| `idle`, `checking` | none | — |
+| `downloading` | none on the play screen (Settings shows progress) | — |
+| `ready`, `canApplyNow` | `update.readyTitle` · `update.readyBody` | primary `update.apply`; dismiss (X) hides it until the next start, the update still installs on quit |
+| `ready`, not `canApplyNow` | same, primary disabled, hint `update.busy` | — |
+| `manual` | `update.manualTitle` · `update.manualBody` | `update.download` opens the download page in the browser |
+| `error` | none on the play screen (Settings shows `update.error`) | — |
+
+Settings, row **Лаунчер** (replaces the plain version line): `MC World Launcher {version}` · status text (`update.upToDate`, `update.checking`, `update.downloading` with percent, `update.readyShort`, `update.error`) · ghost button `update.check` (disabled while checking/downloading), or primary `update.apply` when ready.
+
 ### 5.7 Window close
 
 - During `installing`: confirm dialog "Остановить скачивание? Скачанные файлы сохранятся, продолжим в следующий раз." [Продолжить скачивание] [Закрыть]. Default focus: continue.
@@ -447,6 +464,24 @@ The label, placeholder and validation error reuse `profile.label`, `profile.plac
 
 "Подробнее" and "Скопировать диагностику" are always present on the banner, in addition to the primary action.
 
+### 6.4 Launcher update (v0.2)
+
+| Key | Русский | English |
+| --- | --- | --- |
+| `update.readyTitle` | Есть новая версия лаунчера: {version} | A new launcher version is ready: {version} |
+| `update.readyBody` | Она уже скачана. Обновление займёт несколько секунд. | It is downloaded. Updating takes a few seconds. |
+| `update.apply` | Перезапустить и обновить | Restart and update |
+| `update.busy` | Обновим, когда скачивание закончится или когда закроешь лаунчер. | We will update after the download finishes or when you close the launcher. |
+| `update.manualTitle` | Есть новая версия лаунчера: {version} | A new launcher version is available: {version} |
+| `update.manualBody` | Скачай её с сайта и установи так же, как в первый раз. Чтобы дальше обновления ставились сами, перенеси лаунчер в «Программы». | Download it from the site and install it like the first time. Move the launcher to Applications so later updates install by themselves. |
+| `update.download` | Скачать | Download |
+| `update.check` | Проверить обновления | Check for updates |
+| `update.checking` | Проверяем… | Checking… |
+| `update.downloading` | Скачиваем обновление · {percent} % | Downloading update · {percent}% |
+| `update.readyShort` | Обновление {version} готово | Update {version} is ready |
+| `update.upToDate` | Это последняя версия | This is the latest version |
+| `update.error` | Не удалось обновить лаунчер. Попробуем позже. | Could not update the launcher. We will try again later. |
+
 ## 7. Assets
 
 - `resources/icon.png|icns|ico`: MC World logo (`MC-World/public/mc-world-icon.png`, 512 × 512), copied, not modified.
@@ -462,3 +497,28 @@ The label, placeholder and validation error reuse `profile.label`, `profile.plac
 - [ ] Contrast spot-checks match §3.4; nothing uses `muted` on `panel-2`.
 - [ ] Reduced motion: no animation.
 - [ ] Copy matches §6 exactly; no English strings in the UI.
+
+## 9. Site entry point: the MC-Launcher button (v0.2, MC-World repo)
+
+The button on the MC World home page keeps its look (pixel landscape, pink glow, «▶ MC-Launcher»). What it does depends on the visitor's platform, detected in the browser by `app/launcher/platforms.ts` (the single list of supported platforms; today only `mac`; enabling Windows later is one line plus its download entry). The same check gates any future launcher action on the site (e.g. «Зайти на сервер»).
+
+| State | When | Button | Under the button |
+| --- | --- | --- | --- |
+| Checking | server render and the first client frame, before detection | normal look, `aria-busy="true"`, click ignored | nothing |
+| Ready | supported platform (Mac) | active | small link «Скачать лаунчер» → `/launcher` |
+| Opening | after a click on Ready | active | status «Открываем лаунчер…» |
+| Opened | the page lost focus within 1.5 s (an app or the browser's "open?" prompt took the link) | active | «Если лаунчер не открылся, скачай его.» (link → `/launcher`) |
+| Not installed | no focus loss within 1.5 s | active | panel: «Лаунчер ещё не установлен? Скачай его:» · primary «Скачать для Mac» (direct dmg) · secondary «Как установить» → `/launcher` |
+| Unsupported | Windows, Linux, Android, iPhone, iPad, unknown | `disabled`: 55 % opacity, no glow, no hover lift, `cursor: not-allowed`; note linked with `aria-describedby` | the platform note below + small link «Подробнее» → `/launcher` |
+
+Notes for unsupported platforms (short, friendly, «ты»):
+
+| Platform | Note |
+| --- | --- |
+| Windows | Лаунчер пока работает только на Mac. Версию для Windows сделаем позже! |
+| Linux | Лаунчер пока работает только на Mac. Для Linux его пока нет. |
+| Android, iPhone, iPad | Лаунчер работает на компьютере Mac. На телефоне и планшете Minecraft Java не запускается. |
+| unknown | Не получилось понять, какой у тебя компьютер. Лаунчер пока работает только на Mac. |
+
+Detection traps handled: iPad Safari reports a Mac user agent, so `Macintosh` with `maxTouchPoints > 1` counts as iPad; browsers do not reveal Apple Silicon vs Intel, so there is one universal dmg and no chip question. The status line is `role="status"`; the page never navigates away by itself. The `/launcher` page shows the download for Mac to everyone (a parent may read it on a phone), with the platform note on top for unsupported visitors.
+

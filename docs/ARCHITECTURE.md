@@ -1,8 +1,10 @@
-# MC World Launcher: architecture (v0.1)
+# MC World Launcher: architecture (v0.1, with v0.2 additions)
 
 Status: design, 2026-12-04. Source of requirements: [`spec.md`](../spec.md) ("the spec").
 
 **Target OS (Ivan, 2026-12-04): macOS first.** v0.1 is planned, built, packaged and accepted on macOS only (Apple Silicon primary, Intel secondary). The spec's Windows x64 smoke test and Windows artifacts are deferred. The code stays portable (no macOS-only APIs outside `adapters/paths.ts`, `main/window.ts` and packaging config), but no Windows or Linux work is planned now. Companion documents: [DESIGN.md](DESIGN.md) for screens and copy, [PLAN.md](PLAN.md) for the implementation order.
+
+**v0.2 (planned 2026-12-04, [PLAN-v0.2.md](PLAN-v0.2.md)), still macOS only:** the repository becomes public and its GitHub Releases carry a universal dmg built by GitHub Actions; the launcher updates itself; the site's MC-Launcher button opens it through the `mcworld-launcher://` link. Minecraft 26.3 is verified and becomes the default for new installs. Windows and other systems are ported only after the macOS feature set is approved as the first version; the code stays portable for that. Sections 1–13 describe v0.1 as built, with v0.2 notes where they change; §14 is the v0.2 design.
 
 The launcher is the desktop app behind the **MC-Launcher** button on the MC World home page (https://mc-world.egorka.fun/). Today that button only says "Лаунчер Minecraft ещё в разработке." The audience is kids, so every flow must work without reading documentation, and every error must say what to do next.
 
@@ -16,7 +18,7 @@ The launcher is the desktop app behind the **MC-Launcher** button on the MC Worl
 | Minecraft install | `@xmcl/installer` 6.x install manifests (`executeInstallManifest`) | Spec FR-03. 6.x replaced the old `installTask` API with resumable manifests that validate checksums and skip valid files, which is exactly FR-03. |
 | Launch | `@xmcl/core` 2.16 `launch()` + `createMinecraftProcessWatcher()` | Spec FR-05. |
 | Java | Mojang's official Java runtime manifest via `fetchJavaRuntimeManifest` + `createJavaRuntimeInstallWorkflow` | "Trusted source" in FR-04. It is what the official launcher uses; the 1.21.1 runtime (`java-runtime-delta`, Java 21.0.13) is published for `mac-os-arm64` and `mac-os` (also `windows-x64` and `linux`, for later) (checked 2026-12-04). |
-| Session | **Offline only (Ivan, 2026-12-04):** the player enters a nickname, the launcher builds an offline profile (UUID derived from the name, as vanilla does). No Microsoft sign-in, no ownership check, no tokens. Ships in release builds. | Ivan's decision; supersedes the Microsoft device-code plan. Deviates from spec FR-05 "authorized sessions" and §11 "authorized installation launches"; recorded in §6.1 and §11 Q1. |
+| Session | **Nickname login (offline session), the intended product behaviour:** the player enters a nickname, the launcher builds an offline profile (UUID derived from the name, as vanilla does). No Microsoft sign-in, no ownership check, no tokens. Ships in release builds. | The launcher is for people without Microsoft accounts (Ivan). A later MC World account login replaces the session behind the same seam (§6.1). |
 | Settings | `electron-store` 12 behind a `KeyValueStore` port, validated with Zod | Spec FR-06. |
 | Tests | Vitest (unit + integration in Node), manual acceptance for real launches | Spec §10. |
 | Packaging | electron-builder: macOS `dmg` + `zip`, separate `arm64` and `x64` builds | Spec §3/§11, narrowed to macOS by Ivan's decision. |
@@ -270,15 +272,16 @@ The preload exposes exactly the object typed as `LauncherBridge` in `shared/ipc.
 
 ## 6. Authentication, download and launch
 
-### 6.1 Offline session (spec FR-01, FR-05; Ivan's decision 2026-12-04)
+### 6.1 Nickname login (offline session)
 
-**There is no Microsoft sign-in, no Azure/Mojang client ID, no ownership check and no secret store, now or in v0.1.** Every session is offline:
+**Nickname login is the product, not a stop-gap (Ivan, 2026-12-04):** the launcher exists for people who do not have a Microsoft account. There is no Microsoft sign-in, no Azure/Mojang client ID, no ownership check and no secret store. Every session is offline:
 
 - **Profile** (`ProfileService`): the nickname, stored in settings, editable any time, validated with `/^[A-Za-z0-9_]{3,16}$/`.
 - **Session** (`SessionService`): derives an offline `LaunchSession` from the nickname. UUID = UUID v3 (MD5) of the bytes `OfflinePlayer:<name>` with version/variant bits set, exactly as vanilla and `@xmcl/user` `offline()` do; unit-tested against known vectors. The access token is a fixed placeholder (offline servers and single player do not validate it); it is not a secret and is not stored.
 - Pressing Play with no valid nickname opens the nickname dialog instead of launching (`NICKNAME_REQUIRED`).
-- Offline mode ships in release builds; nothing strips it out. Consequence (stated in the UI and README): online-mode servers reject offline sessions, so only single player and offline-mode servers work, and skins are not loaded.
-- **Spec deviation, owned by Ivan:** spec FR-05 asks for "supported, authorized launch sessions" and §11 for an "authorized installation". An offline session performs no entitlement check, so those lines are not met by design, and the spec's "do not implement game entitlement bypasses" is a judgement call that Ivan has accepted. The launcher never downloads from anywhere but Mojang's official hosts and never alters the game files.
+- Consequences, stated in the UI and README: online-mode servers reject offline sessions, so single player and offline-mode servers work; skins are not loaded; the UUID follows the nickname.
+- The launcher downloads only from Mojang's official hosts and never alters the game files. The original brief (`spec.md`) asked for Microsoft-authorized sessions; that requirement was replaced by this product decision and is not an open gap.
+- **Future:** login with an MC World account (not in v0.2) replaces `SessionService.launchSession()` behind the same interface.
 
 Launch options for the offline session: `gameProfile: { name, id: uuid }`, `accessToken: <placeholder>`, `userType` as determined in the spike (docs/SPIKE.md). Extension point: a future MC World account provider replaces `SessionService.launchSession()` behind the same interface.
 
@@ -412,20 +415,20 @@ CI (`.github/workflows/`):
 
 Distribution: GitHub Releases of the launcher repository; MC World's MC-Launcher button would later link to a download page (MC World change is out of scope for this phase; Question 6).
 
-No auto-update in v0.1 (spec §12). The extension point is `electron-updater` reading the same GitHub Releases.
+No auto-update in v0.1 (spec §12). v0.2 adds a purpose-built updater: §14.3.
 
 ## 11. Questions for Ivan
 
 Each has a recommended default; the plan is written with the default.
 
-1. **How does a player get a session?** Resolved by Ivan on 2026-12-04: **offline only**, a nickname and a derived offline UUID. No Microsoft sign-in at all, no Azure/Mojang client ID, no ownership check, no token store, in v0.1 or in the plan. Offline mode ships in release builds. The spec's "authorized session" lines (FR-05, §11) are therefore not met by design; see §6.1.
+1. **How does a player get a session?** Resolved by Ivan on 2026-12-04: **nickname login** (offline session with a derived UUID) is the intended product behaviour, because the launcher is for people without Microsoft accounts. No Microsoft sign-in, no ownership check, no token store. Future: an MC World account login. See §6.1.
 2. **UI language.** The spec is in English; MC World's AGENTS.md says the interface is Russian and the site is Russian. **Ivan confirmed (2026-12-04): Russian UI only**, with all strings in `i18n/ru.ts` so English can be added later. DESIGN.md lists English equivalents for reference.
 3. **Code signing.** Unsigned macOS apps are blocked by Gatekeeper (on macOS 15+ the user must go to System Settings → Privacy & Security → "Open Anyway"), which kids cannot get past alone. **Ivan confirmed: unsigned builds first** with README instructions for a parent; signing and notarization (Apple Developer ID, $99/year) are wired in CI behind secrets so it can be switched on later.
 4. **Hero art.** The spec asks for a "Minecraft landscape hero". Mojang screenshots and textures carry licensing questions. **Ivan confirmed: an original pixel landscape drawn in CSS/SVG** in the style of the MC-Launcher button on the site (grass, dirt, sky), shipped as `renderer/assets/hero.svg`, swappable for art Ivan provides (e.g. a wide version of the MC World logo background).
-5. **Which version is validated first?** The spec says 1.21.1. MC World's commands target Java 1.21.5+ (catalogs on 26.1.2 / 26.3; current release is 26.3, which needs Java 25 `java-runtime-epsilon`). **Ivan confirmed: validate 1.21.1 first, then 26.3**; add 26.3 to `SUPPORTED_VERSIONS` as the first follow-up after it passes the same manual checks, because kids using MC World commands need 1.21.5+.
-6. **Distribution channel.** **Ivan confirmed: GitHub Releases** of `egorka-dino/mc-world-launcher` (repository visibility is Ivan's call; a private repo makes downloads require GitHub sign-in). Changing the MC World button to link to the download is a separate MC World task.
+5. **Which version is validated first?** The spec says 1.21.1. MC World's commands target Java 1.21.5+ (catalogs on 26.1.2 / 26.3; current release is 26.3, which needs Java 25 `java-runtime-epsilon`). **Ivan confirmed: validate 1.21.1 first, then 26.3**; add 26.3 to `SUPPORTED_VERSIONS` as the first follow-up after it passes the same manual checks, because kids using MC World commands need 1.21.5+. **v0.2:** Ivan verified 26.3; it becomes supported and the default for new installs (PLAN-v0.2 V01).
+6. **Distribution channel.** **Ivan confirmed: GitHub Releases** of `egorka-dino/mc-world-launcher` (repository visibility is Ivan's call; a private repo makes downloads require GitHub sign-in). Changing the MC World button to link to the download is a separate MC World task. **v0.2:** the repository is made public (after the pre-publication check, PLAN-v0.2 P0) and its own Releases are the download and update source; the site button change is PLAN-v0.2 V08.
 7. **App icon.** The MC World logo contains a creeper. **Ivan confirmed: use the MC World logo** as the app icon for v0.1, since it is already the site's public icon.
-8. **Target OS.** Resolved by Ivan on 2026-12-04: macOS first; Windows/Linux not planned now. The spec's Windows smoke test and Windows artifacts (§10, §11) are therefore out of v0.1 acceptance.
+8. **Target OS.** Resolved by Ivan on 2026-12-04: macOS first; Windows/Linux not planned now. The spec's Windows smoke test and Windows artifacts (§10, §11) are therefore out of v0.1 acceptance. **v0.2 (Ivan):** still macOS only; Windows comes first among other systems, but only after the macOS feature set is approved as the first version.
 9. **Spec file.** `spec.md` is untracked in the main checkout. This branch commits an identical copy at `spec.md`. **Default: keep it tracked**; when merging, delete or move the untracked copy in the main checkout first, or Git will refuse the merge.
 
 ## 12. Risks
@@ -449,3 +452,23 @@ Each has a recommended default; the plan is written with the default.
 - Launcher updates: `electron-updater` on the same GitHub Releases.
 
 No code for these exists in v0.1.
+
+## 14. v0.2 additions (design; implementation order in [PLAN-v0.2.md](PLAN-v0.2.md))
+
+### 14.1 Packaging and releases
+
+- One **universal** macOS build (`arm64` + `x86_64` in one app), ad-hoc signed by `build/adhoc-sign.cjs` whenever no Developer ID is configured, including in CI. Stable asset names: `MC-World-Launcher-mac-universal.dmg`, `…-mac-universal.zip`, `latest-mac.yml`, `SHA256SUMS.txt`.
+- `release.yml` on tag `v*` or `workflow_dispatch` (dry run by default): test, build, verify signature/architectures/version, create a **draft** release in this (public) repository with `GITHUB_TOKEN`. Ivan publishes the draft; only published releases are seen by the updater and the site.
+
+### 14.2 Opening the launcher from a link
+
+- Scheme `mcworld-launcher` (PLAN-v0.2 D6), declared in `Info.plist` through electron-builder `protocols`. `src/main/deepLink.ts` (platform-free) parses it; in v0.2 every valid link means only "show and focus the launcher" (D7). macOS delivers it through `open-url`, registered before `ready`; the existing single-instance lock keeps one process. The URL never reaches the renderer, IPC, navigation, `openExternal` or the log.
+- A future Windows port adds `app.setAsDefaultProtocolClient` and the `second-instance` argv path; the parser does not change.
+
+### 14.3 Updates
+
+- **Feed:** `https://github.com/egorka-dino/mc-world-launcher/releases/latest/download` (`UPDATE_FEED_URL` in `src/shared/release.ts`, same value as `publish.url` in `electron-builder.yml`); the launcher reads `latest-mac.yml` (version, file, size, SHA-512).
+- **`UpdateService`** (main process, packaged builds only, platform-free): first check 15 s after start, then every 4 h, or on demand from Settings. States `idle`, `checking`, `downloading`, `ready{canApplyNow}`, `manual{url}`, `error{UPDATE_*}`; pushed on `update:state`; actions `update:check`, `update:apply`. Update errors never enter `GameState` and never block Play. Applying is refused while the controller is `installing`/`launching`/`stopping`; a running game is fine (separate process, adopted after restart). Platform work is behind a `PlatformUpdater` interface.
+- **Why not electron-updater on macOS:** it hands the download to Squirrel.Mac, which requires the new bundle to satisfy the running app's designated requirement; for an ad-hoc signature that is the bundle's own hash, so every update fails.
+- **`macZipUpdater`:** downloads the zip, checks size and SHA-512, extracts with `ditto`, checks the bundle id, version, signature validity and architectures, then a detached script swaps the bundle after the launcher quits, with rollback and a log in `logs/update.log`. Not possible when the app runs translocated, from the dmg, or from a folder the user cannot write: then the state is `manual` and the button opens `https://mc-world.egorka.fun/launcher`. Nothing removes quarantine; the launcher's own downloads are not quarantined. With a Developer ID later, macOS can switch to electron-updater with no UI change.
+
