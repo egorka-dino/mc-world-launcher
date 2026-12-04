@@ -45,3 +45,41 @@
 - Cancel/resume, persistence and offline in the packaged app (verified in `pnpm dev`; the packaged app was verified for first start, nickname, full install, launch, log drawer, stop).
 - A real Wi-Fi-off test, an install interrupted by a real connection loss, a full disk, and the 26.3 version (needs Java 25).
 - The native file/folder pickers.
+
+---
+
+# Re-run after the independent review (HEAD of this section: see `git log`)
+
+An independent review of `09d85ce` found 11 defects and some UI points (all fixed, see the commit list in the hand-over). This section repeats the acceptance for what the fixes touch, in the **packaged app** (`pnpm dist:mac` → dmg → copy to a temp folder → run), with fresh screenshots in `/tmp/mcwl-acceptance-2/` (renderer page captures, same method as above). Build: `MC-World-Launcher-0.1.0-mac-arm64.dmg` 129.7 MB, zip 123.8 MB, built from the commit that precedes this documentation commit.
+
+| # | Scenario (packaged app) | Result | Evidence |
+| --- | --- | --- | --- |
+| R1 | Fresh data dir, nickname, install, **cancel** at game phase, then **resume**, game starts, stop | **Pass**: cancel → «Установлена не полностью» (diagnostics: `install status: partial`); resume continued from the files already on disk (counter started at 7 %), game ran, Stop → idle | `p2-01…p2-06` |
+| R2 | **Change the game folder** to a new empty folder, check, restart the app, change back | **Pass**: right after the change the state is «Не установлена» for the new folder (not the old folder's «Установлена»); after quit and reopen the new folder is still saved and the state is still «Не установлена»; changing back shows «Установлена» again. The change was made with `settings.update` (the same call the screen makes); the native folder picker itself was not driven. | `p2-07…p2-11` (07 and 09 are identical on purpose: same state before and after restart) |
+| R3 | **Close the launcher while the game runs, reopen it, stop the game** | **Pass**: after the launcher quit, the Java process (pid 8374) was still alive; the reopened launcher showed «Игра запущена» with the same pid and only the «Остановить игру» button; `game.primary()` returned `ALREADY_RUNNING` and no second Java appeared; «Остановить игру» ended the process (no java left) and the state became idle, `running-game.json` was removed | `p2-12…p2-15` (14 and 15 are identical: Stop of a taken-over game completes instantly, so there is no visible "stopping" frame) |
+| R4 | **Offline start** with the game installed | **Pass**: with all hostname lookups failing (an injected `getaddrinfo` that returns "not found" for every host but localhost, because `NODE_OPTIONS` is ignored by packaged Electron and `sandbox-exec` breaks Chromium) the version list came from the cache, the banner «Нет интернета. Показываем сохранённые версии.» was shown, Play started the game and Stop ended it | `p2-16`, `p2-17` |
+| R5 | **Real download failure classification** (not the dev flag) | **Pass**: with only the metadata hosts resolvable, a fresh install failed in the download phase and the banner said «Нет интернета / Проверь Wi-Fi и нажми «Повторить»» (`NETWORK_OFFLINE` from an `AggregateError`; before the fix this was `DOWNLOAD_FAILED`) | `p2-18` |
+| R6 | Cost of the stronger integrity check | Full SHA-1 pass over the 1 GB install: **1.3 s** cold, **60 ms** once the verification time is remembered (`cache/validated.json`) | measured with a script against the installed game |
+| R7 | Layout fixes at 800 / 900 / 1000 px | **Pass** (dev app, measured in the page): the play button is exactly 56 px high (one line) for «Установить и играть», «Доустановить и играть», «Играть», «Остановить игру», «Запускаем…», «Отменить», «Повторить»; the settings page has no document-level overflow any more (second scrollbar gone); the nickname hint wraps as «…буквы, / цифры и _» with no lone underscore | `/tmp/mcwl-acceptance/ui-cta-800-longest.png`, `ui-cta-1000-longest.png`, `u-settings-1000.png` |
+
+## Findings of the review and their status
+
+| # | Finding | Status |
+| --- | --- | --- |
+| 1 | Renderer can make main run an arbitrary file as "Java" | **Fixed**: a custom Java runs only if it came out of the native dialog (approval stored in main, persisted); `java:validate`, resolve, ensure and `settings:update` refuse everything else before running it |
+| 2 | Game-folder protection only at save time | **Fixed** with a documented limit: re-checked on every check/install/launch, including first-level symlinks inside the folder; deeper links are not followed |
+| 3 | Running game lost after a launcher restart | **Fixed** (R3); limits: no live log for a taken-over game, exit code unknown |
+| 4 | Same-size corrupted asset treated as healthy | **Fixed**: full SHA-1 diagnose and repair, logging config and index alias are checked too |
+| 5 | Check for the old folder applied to the new one; stale status at Play | **Fixed**: checks are bound to version/folder/Java and repeated; Play re-verifies; `settings:update` of folder/Java/version is refused while busy |
+| 6 | Cancel could end in an automatic launch; close dialog | **Fixed**: cancel wins, one close dialog, close waits for the aborted install |
+| 7 | Manifest cache race | **Fixed**: one shared load, unique temp file per write |
+| 8 | AggregateError hides the cause; Java request without abort signal | **Fixed** (R5) |
+| 9 | IPC trusts addresses too broadly | **Fixed**: dev URL ignored when packaged, exact origin / exact file URL, main frame of the main window only |
+| 10 | Dead end for unverified versions | **Fixed**: Java requirement from the official version JSON (sha1-checked); hiding unverified versions returns the selection to 1.21.1 |
+| 11 | Redaction covers only some formats | **Fixed**: allow-listed launch summary in the log, quoted/escaped formats, a synthetic secret is pushed through every log channel in one test |
+| P3 | versions-error banner close, double scrollbar, Java label, empty-nickname hint, dangling underscore, CTA wrapping | **Fixed** (R7); the missing-version-list banner now has no close button instead of a close button that does nothing |
+| P3 | Identical screenshots in the first acceptance, no transitions | **Addressed**: R1–R5 are transitions with distinct screenshots; where two files are byte-identical on purpose it is said above |
+
+## Still not verified
+
+Finder double-click and the real Gatekeeper flow, the native file/folder pickers, a real Wi-Fi-off test (simulated here), VoiceOver / full keyboard route / reduced motion, Intel Mac, Windows, Minecraft 26.3, a screenshot of Minecraft's own window (screen recording is not permitted to this session).

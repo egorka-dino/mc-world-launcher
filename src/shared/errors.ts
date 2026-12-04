@@ -189,6 +189,11 @@ function classify(e: unknown): { code: ErrorCode; params?: ErrorParams | undefin
 }
 
 function describe(e: unknown): string {
+  if (typeof AggregateError !== 'undefined' && e instanceof AggregateError) {
+    // XMCL's AggregateError has an empty message: the useful text is in its members.
+    const parts = e.errors.slice(0, 3).map((m) => (m instanceof Error ? `${m.name}: ${m.message}` : String(m)))
+    return `AggregateError (${e.errors.length}): ${parts.join('; ')}${e.errors.length > 3 ? '; …' : ''}`
+  }
   if (e instanceof Error) return `${e.name}: ${e.message}`
   try {
     return typeof e === 'string' ? e : JSON.stringify(e)

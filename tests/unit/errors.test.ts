@@ -74,6 +74,11 @@ describe('toPublicError: AggregateError (XMCL groups per-file failures)', () => 
     expect(toPublicError(agg(errno('ENOSPC'), new DOMException('x', 'AbortError'))).code).toBe('CANCELLED')
     expect(toPublicError(agg(errno('ENOSPC'), new LauncherError('CHECKSUM_MISMATCH'))).code).toBe('CHECKSUM_MISMATCH')
   })
+  it('the technical details name the members (the aggregate itself has an empty message)', () => {
+    const d = toPublicError(new AggregateError([errno('ENOTFOUND', 'getaddrinfo ENOTFOUND resources.download.minecraft.net'), errno('EACCES')], '')).details
+    expect(d).toContain('AggregateError (2)')
+    expect(d).toContain('resources.download.minecraft.net')
+  })
   it('survives cycles through members', () => {
     const a: AggregateError = new AggregateError([], 'a')
     a.errors.push(a, errno('ENOSPC'))
