@@ -13,11 +13,14 @@ import { buildManifest, signText, WINDOWS_INSTALLER, WINDOWS_MANIFEST_FILE } fro
 
 const exec = promisify(execFile)
 const [oldDir, newDir] = process.argv.slice(2).map((dir) => resolve(dir))
-if (process.platform !== 'win32' || !oldDir || !newDir) throw new Error('test-windows-update requires two Windows build directories')
+if (process.platform !== 'win32' || process.env['GITHUB_ACTIONS'] !== 'true' || !oldDir || !newDir) {
+  throw new Error('test-windows-update requires a disposable Windows Actions runner and two build directories')
+}
 const oldVersion = '0.2.3'
 const newVersion = '0.2.4'
 const scratch = await mkdtemp(join(tmpdir(), 'mcwl-update-'))
-const userData = join(scratch, 'data')
+// The Start menu relaunch can inherit Explorer's environment. Use the same userData with or without the test overrides.
+const userData = join(process.env['APPDATA'], 'MC World Launcher')
 const log = join(userData, 'logs', 'launcher.log')
 const marker = join(userData, 'windows-update', 'attempt.json')
 const nextInstaller = join(newDir, WINDOWS_INSTALLER)
@@ -50,7 +53,6 @@ await once(feedServer, 'listening')
 const env = {
   ...process.env,
   MCWL_UPDATE_FEED_URL: `http://127.0.0.1:${feedServer.address().port}`,
-  MCWL_E2E_USER_DATA: userData,
   MCWL_E2E_UPDATE_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
 }
 const logText = () => readFile(log, 'utf8').catch(() => '')
@@ -73,8 +75,8 @@ async function logEvent(since, msg, predicate = () => true) {
 
 const children = []
 const powerShell = join(process.env['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-function start(file, args = []) {
-  const child = spawn(file, args, { env, windowsHide: true, stdio: 'ignore' })
+function start(file, args = [], overrides = {}) {
+  const child = spawn(file, args, { env: { ...env, ...overrides }, windowsHide: true, stdio: 'ignore' })
   child.on('error', (e) => console.error(`Could not start ${file}: ${e.message}`))
   children.push(child)
   return child
@@ -131,11 +133,22 @@ try {
     return stdout.includes(newVersion)
   })
   console.log(`NSIS replaced the installed executable with ${await version()}`)
-  start(launcher)
+  const updated = start(launcher)
   await logEvent(since, 'launcher starting', (data) => data.version === newVersion)
   await logEvent(since, 'Windows update started successfully', (data) => data.version === newVersion)
   if (java.exitCode !== null || java.signalCode !== null) throw new Error('The Java process did not survive the update')
   console.log(`Java fixture PID ${java.pid} survived the Windows update and next launch`)
+  await closeWindow(updated)
+
+  // The explicit "restart and update" path must start the new version without a separate user launch.
+  await exec(join(oldDir, WINDOWS_INSTALLER), ['/S', '/currentuser'], { timeout: 120_000, windowsHide: true })
+  const restartSince = (await logText()).length
+  start(launcher, [], { MCWL_E2E_AUTO_APPLY: '1' })
+  await logEvent(restartSince, 'launcher starting', (data) => data.version === oldVersion)
+  await logEvent(restartSince, 'update handed over to the installer', (data) => data.version === newVersion && data.relaunch === true)
+  await logEvent(restartSince, 'launcher starting', (data) => data.version === newVersion)
+  await logEvent(restartSince, 'Windows update started successfully', (data) => data.version === newVersion)
+  if (java.exitCode !== null || java.signalCode !== null) throw new Error('The Java process did not survive the update restart')
 } finally {
   console.log(await logText())
   for (const child of children) child.kill()
