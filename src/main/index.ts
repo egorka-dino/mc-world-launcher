@@ -6,6 +6,7 @@ import { createElectronStore } from '@adapters/store/electronStore'
 import { errorCodeSchema } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { INVOKE_CHANNELS } from '@shared/ipc'
+import { createDeepLinkHandler } from './deepLink'
 import { createContainer } from './container'
 import type { Container } from './container'
 import { createIpcHandlers, isTrustedSender } from './ipc'
@@ -120,6 +121,27 @@ function openMainWindow(c: Container): void {
   })
 }
 
+function revealMainWindow(): void {
+  if (!container) return
+  if (!mainWindow) openMainWindow(container)
+  if (!mainWindow) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+const deepLinks = createDeepLinkHandler({
+  ready: () => container !== null,
+  reveal: revealMainWindow,
+  log: (action) => container?.logger.info('deep link received', { action }),
+})
+
+// Registered at module top level: macOS delivers the URL that launched the app before `ready`.
+app.on('open-url', (event, url) => {
+  event.preventDefault()
+  deepLinks.onUrl(url)
+})
+
 if (!app.requestSingleInstanceLock()) {
   // First layer of duplicate-launch prevention: the running instance handles it.
   app.quit()
@@ -137,6 +159,7 @@ if (!app.requestSingleInstanceLock()) {
     container = buildContainer()
     registerIpc(container)
     openMainWindow(container)
+    deepLinks.onReady()
     void container.controller
       .adoptRunning()
       .then((adopted) => (adopted ? undefined : container?.controller.refresh()))
