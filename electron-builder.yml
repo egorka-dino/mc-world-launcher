@@ -1,7 +1,8 @@
 appId: fun.egorka.mcworld.launcher
 productName: MC World Launcher
 copyright: MC World
-artifactName: MC-World-Launcher-${version}-${os}-${arch}.${ext}
+# Stable names (no version): releases/latest/download/<name> always means the newest published release.
+artifactName: MC-World-Launcher-${os}-${arch}.${ext}
 directories:
   output: dist
   buildResources: resources
@@ -19,7 +20,9 @@ mac:
   icon: resources/icon.icns
   target:
     - target: dmg
+      arch: universal
     - target: zip
+      arch: universal
   # Builds are unsigned unless a signing identity is available (CSC_LINK / keychain); hardened runtime and the
   # entitlements are applied when signing happens.
   hardenedRuntime: true
@@ -28,5 +31,14 @@ mac:
   entitlementsInherit: build/entitlements.mac.plist
   # Notarization runs only when APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID are set (CI secrets) and the
   # app was signed; otherwise electron-builder skips it.
+# Opening the launcher from a link (mcworld-launcher://...): becomes CFBundleURLTypes in Info.plist.
+protocols:
+  - name: MC World Launcher
+    schemes:
+      - mcworld-launcher
+# Update feed (also written to Resources/app-update.yml and latest-mac.yml); same value as UPDATE_FEED_URL in V05.
+publish:
+  provider: generic
+  url: https://github.com/egorka-dino/mc-world-launcher/releases/latest/download
 dmg:
   title: MC World Launcher ${version}
