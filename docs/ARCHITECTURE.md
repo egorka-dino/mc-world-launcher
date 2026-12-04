@@ -280,7 +280,7 @@ Launch options for the offline session: `gameProfile: { name, id: uuid }`, `acce
 
 ### 6.2 Version metadata (FR-02)
 
-- Source: `https://piston-meta.mojang.com/mc/game/version_manifest_v2.json` via `getVersionList()` from `@xmcl/installer`.
+- Source: `https://piston-meta.mojang.com/mc/game/version_manifest_v2.json` via `getVersionList({ remote: <that url> })` from `@xmcl/installer`. The `remote` is required: the default is the v1 manifest, which has no `sha1` (SPIKE.md, problem 3).
 - Cache: raw manifest JSON written to `userData/cache/version_manifest_v2.json` with `fetchedAt`. Network failure → cached copy with `source: 'cache'`. Neither → `MANIFEST_UNAVAILABLE`.
 - List: `type === 'release'` only (snapshots excluded). `supported = SUPPORTED_VERSIONS.includes(id)`. By default only supported versions are returned; `includeUnverified` (Settings → "Показывать непроверенные версии", default off) returns all releases, marked `supported: false`.
 - Per-item install status comes from `InstallationService.status`, computed lazily for the selected version and for versions present in `gameDir/versions/`.
@@ -288,26 +288,28 @@ Launch options for the offline session: `gameProfile: { name, id: uuid }`, `acce
 
 ### 6.3 Installation (FR-03)
 
-`adapters/xmcl/installer.ts` composes the 6.x primitives (exact calls confirmed in the spike, PLAN step 1):
+`adapters/xmcl/installer.ts` composes the 6.x primitives. These are the calls proven in the S01 spike (docs/SPIKE.md):
 
 ```ts
 const folder = MinecraftFolder.from(gameDir)
-const runtime = createNodeInstallRuntime({ signal })      // or createDefaultNodeInstallRuntime; one shared undici agent
+// one runtime and one ProgressTrackerMultiple per stage; the tracker gives bytes, onEvent only gives task start/end/retry
+const runtime = () => createDefaultNodeInstallRuntime({ signal, tracker: new ProgressTrackerMultiple() })
 // stage 1: version json
-await executeInstallManifest({ schemaVersion: 1, tasks: [
-  { id: 'version-json', type: 'files', files: [resolveMinecraftVersionJsonInstallFile(meta, folder)] } ] }, runtime, { signal, onEvent })
-const resolved = await Version.parse(folder, meta.id)       // @xmcl/core
-// stage 2: asset index
-await executeInstallManifest(resolveAssetMetadataInstallManifest(resolved, folder), runtime, { signal, onEvent })
+await executeInstallManifest({ schemaVersion: 1, tasks: [{ id: 'version-json', type: 'files',
+  files: [resolveMinecraftVersionJsonInstallFile(meta, folder)] }] }, runtime(), { signal, onEvent, attempts: 3 })
+let resolved = await Version.parse(folder, meta.id)          // @xmcl/core
+// stage 2: asset index (hash layout: diagnoseInstallation expects assets/indexes/<sha1>.json, XMCL links <id>.json)
+await executeInstallManifest(resolveAssetMetadataInstallManifest(resolved, folder, { useHashForAssetsIndex: true }), runtime(), { signal, onEvent, attempts: 3 })
+resolved = await Version.parse(folder, meta.id)
 // stage 3: client jar + libraries (incl. natives) + asset objects, in one manifest
 const files = [resolveMinecraftJarInstallFile(resolved), ...resolveLibraryInstallFiles(resolved.libraries, folder),
-               ...await resolveAssetObjectInstallFiles(resolved, folder)].filter(Boolean)
-await executeInstallManifest({ schemaVersion: 1, tasks: [{ id: 'game-files', type: 'files', files }] }, runtime, { signal, onEvent, attempts: 3 })
+               ...await resolveAssetObjectInstallFiles(resolved, folder, { useHashForAssetsIndex: true })].filter(Boolean)
+await executeInstallManifest({ schemaVersion: 1, tasks: [{ id: 'game-files', type: 'files', files }] }, runtime(), { signal, onEvent, attempts: 3 })
 ```
 
 - Integrity: every `InstallFile` carries the SHA-1 from Mojang metadata; the runtime validates after download and skips files that already validate (FR-03 "skip valid files", spec §11 "second launch reuses files").
 - Status: `diagnoseInstallation(resolved)` from `@xmcl/installer`; `undefined` → `installed`, any issue → `partial`, no version JSON → `missing`.
-- Progress: `onEvent` events are mapped to `InstallProgress { phase, doneBytes, totalBytes, doneFiles, totalFiles }`. If byte totals are unknown, the UI shows file counts.
+- Progress: bytes come from the `ProgressTrackerMultiple` of each stage (`progress` / `total`, polled or sampled), phases from which stage runs, and `totalFiles` from the length of the file list; `onEvent` only reports task start/end and retries. They are mapped to `InstallProgress { phase, doneBytes, totalBytes, doneFiles, totalFiles }`. If byte totals are unknown, the UI shows file counts.
 - Cancellation: one `AbortController` per install. Abort → in-flight downloads stop; files already validated stay; partially written temp files are discarded by the runtime. Retry re-runs the same manifests, which skip valid files.
 - Only official hosts are contacted: `piston-meta.mojang.com`, `piston-data.mojang.com`, `libraries.minecraft.net`, `resources.download.minecraft.net`, `launchermeta.mojang.com`. No mirrors in v0.1 (an `apiHost` override exists in XMCL; we do not set it). Nothing from Mojang is bundled in the app (FR-03).
 - Never deletes anything under `gameDir` except files XMCL replaces because their checksum failed. `saves/`, `screenshots/`, `resourcepacks/`, `options.txt` are never touched (spec §8).
@@ -318,7 +320,7 @@ await executeInstallManifest({ schemaVersion: 1, tasks: [{ id: 'game-files', typ
 2. Preference from settings: `{ mode: 'auto' } | { mode: 'custom', path }`.
 3. `auto`: look for a managed runtime at `runtimesDir/<component>/` first; then `scan()` (`getPotentialJavaLocations` + `scanLocalJava`), accept the first probe with `major === required` and `arch === process.arch` (on macOS arm64, an x64 JVM is rejected because LWJGL natives would not match). If none: install the Mojang runtime with `createJavaRuntimeInstallWorkflow({ target, destination: runtimesDir/<component> })` where `target` comes from `fetchJavaRuntimeManifest()` for platform key `mac-os-arm64` (Apple Silicon) or `mac-os` (Intel); the mapping function also knows `windows-x64` and `linux` so later ports only add tests.
 4. `custom`: `probe(path)`; wrong major → `JAVA_WRONG_VERSION`, wrong arch → `JAVA_WRONG_ARCH`, not executable → `JAVA_INVALID`. Custom Java is never auto-replaced; the error tells the user to switch back to "Автоматически".
-5. `probe` runs `java -XshowSettings:properties -version` with a 10 s timeout and parses `java.version` and `os.arch` from stderr. macOS executable path inside a Mojang runtime is `…/jre.bundle/Contents/Home/bin/java` (confirm in the spike).
+5. `probe` runs `java -XshowSettings:properties -version` with a 10 s timeout and parses `java.version` and `os.arch` from stderr. macOS executable path inside a Mojang runtime is `<runtimes>/<component>/jre.bundle/Contents/Home/bin/java` (confirmed in S01; `java.version` has four parts, e.g. `21.0.13.1`).
 
 ### 6.5 Launch (FR-05)
 
@@ -335,7 +337,7 @@ const watcher = createMinecraftProcessWatcher(proc)
 
 - Prerequisites are validated before `launch` (installed status, Java probe, session present); `launch` also runs XMCL's own prechecks (natives extraction, version JSON).
 - One `GameProcessHandle` at a time in `LaunchService`; `start` while running throws `ALREADY_RUNNING`.
-- stdout/stderr lines → `logs/game-latest.log` (rotated per launch, keep 5) and an in-memory ring buffer of 2000 lines for the log drawer.
+- Game output → `logs/game-latest.log` (rotated per launch, keep 5) and an in-memory ring buffer of 2000 lines for the log drawer. Note (S01): the game writes its log to stdout as multi-line log4j XML events, so the launcher assembles events and writes `[LEVEL] logger: message` lines instead of splitting raw lines.
 - `stop`: SIGTERM (`proc.kill()`), after 10 s `SIGKILL`.
 - Exit: code 0 or user-requested stop → `idle`; otherwise `GAME_CRASHED` with the exit code. `watcher.on('error')` (process never started) → `LAUNCH_FAILED`.
 - Closing the launcher while the game runs: the game keeps running (it is a separate process). The launcher asks for confirmation only if an install is in progress.
@@ -431,7 +433,7 @@ Each has a recommended default; the plan is written with the default.
 | Offline sessions are rejected by online-mode servers and show no skins | Certain / low for v0.1 (single player and offline servers only) | Stated in the UI hint and README known limitations. |
 | Unsigned builds blocked by Gatekeeper | High / medium | README parent instructions; CI ready for signing (Q3). |
 | Apple Silicon: x64 Java or x64 natives | Low with Mojang runtime / high if it happens | Arch check on every Java probe; Mojang `mac-os-arm64` runtime by default; spike verifies LWJGL arm64 natives for 1.21.1. |
-| Large first download (~600 MB incl. Java) on slow home Wi-Fi | Medium / medium | Byte progress + file counts, cancel/resume, retries with backoff; second run downloads nothing. |
+| Large first download (about 1 GB incl. Java: game 948 MB on disk, runtime 105 MB; measured in S01) on slow home Wi-Fi | Medium / medium | Byte progress + file counts, cancel/resume, retries with backoff; second run downloads nothing. |
 | Mojang endpoint changes | Low / high | Endpoints only in the XMCL adapter; manifest cache keeps installed versions playable. |
 
 ## 13. Extension points (spec §9), deliberately not built

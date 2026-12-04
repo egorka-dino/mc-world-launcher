@@ -67,6 +67,9 @@
     "onlyBuiltDependencies": [
       "electron",
       "esbuild"
-    ]
+    ],
+    "patchedDependencies": {
+      "@xmcl/unzip@2.2.0": "patches/@xmcl__unzip@2.2.0.patch"
+    }
   }
 }

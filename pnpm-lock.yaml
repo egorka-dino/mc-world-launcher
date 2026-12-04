@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@xmcl/unzip@2.2.0':
+    hash: 5db256688863b8a0ac87e04bc51d47eabfec029dea21044429ea6be2d73fa496
+    path: patches/@xmcl__unzip@2.2.0.patch
+
 importers:
 
   .:
@@ -3766,7 +3771,7 @@ snapshots:
 
   '@xmcl/core@2.16.3(@xmcl/yauzl@2.10.0)':
     dependencies:
-      '@xmcl/unzip': 2.2.0(@xmcl/yauzl@2.10.0)
+      '@xmcl/unzip': 2.2.0(patch_hash=5db256688863b8a0ac87e04bc51d47eabfec029dea21044429ea6be2d73fa496)(@xmcl/yauzl@2.10.0)
     transitivePeerDependencies:
       - '@xmcl/yauzl'
 
@@ -3784,7 +3789,7 @@ snapshots:
       '@xmcl/core': 2.16.3(@xmcl/yauzl@2.10.0)
       '@xmcl/file-transfer': 2.1.4
       '@xmcl/forge-site-parser': 2.0.9
-      '@xmcl/unzip': 2.2.0(@xmcl/yauzl@2.10.0)
+      '@xmcl/unzip': 2.2.0(patch_hash=5db256688863b8a0ac87e04bc51d47eabfec029dea21044429ea6be2d73fa496)(@xmcl/yauzl@2.10.0)
       '@xmcl/yauzl': 2.10.0
       tar-stream: 3.3.0(bare-buffer@3.7.4)
       undici: 7.30.3
@@ -3794,7 +3799,7 @@ snapshots:
       - bare-buffer
       - react-native-b4a
 
-  '@xmcl/unzip@2.2.0(@xmcl/yauzl@2.10.0)':
+  '@xmcl/unzip@2.2.0(patch_hash=5db256688863b8a0ac87e04bc51d47eabfec029dea21044429ea6be2d73fa496)(@xmcl/yauzl@2.10.0)':
     dependencies:
       '@xmcl/yauzl': 2.10.0
 
