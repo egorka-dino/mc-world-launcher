@@ -1,6 +1,6 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { UpdateService } from '../../src/main/update/UpdateService'
+import { UpdateBlockedError, UpdateService } from '../../src/main/update/UpdateService'
 import type { PlatformUpdater, UpdateEntry } from '../../src/main/update/UpdateService'
 import { manualUpdater } from '../../src/main/update/manualUpdater'
 import type { GameState } from '../../src/shared/lifecycle'
@@ -243,6 +243,64 @@ describe('UpdateService: apply', () => {
     await expect(t.svc.apply()).rejects.toThrow('cannot spawn')
     expect(t.svc.state()).toEqual({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
     expect(t.quit).not.toHaveBeenCalled()
+  })
+})
+
+describe('UpdateService: hot checks in main', () => {
+  it('apply while the game is installing/launching/stopping is refused even if the button was stale', async () => {
+    for (const kind of ['installing', 'launching', 'stopping'] as const) {
+      const t = setup()
+      await t.svc.check()
+      t.setKind(kind) // the controller moved on; notifyGameState was never called
+      await expect(t.svc.apply()).rejects.toThrow('busy')
+      expect(t.updater.apply).not.toHaveBeenCalled()
+      expect(t.quit).not.toHaveBeenCalled()
+      expect(t.svc.isApplying()).toBe(false)
+      expect(t.svc.state().kind).toBe('ready')
+    }
+  })
+
+  it('applyOnQuit does nothing while an install runs (the close guard may still cancel the quit)', async () => {
+    const t = setup()
+    await t.svc.check()
+    t.setKind('installing')
+    await t.svc.applyOnQuit()
+    expect(t.updater.apply).not.toHaveBeenCalled()
+  })
+
+  it('a running game does not block the update', async () => {
+    const t = setup({ kind: 'running' })
+    await t.svc.check()
+    await t.svc.apply()
+    expect(t.updater.apply).toHaveBeenCalledWith({ relaunch: true })
+  })
+
+  it('isApplying is true from the handoff on, so the window can be fenced', async () => {
+    const t = setup()
+    await t.svc.check()
+    let during = false
+    t.updater.apply.mockImplementationOnce(async () => { during = t.svc.isApplying() })
+    await t.svc.apply()
+    expect(during).toBe(true)
+    expect(t.svc.isApplying()).toBe(true)
+  })
+
+  it('an install that became impossible after staging falls back to the manual download and keeps the old version usable', async () => {
+    const t = setup()
+    await t.svc.check()
+    t.updater.apply.mockRejectedValueOnce(new UpdateBlockedError('the folder is not writable'))
+    await expect(t.svc.apply()).rejects.toBeInstanceOf(UpdateBlockedError)
+    expect(t.svc.state()).toEqual({ kind: 'manual', version: '0.2.1', url: 'https://dl.test/launcher' })
+    expect(t.quit).not.toHaveBeenCalled()
+    expect(t.svc.hasReady()).toBe(false)
+  })
+
+  it('confirmHealthy reaches the platform updater and never throws', async () => {
+    const t = setup()
+    const confirm = vi.fn(async () => { throw new Error('disk') })
+    ;(t.updater as PlatformUpdater).confirmHealthy = confirm
+    await expect(t.svc.confirmHealthy()).resolves.toBeUndefined()
+    expect(confirm).toHaveBeenCalledTimes(1)
   })
 })
 
