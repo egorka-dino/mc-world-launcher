@@ -305,6 +305,25 @@ describe('window preferences and close guard', () => {
     expect(controller.cancel).not.toHaveBeenCalled()
     expect(win.close).not.toHaveBeenCalled()
   })
+  it('shows one dialog however often close is pressed and closes only after the cancelled install has settled', async () => {
+    const { win, handlers } = fakeWindow()
+    let settle!: () => void
+    const settled = new Promise<void>((r) => (settle = r))
+    const controller = { state: () => ({ kind: 'installing' }) as GameState, cancel: vi.fn(), settled: () => settled }
+    let answer!: (v: { response: number; checkboxChecked: boolean }) => void
+    const box = vi.fn(() => new Promise<{ response: number; checkboxChecked: boolean }>((r) => (answer = r)))
+    attachCloseGuard(win as never, controller, box as never)
+    for (let i = 0; i < 3; i++) handlers.get('close')!({ preventDefault() { /* noop */ } })
+    expect(box).toHaveBeenCalledTimes(1)
+    answer({ response: 1, checkboxChecked: false })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(controller.cancel).toHaveBeenCalled()
+    expect(win.close).not.toHaveBeenCalled() // still writing files
+    settle()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(win.close).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['idle', 'running', 'checking', 'error'])('closes without asking in state %s', (kind) => {
     const { win, handlers } = fakeWindow()
     const box = vi.fn()

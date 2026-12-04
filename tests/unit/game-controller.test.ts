@@ -245,4 +245,75 @@ describe('GameController', () => {
     await c.refresh(); await c.settled()
     expect(n).toBe(after)
   })
+
+  describe('races (review findings 5 and 6)', () => {
+    it('a check that finished for the OLD game folder is discarded and repeated for the new one', async () => {
+      const c = make()
+      const byDir: Record<string, 'installed' | 'missing'> = { '/g': 'installed', '/new-empty': 'missing' }
+      let releaseFirst!: () => void
+      let calls = 0
+      java.installed = true
+      installation.status = async () => {
+        const dir = settings.value.gameDir
+        calls++
+        if (calls === 1) await new Promise<void>((r) => (releaseFirst = r)) // the first check is still reading the old folder
+        return byDir[dir] ?? 'missing'
+      }
+      await c.refresh()
+      settings.update({ gameDir: '/new-empty' }) // the player picks a new, empty folder while the check runs
+      releaseFirst()
+      await c.settled()
+      expect(c.state()).toEqual({ kind: 'idle', install: 'missing' }) // not the stale "installed" of /g
+      expect(calls).toBe(2)
+    })
+
+    it('a stale error from the old folder does not win either', async () => {
+      const c = make()
+      let release!: () => void
+      let calls = 0
+      installation.status = async () => {
+        calls++
+        if (calls === 1) { await new Promise<void>((r) => (release = r)); throw Object.assign(new Error('x'), { code: 'EACCES' }) }
+        return 'installed'
+      }
+      java.installed = true
+      await c.refresh()
+      settings.update({ selectedVersion: '1.20.4' })
+      release()
+      await c.settled()
+      expect(c.state()).toEqual({ kind: 'idle', install: 'installed' })
+    })
+
+    it('Play re-verifies the installation first: files that vanished since the last check are not launched', async () => {
+      const c = make()
+      installation.state = 'installed'; java.installed = true
+      await ready(c)
+      expect(c.state()).toEqual({ kind: 'idle', install: 'installed' })
+      installation.state = 'partial' // the folder was changed behind the launcher's back
+      await c.primary(); await c.settled()
+      expect(launch.startCalls).toBe(0)
+      expect(c.state()).toMatchObject({ kind: 'error', retry: 'play', error: { code: 'INSTALL_INCOMPLETE' } })
+      await c.retry(); await c.settled() // retry re-checks, installs what is missing, then plays
+      expect(installation.installCalls).toBe(1)
+      expect(c.state().kind).toBe('running')
+    })
+
+    it('cancel wins even when the installer finishes successfully at the same moment: no automatic launch', async () => {
+      const c = make()
+      await ready(c)
+      let release!: () => void
+      installation.install = async () => {
+        await new Promise<void>((r) => (release = r))
+        installation.state = 'installed' // completes normally although cancel() was called
+      }
+      await c.primary()
+      await new Promise((r) => setTimeout(r, 10))
+      expect(c.state().kind).toBe('installing')
+      c.cancel()
+      release()
+      await c.settled()
+      expect(launch.startCalls).toBe(0)
+      expect(c.state()).toEqual({ kind: 'idle', install: 'installed' })
+    })
+  })
 })

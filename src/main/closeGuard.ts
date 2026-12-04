@@ -15,13 +15,16 @@ export const CLOSE_COPY = {
  */
 export function attachCloseGuard(
   win: BrowserWindow,
-  controller: Pick<GameController, 'state' | 'cancel'>,
+  controller: Pick<GameController, 'state' | 'cancel'> & { settled?: () => Promise<void> },
   showMessageBox: (win: BrowserWindow, options: MessageBoxOptions) => Promise<MessageBoxReturnValue>,
 ): void {
   let confirmed = false
+  let asking = false
   win.on('close', (event) => {
     if (confirmed || controller.state().kind !== 'installing') return
     event.preventDefault()
+    if (asking) return // one dialog at a time, however often the close button is pressed
+    asking = true
     void showMessageBox(win, {
       type: 'question',
       message: CLOSE_COPY.title,
@@ -29,11 +32,16 @@ export function attachCloseGuard(
       buttons: [CLOSE_COPY.keep, CLOSE_COPY.quit],
       defaultId: 0,
       cancelId: 0,
-    }).then(({ response }) => {
+    }).then(async ({ response }) => {
+      asking = false
       if (response !== 1) return
       confirmed = true
       controller.cancel()
+      // Let the aborted install finish writing before the window (and the app) goes away.
+      await controller.settled?.().catch(() => undefined)
       win.close()
+    }, () => {
+      asking = false
     })
   })
 }

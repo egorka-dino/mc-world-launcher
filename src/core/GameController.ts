@@ -179,19 +179,29 @@ export class GameControllerImpl implements GameController {
     this.dispatch({ type: 'FAIL', error, retry })
   }
 
-  /** Status of the selected version. Game files complete but no usable Java yet counts as `partial` (Java is part of the install). */
+  /**
+   * Status of the selected version. Game files complete but no usable Java yet counts as `partial` (Java is part of the
+   * install). The result is only used if version, game folder and Java preference did not change while diagnosing;
+   * otherwise it describes the wrong installation and the check runs again.
+   */
   private async doCheck(): Promise<void> {
-    const id = this.d.settings.get().selectedVersion
-    try {
-      let status: InstallStatus = await this.d.installation.status(id)
-      if (status === 'installed') {
-        const java = await this.d.java.resolve(id).catch(() => null)
-        // A broken custom Java is not an install problem: it is reported when launching, with its own message.
-        if (java && 'missing' in java) status = 'partial'
+    for (let attempt = 0; ; attempt++) {
+      const before = JSON.stringify(this.watchKey())
+      try {
+        const id = this.d.settings.get().selectedVersion
+        let status: InstallStatus = await this.d.installation.status(id)
+        if (status === 'installed') {
+          const java = await this.d.java.resolve(id).catch(() => null)
+          // A broken custom Java is not an install problem: it is reported when launching, with its own message.
+          if (java && 'missing' in java) status = 'partial'
+        }
+        if (JSON.stringify(this.watchKey()) !== before && attempt < 5) continue // stale: settings changed meanwhile
+        this.dispatch({ type: 'CHECKED', status })
+      } catch (e) {
+        if (JSON.stringify(this.watchKey()) !== before && attempt < 5) continue
+        this.fail(e, 'check')
       }
-      this.dispatch({ type: 'CHECKED', status })
-    } catch (e) {
-      this.fail(e, 'check')
+      return
     }
   }
 
@@ -202,7 +212,10 @@ export class GameControllerImpl implements GameController {
     try {
       await this.d.java.ensure(id, onProgress, ac.signal)
       await this.d.installation.install(id, onProgress, ac.signal)
-      this.dispatch({ type: 'INSTALLED' })
+      // XMCL can finish successfully when the abort arrives after the last file: the user's cancel still wins and must
+      // never turn into an automatic launch.
+      if (ac.signal.aborted) this.dispatch({ type: 'CANCEL' })
+      else this.dispatch({ type: 'INSTALLED' })
     } catch (e) {
       if (ac.signal.aborted || toPublicError(e).code === 'CANCELLED') this.dispatch({ type: 'CANCEL' })
       else this.fail(e, thenPlay ? 'play' : 'install')
@@ -215,6 +228,8 @@ export class GameControllerImpl implements GameController {
     const id = this.d.settings.get().selectedVersion
     try {
       const session = this.d.session.launchSession()
+      // The state may be minutes old (files moved or deleted since the last check): verify right before starting.
+      if ((await this.d.installation.status(id)) !== 'installed') throw new LauncherError('INSTALL_INCOMPLETE')
       const java = await this.d.java.ensure(id, () => undefined, new AbortController().signal)
       this.d.diagnostics.startGameLog(id)
       const handle = await this.d.launch.start({ versionId: id, java, session })
