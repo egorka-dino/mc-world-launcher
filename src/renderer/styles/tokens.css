@@ -105,6 +105,9 @@ body,
 #root {
   height: 100%;
 }
+body {
+  text-wrap: pretty; /* no lone last word such as the "_" of the nickname hint */
+}
 #root {
   display: flex;
   flex-direction: column;
@@ -167,7 +170,13 @@ pre {
   width: 100%;
   min-height: 56px;
   padding: 0 8px;
-  font-size: 20px;
+  font-size: 17px;
+  white-space: nowrap; /* the long labels ("Доустановить и играть") must stay on one line at 800 and 1000 px */
+}
+@media (min-width: 900px) {
+  .ui-button-play {
+    font-size: 19px;
+  }
 }
 .ui-button-icon {
   width: 44px;

@@ -80,3 +80,26 @@ it('locks settings that affect the game while running and supports Esc to go bac
   await user.keyboard('{Escape}')
   expect(onBack).toHaveBeenCalledOnce()
 })
+
+it('labels the Java by the origin the service reports, not by a guess from its path (review P3)', async () => {
+  const { bridge } = createFakeBridge()
+  const probe = { path: '/anywhere/else/bin/java', version: '21.0.13.1', major: 21, arch: 'arm64' as const }
+  for (const [origin, label] of [['managed', 'скачана лаунчером'], ['system', 'найдена на компьютере']] as const) {
+    cleanup()
+    vi.spyOn(bridge.java, 'detect').mockResolvedValue({ ok: true, value: [{ ...probe, origin }] })
+    const appInfo = { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb: 16384 } as const
+    render(
+      <SettingsScreen bridge={bridge} game={{ kind: 'idle', install: 'installed' }} appInfo={appInfo} appError={undefined}
+        settings={defaultSettings({ totalMemoryMb: 16384, gameDir: '/Users/Player/game' })} settingsError={undefined} session={undefined}
+        onBack={vi.fn()} onEditNickname={vi.fn()} updateSettings={bridge.settings.update} />,
+    )
+    expect(await screen.findByText(new RegExp(label))).toBeTruthy()
+  }
+})
+
+it('the settings scroll area is a positioned box, so the visually hidden switch input cannot stretch the whole page (double scrollbar)', () => {
+  show(16384)
+  const main = document.querySelector('main')
+  expect(main?.className).toContain('relative')
+  expect(main?.className).toContain('overflow-y-auto')
+})

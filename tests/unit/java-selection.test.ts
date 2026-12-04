@@ -160,6 +160,7 @@ describe('JavaService (fake runtime)', () => {
     expect((await none.svc.detect()).map((x) => x.path)).toEqual(['/sys/java21'])
     const withManaged = make({ scan: [p('/sys/java21', 21), p(managedPath, 21)], probes: { [managedPath]: p(managedPath, 21) } })
     expect((await withManaged.svc.detect()).map((x) => x.path)).toEqual([managedPath, '/sys/java21'])
+    expect((await withManaged.svc.detect()).map((x) => x.origin)).toEqual(['managed', 'system'])
   })
 
   it('maps install failures: abort → CANCELLED, ENOSPC → DISK_FULL, others → JAVA_DOWNLOAD_FAILED', async () => {

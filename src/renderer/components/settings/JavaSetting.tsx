@@ -52,9 +52,8 @@ export function JavaSetting({
   const [pending, setPending] = useState(false)
   const customSelected = custom || preference.mode === 'custom'
   const path = draft ?? (preference.mode === 'custom' ? preference.path : '')
-  const resolveLabel = detected?.path.includes('/MC World Launcher/runtimes/')
-    ? 'settings.javaManaged'
-    : 'settings.javaSystem'
+  // The service says where a Java came from; the path is not a reliable hint (the data folder can be anywhere).
+  const resolveLabel = detected?.origin === 'managed' ? 'settings.javaManaged' : 'settings.javaSystem'
 
   async function save(java: JavaPreference) {
     const result = await onSave(java)

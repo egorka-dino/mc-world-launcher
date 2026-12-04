@@ -76,7 +76,7 @@ export default function SettingsScreen({
   }
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto">
+    <main className="relative min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[688px] px-6 pb-6">
         {locked && (
           <p role="status" className="pt-4 text-sm text-accent-2">

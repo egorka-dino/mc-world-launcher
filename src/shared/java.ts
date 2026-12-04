@@ -11,6 +11,8 @@ export interface JavaProbe {
   major: number
   arch: CpuArch
   vendor?: string
+  /** Where the launcher found it: its own downloaded runtime or somewhere on this computer. Set by `JavaService.detect()`. */
+  origin?: 'managed' | 'system'
 }
 
 export type JavaSource = 'managed' | 'system' | 'custom'

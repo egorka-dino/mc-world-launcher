@@ -219,9 +219,14 @@ export default function PlayScreen({
           showRecovery={showRecovery}
           onRecover={recover}
           onDetails={onOpenLogs}
-          onDismiss={() => {
-            void perform(bridge.game.refresh)
-          }}
+          onDismiss={
+            // The missing-version-list banner stays until the list is back: dismissing it would only hide the reason Play is unavailable.
+            localError || lifecycleError || gameError
+              ? () => {
+                  void perform(bridge.game.refresh)
+                }
+              : undefined
+          }
         />
       ) : (
         cached && <OfflineBanner />

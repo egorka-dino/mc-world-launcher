@@ -126,3 +126,37 @@ it('preserves invalid nickname text and opens the dialog on one Enter press', as
   expect(saveNickname).not.toHaveBeenCalled()
   expect(primary).not.toHaveBeenCalled()
 })
+
+function playScreen(over: Record<string, unknown>) {
+  const { bridge } = createFakeBridge()
+  return render(
+    <PlayScreen
+      bridge={bridge} game={{ kind: 'idle', install: 'installed' }} gameError={undefined} lastInstall="installed"
+      session={{ nickname: '', uuid: null }} settings={undefined} versions={undefined} versionsError={undefined}
+      updateSettings={bridge.settings.update} saveNickname={bridge.session.setNickname} refreshVersions={vi.fn()}
+      onOpenLogs={vi.fn()} onSettings={vi.fn()} onNeedNickname={vi.fn()} {...over}
+    />,
+  )
+}
+
+it('an empty nickname shows the rule as a hint, not the offline line (DESIGN §5.1)', () => {
+  playScreen({})
+  expect(screen.getByText('От 3 до 16 символов: латинские буквы, цифры и _')).toBeTruthy()
+  expect(screen.queryByText('Без входа в аккаунт')).toBeNull()
+})
+
+it('a saved nickname shows the offline line', () => {
+  playScreen({ session: { nickname: 'Steve', uuid: 'u' } })
+  expect(screen.getByText('Без входа в аккаунт')).toBeTruthy()
+})
+
+it('the missing-version-list banner has no close button (closing it would only hide why Play is unavailable)', () => {
+  playScreen({ session: { nickname: 'Steve', uuid: 'u' }, versionsError: 'MANIFEST_UNAVAILABLE' })
+  expect(screen.getByRole('alert')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Закрыть' })).toBeNull()
+})
+
+it('a lifecycle error banner can still be closed', () => {
+  playScreen({ session: { nickname: 'Steve', uuid: 'u' }, game: { kind: 'error', retry: 'play', error: publicError('GAME_CRASHED', { code: 1 }) } })
+  expect(screen.getByRole('button', { name: 'Закрыть' })).toBeTruthy()
+})

@@ -33,7 +33,8 @@ export function ErrorBanner({
   showRecovery: boolean
   onRecover(): void
   onDetails(): void
-  onDismiss(): void
+  /** Omitted for problems that closing the banner cannot fix (e.g. the version list is missing). */
+  onDismiss?: (() => void) | undefined
 }) {
   const [copyFailed, setCopyFailed] = useState(false)
   const { title, hint, action } = errorCopy(error)
@@ -64,9 +65,11 @@ export function ErrorBanner({
         >
           {t('diag.copy')}
         </Button>
-        <IconButton label={t('common.close')} onClick={onDismiss}>
-          <X size={18} aria-hidden />
-        </IconButton>
+        {onDismiss && (
+          <IconButton label={t('common.close')} onClick={onDismiss}>
+            <X size={18} aria-hidden />
+          </IconButton>
+        )}
       </div>
       {copyFailed && (
         <p role="alert" className="text-sm text-danger-text">

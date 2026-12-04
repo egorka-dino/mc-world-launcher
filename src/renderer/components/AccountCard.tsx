@@ -40,7 +40,8 @@ export function AccountCard({
         id={hint}
         className={`min-h-4.5 text-[13px] leading-[1.35] ${invalid ? 'text-danger-text' : 'text-text-soft'}`}
       >
-        {invalid ? (
+        {invalid || draft === '' ? (
+          // An empty name gets the rule as a calm hint (DESIGN §5.1), not the offline line and not an error colour.
           t('profile.error')
         ) : (
           <span className="flex items-center gap-1.5">

@@ -113,7 +113,7 @@ export function PlayBar({
     <div className="order-last shrink-0">
       <div
         aria-busy={kind === 'checking'}
-        className="grid min-h-[120px] grid-cols-[260px_minmax(0,1fr)_220px] items-center gap-4 border-t border-border bg-panel px-[var(--window-gutter)] py-3 min-[900px]:grid-cols-[280px_minmax(0,1fr)_236px] min-[900px]:gap-6"
+        className="grid min-h-[120px] grid-cols-[250px_minmax(0,1fr)_240px] items-center gap-4 border-t border-border bg-panel px-[var(--window-gutter)] py-3 min-[900px]:grid-cols-[280px_minmax(0,1fr)_264px] min-[900px]:gap-6"
       >
         <AccountCard
           draft={draft}

@@ -95,7 +95,8 @@ export class JavaServiceImpl implements JavaService {
     const managed = await this.requirement(this.d.settings.get().selectedVersion)
       .then((r) => this.d.runtime.probe(this.d.managedJavaPath(join(this.d.runtimesDir, r.component))))
       .catch(() => undefined)
-    return managed ? [managed, ...scanned.filter((p) => p.path !== managed.path)] : scanned
+    const system = scanned.filter((p) => p.path !== managed?.path).map((p) => ({ ...p, origin: 'system' as const }))
+    return managed ? [{ ...managed, origin: 'managed' as const }, ...system] : system
   }
 
   private requireApproved(path: string): void {
