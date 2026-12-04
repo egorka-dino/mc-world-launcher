@@ -123,9 +123,10 @@ export const ru = {
   'servers.stale': 'Нет связи с сайтом. Показываем сохранённый список.',
   'servers.empty': 'Сейчас серверов нет. Загляни позже!',
   'servers.online': 'Работает',
-  'servers.starting': 'Запускается',
+  'servers.starting': 'Просыпается',
   'servers.offline': 'Сервер спит',
-  'servers.offlineHint': 'Зайти можно, когда он проснётся. Загляни позже!',
+  'servers.offlineHint':
+    'Спящий сервер просыпается, когда ты на него заходишь. Это займёт около минуты. Если игра напишет, что сервер запускается, подожди и зайди ещё раз.',
   'servers.unknown': 'Не знаем, работает ли',
   'servers.players': '{online} из {max} игроков',
   'servers.versionMismatch': 'Сервер на версии {server}, а у тебя {game}. Может не пустить.',

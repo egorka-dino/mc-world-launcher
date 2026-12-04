@@ -26,30 +26,26 @@ export interface ServersPanelProps {
   onVersion(version: string): void
 }
 
-function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion }: { server: LauncherServer } & Omit<ServersPanelProps, 'state' | 'onRefresh'>) {
+function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion, asleepHintId }: { server: LauncherServer; asleepHintId: string } & Omit<ServersPanelProps, 'state' | 'onRefresh'>) {
   const id = useId()
   const status = statusCopy[server.status]
   const serverVersion = minecraftVersionOf(server.version)
   const mismatch = serverVersion !== null && serverVersion !== gameVersion
   const canSwitch = mismatch && versions.includes(serverVersion)
-  const asleep = server.status === 'offline'
+  // A sleeping (or waking) server starts when someone joins (Exaroton autostart): joining is how you wake it.
+  const asleep = server.status === 'offline' || server.status === 'starting'
   return (
     <li className="flex items-center gap-3 border-t border-border py-2.5 first:border-t-0">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <p id={`${id}-name`} className="truncate font-semibold" title={server.name}>
           {server.name}
         </p>
-        <span className="flex flex-wrap items-baseline gap-x-1.5">
+        <span className="flex flex-wrap items-baseline gap-x-3">
           <Status tone={status.tone}>{t(status.key)}</Status>
           {server.status === 'online' && server.players && (
-            <span className="text-[13px] text-text-soft">· {t('servers.players', { online: server.players.online, max: server.players.max })}</span>
+            <span className="text-[13px] text-text-soft">{t('servers.players', { online: server.players.online, max: server.players.max })}</span>
           )}
         </span>
-        {asleep && (
-          <p id={`${id}-asleep`} className="text-[13px] leading-[1.4] text-text-soft">
-            {t('servers.offlineHint')}
-          </p>
-        )}
         {mismatch && (
           <p className="text-[13px] leading-[1.4] text-accent-2">
             {t('servers.versionMismatch', { server: serverVersion, game: gameVersion })}
@@ -72,8 +68,8 @@ function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion 
       <Button
         className="shrink-0"
         aria-label={t('servers.playOn', { name: server.name })}
-        aria-describedby={asleep ? `${id}-asleep` : undefined}
-        disabled={disabled || asleep}
+        aria-describedby={asleep ? asleepHintId : undefined}
+        disabled={disabled}
         onClick={() => onPlay(server)}
       >
         <Play size={18} aria-hidden />
@@ -116,12 +112,18 @@ export function ServersPanel({ state, gameVersion, versions, disabled, onRefresh
         ) : (
           <>
             {state.failed && <p className="pb-1 text-[13px] text-accent-2">{t('servers.stale')}</p>}
+            {/* Said once for the list, not on every sleeping row. */}
+            {state.servers.some((server) => server.status === 'offline' || server.status === 'starting') && (
+              <p id={`${id}-asleep`} className="pb-1 text-[13px] leading-[1.4] text-text-soft">
+                {t('servers.offlineHint')}
+              </p>
+            )}
             {state.servers.length === 0 ? (
               <p className="py-2 text-sm text-text-soft">{t('servers.empty')}</p>
             ) : (
               <ul>
                 {state.servers.map((server) => (
-                  <ServerRow key={server.id} server={server} gameVersion={gameVersion} versions={versions} disabled={disabled} onPlay={onPlay} onVersion={onVersion} />
+                  <ServerRow key={server.id} asleepHintId={`${id}-asleep`} server={server} gameVersion={gameVersion} versions={versions} disabled={disabled} onPlay={onPlay} onVersion={onVersion} />
                 ))}
               </ul>
             )}

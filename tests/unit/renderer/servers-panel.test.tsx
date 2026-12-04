@@ -37,18 +37,26 @@ describe('ServersPanel', () => {
     expect(rows).toHaveLength(3)
     expect(rows[0]!.textContent).toContain('Работает')
     expect(rows[0]!.textContent).toContain('3 из 20 игроков')
-    expect(rows[1]!.textContent).toContain('Запускается')
+    expect(rows[1]!.textContent).toContain('Просыпается')
     expect(rows[2]!.textContent).toContain('Сервер спит')
-    expect(rows[2]!.textContent).toContain('Зайти можно, когда он проснётся')
+    expect(region.textContent).toContain('Спящий сервер просыпается, когда ты на него заходишь')
+    expect(rows[2]!.textContent).not.toContain('Спящий сервер')
     expect(rows[2]!.textContent).not.toContain('игроков')
     await user.click(screen.getByRole('button', { name: 'Играть на сервере MC World: Выживание' }))
     expect(props.onPlay).toHaveBeenCalledExactlyOnceWith(list.servers[0])
   })
 
-  it('an offline server cannot be joined; a busy game disables every join', () => {
+  it('a sleeping or waking server can be joined (joining wakes it) and its button is described by the wake-up hint; a busy game disables every join', () => {
     panel(list)
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Играть на сервере Мини-игры' }).disabled).toBe(true)
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Играть на сервере Креатив' }).disabled).toBe(false)
+    for (const name of ['Мини-игры', 'Креатив']) {
+      const button = screen.getByRole<HTMLButtonElement>('button', { name: `Играть на сервере ${name}` })
+      expect(button.disabled).toBe(false)
+      expect(document.getElementById(button.getAttribute('aria-describedby')!)!.textContent).toContain('около минуты')
+    }
+    expect(screen.getByRole('button', { name: 'Играть на сервере MC World: Выживание' }).getAttribute('aria-describedby')).toBeNull()
+    cleanup()
+    panel({ ...list, servers: [list.servers[0]!] })
+    expect(screen.queryByText(/Спящий сервер/)).toBeNull()
     cleanup()
     panel(list, { disabled: true })
     for (const b of screen.getAllByRole<HTMLButtonElement>('button', { name: /^Играть на сервере/ })) expect(b.disabled).toBe(true)
