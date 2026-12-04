@@ -17,7 +17,7 @@ jobs:
       matrix:
         arch: [arm64, x64]
     # Both architectures are built on the arm64 runner: the app has no native modules, so cross-building is safe.
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

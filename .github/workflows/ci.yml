@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4 # pnpm version comes from "packageManager" in package.json
@@ -30,7 +30,7 @@ jobs:
 
   # Real Mojang endpoints: allowed to fail on transient network errors, never blocks a merge.
   network:
-    runs-on: macos-14
+    runs-on: macos-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
