@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { Play, RotateCw } from 'lucide-react'
+import { minecraftVersionOf } from '@shared/servers'
 import type { LauncherServer, ServerListState, ServerStatus } from '@shared/servers'
 import { t } from '../i18n/t'
 import { Status } from './Status'
@@ -28,8 +29,10 @@ export interface ServersPanelProps {
 function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion }: { server: LauncherServer } & Omit<ServersPanelProps, 'state' | 'onRefresh'>) {
   const id = useId()
   const status = statusCopy[server.status]
-  const mismatch = server.version !== null && server.version !== gameVersion
-  const canSwitch = mismatch && server.version !== null && versions.includes(server.version)
+  const serverVersion = minecraftVersionOf(server.version)
+  const mismatch = serverVersion !== null && serverVersion !== gameVersion
+  const canSwitch = mismatch && versions.includes(serverVersion)
+  const asleep = server.status === 'offline'
   return (
     <li className="flex items-center gap-3 border-t border-border py-2.5 first:border-t-0">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -42,9 +45,14 @@ function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion 
             <span className="text-[13px] text-text-soft">· {t('servers.players', { online: server.players.online, max: server.players.max })}</span>
           )}
         </span>
+        {asleep && (
+          <p id={`${id}-asleep`} className="text-[13px] leading-[1.4] text-text-soft">
+            {t('servers.offlineHint')}
+          </p>
+        )}
         {mismatch && (
           <p className="text-[13px] leading-[1.4] text-accent-2">
-            {t('servers.versionMismatch', { server: server.version ?? '', game: gameVersion })}
+            {t('servers.versionMismatch', { server: serverVersion, game: gameVersion })}
             {canSwitch && (
               <>
                 {' '}
@@ -52,9 +60,9 @@ function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion 
                   type="button"
                   className="text-link underline underline-offset-2 hover:text-link-hover disabled:opacity-50"
                   disabled={disabled}
-                  onClick={() => server.version && onVersion(server.version)}
+                  onClick={() => onVersion(serverVersion)}
                 >
-                  {t('servers.switchVersion', { version: server.version ?? '' })}
+                  {t('servers.switchVersion', { version: serverVersion })}
                 </button>
               </>
             )}
@@ -64,7 +72,8 @@ function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion 
       <Button
         className="shrink-0"
         aria-label={t('servers.playOn', { name: server.name })}
-        disabled={disabled || server.status === 'offline'}
+        aria-describedby={asleep ? `${id}-asleep` : undefined}
+        disabled={disabled || asleep}
         onClick={() => onPlay(server)}
       >
         <Play size={18} aria-hidden />

@@ -12,9 +12,10 @@ export const DEFAULT_MINECRAFT_PORT = 25565
 
 /**
  * A host name or an IPv4 address, nothing else: the value ends up in the game's command line and in servers.dat, so a
- * leading `-`, spaces, slashes or a `host:port` mix are refused here rather than escaped later.
+ * leading `-`, spaces, slashes or a `host:port` mix are refused here rather than escaped later. Underscores are allowed:
+ * real MC-World servers use them (`Geyser_craft.exaroton.me`) and the game resolves them.
  */
-const HOST = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*$/
+const HOST = /^(?=.{1,253}$)[A-Za-z0-9_][A-Za-z0-9_-]{0,62}(?:\.[A-Za-z0-9_][A-Za-z0-9_-]{0,62})*$/
 
 export const SERVER_STATUSES = ['online', 'offline', 'starting', 'unknown'] as const
 export type ServerStatus = (typeof SERVER_STATUSES)[number]
@@ -105,6 +106,15 @@ export function normalizeAddress(ip: string): string | null {
   if (!m) return null
   const port = m[2] === undefined ? DEFAULT_MINECRAFT_PORT : Number(m[2])
   return port === DEFAULT_MINECRAFT_PORT ? m[1]! : `${m[1]}:${port}`
+}
+
+/**
+ * The Minecraft version inside the site's version text: `26.3 (0.20.1)` and `26.3 (273)` (plugin/build numbers) are 26.3.
+ * `null` when there is none, and then no version warning is shown.
+ */
+export function minecraftVersionOf(version: string | null): string | null {
+  const m = version === null ? null : /(?:^|[^\d.])(\d+\.\d+(?:\.\d+)?)(?![\d.])/.exec(version)
+  return m ? m[1]! : null
 }
 
 /** Where the game should connect right after it starts (quick play). */

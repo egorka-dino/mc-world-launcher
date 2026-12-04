@@ -6,7 +6,7 @@ import { FileServerListCache, HttpServerListSource } from '../../src/adapters/se
 import { ServerServiceImpl } from '../../src/core/services/ServerService'
 import type { CachedServerList, ServerListCache } from '../../src/core/services/ServerService'
 import type { KeyValueStore, ServerListSource, ServersDatFile } from '../../src/core/ports'
-import { normalizeAddress, parseServerList, serverAddress } from '../../src/shared/servers'
+import { minecraftVersionOf, normalizeAddress, parseServerList, serverAddress } from '../../src/shared/servers'
 import type { ServerList } from '../../src/shared/servers'
 import { spyLogger } from '../helpers/testDeps'
 
@@ -25,6 +25,28 @@ describe('parseServerList (API contract)', () => {
     ])
   })
 
+  it('accepts the live site response as returned on 2026-12-04 (underscores in exaroton hosts, versions with build numbers)', () => {
+    const live = {
+      servers: [
+        { id: 'Cgu4IY2gkpXSEIRT', name: 'GGcraftr4r', address: 'GGcraftr4r.exaroton.me', port: null, version: '26.3 (0.20.1)', status: 'offline', players: { online: 0, max: 20 } },
+        { id: 'DofuITi6yRp3OPCQ', name: 'enot-poloskunMINECRA', address: 'enot-poloskunMINECRA.exaroton.me', port: null, version: '26.3 (273)', status: 'offline', players: { online: 0, max: 99 } },
+        { id: 'ob5HihYrqdICYIMH', name: 'Geyser_craft', address: 'Geyser_craft.exaroton.me', port: null, version: '26.3', status: 'offline', players: { online: 0, max: 20 } },
+        { id: 'zPsnLTSwl6zlN0bQ', name: 'egorkadino', address: 'egorkadino.exaroton.me', port: null, version: '26.3', status: 'offline', players: { online: 0, max: 20 } },
+      ],
+    }
+    const { servers } = parseServerList(live)
+    expect(servers.map((s) => s.address)).toEqual(['ggcraftr4r.exaroton.me', 'enot-poloskunminecra.exaroton.me', 'geyser_craft.exaroton.me', 'egorkadino.exaroton.me'])
+    expect(servers.map((s) => minecraftVersionOf(s.version))).toEqual(['26.3', '26.3', '26.3', '26.3'])
+  })
+
+  it('minecraftVersionOf finds the game version in the site text', () => {
+    expect(minecraftVersionOf('26.3 (0.20.1)')).toBe('26.3')
+    expect(minecraftVersionOf('1.21.1')).toBe('1.21.1')
+    expect(minecraftVersionOf('Paper 1.21.4')).toBe('1.21.4')
+    expect(minecraftVersionOf('Paper')).toBeNull()
+    expect(minecraftVersionOf(null)).toBeNull()
+  })
+
   it('tolerates missing optional fields and unknown statuses; extra keys are dropped', () => {
     const [s] = parseServerList({ servers: [{ id: 'a', name: 'A', address: '10.0.0.5', status: 'maintenance', extra: 1 }] }).servers
     expect(s).toEqual({ id: 'a', name: 'A', address: '10.0.0.5', port: null, version: null, status: 'unknown', players: null })
@@ -33,6 +55,8 @@ describe('parseServerList (API contract)', () => {
   it('skips entries that are unsafe or broken, keeps the others', () => {
     const bad = [
       { id: 'x1', name: 'A', address: '--jvm-arg', port: null },
+      { id: 'x1b', name: 'A', address: '-x.example', port: null },
+      { id: 'x1c', name: 'A', address: 'a/b.example', port: null },
       { id: 'x2', name: 'A', address: 'host.example:25565' },
       { id: 'x3', name: 'A', address: 'host example' },
       { id: 'x4', name: 'A', address: 'host.example', port: 70000 },

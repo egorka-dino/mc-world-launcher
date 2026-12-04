@@ -38,7 +38,9 @@ describe('ServersPanel', () => {
     expect(rows[0]!.textContent).toContain('Работает')
     expect(rows[0]!.textContent).toContain('3 из 20 игроков')
     expect(rows[1]!.textContent).toContain('Запускается')
-    expect(rows[2]!.textContent).toContain('Выключен')
+    expect(rows[2]!.textContent).toContain('Сервер спит')
+    expect(rows[2]!.textContent).toContain('Зайти можно, когда он проснётся')
+    expect(rows[2]!.textContent).not.toContain('игроков')
     await user.click(screen.getByRole('button', { name: 'Играть на сервере MC World: Выживание' }))
     expect(props.onPlay).toHaveBeenCalledExactlyOnceWith(list.servers[0])
   })
@@ -59,6 +61,15 @@ describe('ServersPanel', () => {
     expect(screen.queryByText(/Сервер на версии 26\.3/)).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Выбрать 1.21.1' }))
     expect(props.onVersion).toHaveBeenCalledExactlyOnceWith('1.21.1')
+  })
+
+  it('reads the Minecraft version out of texts like "26.3 (0.20.1)": no warning for those', () => {
+    const servers = list.servers.map((s, i) => ({ ...s, version: ['26.3 (0.20.1)', '26.3 (273)', 'Paper'][i]! }))
+    panel({ ...list, servers })
+    expect(screen.queryByText(/Сервер на версии/)).toBeNull()
+    cleanup()
+    panel({ ...list, servers: [{ ...list.servers[0]!, version: '1.21.1 (Paper 133)' }] })
+    expect(screen.getByText(/Сервер на версии 1\.21\.1, а у тебя 26\.3/)).toBeTruthy()
   })
 
   it('no switch link for a version the launcher does not offer', () => {
