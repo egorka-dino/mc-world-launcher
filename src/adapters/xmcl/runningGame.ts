@@ -40,35 +40,62 @@ const ps = (pid: number, column: 'lstart' | 'command'): Promise<string | null> =
     execFile('ps', ['-p', String(pid), '-o', `${column}=`], { timeout: 5000 }, (err, stdout) => resolve(err ? null : stdout.trim() || null))
   })
 
-const inspectWindowsProcess: ProcessInspector = (pid) =>
-  new Promise((resolve) => {
+/**
+ * Windows: start time and command line from CIM. The first CIM query on a machine (WMI provider host not yet running, PowerShell
+ * not yet in the file cache) can take well over 10 s on a busy PC, e.g. while Minecraft itself is loading. A query that times out
+ * or fails rejects (identity unknown); only an answer without the process resolves null (not running).
+ */
+const inspectWindowsProcess = (pid: number, timeoutMs: number): Promise<{ started: string; command: string } | null> =>
+  new Promise((resolve, reject) => {
     const powershell = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const script = [
+      "$ErrorActionPreference = 'Stop'",
       '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
       `$proc = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'`,
       'if ($proc.CommandLine -and $proc.CreationDate) {',
       '  @{ started = $proc.CreationDate.ToUniversalTime().Ticks.ToString(); command = $proc.CommandLine } | ConvertTo-Json -Compress',
       '}',
     ].join('\n')
-    // A cold PowerShell/CIM start can take several seconds on a busy machine.
-    execFile(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15_000, windowsHide: true }, (err, stdout) => {
-      if (err || !stdout.trim()) return resolve(null)
+    const t0 = Date.now()
+    execFile(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(`process lookup failed after ${Date.now() - t0} ms: ${err.killed ? 'timed out' : err.message} ${String(stderr).trim()}`.trim()))
+      if (!stdout.trim()) return resolve(null)
       try {
         const info = JSON.parse(stdout) as { started?: unknown; command?: unknown }
         resolve(typeof info.started === 'string' && typeof info.command === 'string' ? { started: info.started, command: info.command } : null)
       } catch {
-        resolve(null)
+        reject(new Error(`process lookup returned unreadable output: ${stdout.slice(0, 200)}`))
       }
     })
   })
 
-/** Identity of a live process: its start time and command line. */
-export const inspectProcess: ProcessInspector = async (pid) => {
+/**
+ * Retries a lookup that failed (rejected) after a short backoff; a definite answer (info or null) is returned at once. The last
+ * failure is rethrown, so the caller can tell "not running" from "could not check".
+ */
+export function retryingInspector(inner: ProcessInspector, delaysMs: readonly number[], sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): ProcessInspector {
+  return async (pid) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await inner(pid)
+      } catch (e) {
+        const delay = delaysMs[attempt]
+        if (delay === undefined) throw e
+        await sleep(delay)
+      }
+    }
+  }
+}
+
+const inspectOnce: ProcessInspector = async (pid) => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null
-  if (process.platform === 'win32') return inspectWindowsProcess(pid)
+  if (process.platform === 'win32') return inspectWindowsProcess(pid, 20_000)
   const [started, command] = await Promise.all([ps(pid, 'lstart'), ps(pid, 'command')])
   return started && command ? { started, command } : null
 }
+
+/** Identity of a live process: its start time and command line. Null: no such process. Rejects: could not be checked. */
+export const inspectProcess: ProcessInspector = retryingInspector(inspectOnce, [1000, 3000])
 
 function isAlive(pid: number): boolean {
   try {
