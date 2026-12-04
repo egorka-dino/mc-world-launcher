@@ -22,6 +22,7 @@ export interface RunningGameRegistry {
   clear(): void
 }
 
+/** Start time and command line of a live process; null when there is no such process. Rejects when the lookup itself failed. */
 export type ProcessInspector = (pid: number) => Promise<{ started: string; command: string } | null>
 
 function commandIncludesPath(command: string, path: string): boolean {
@@ -85,7 +86,11 @@ export class LaunchServiceImpl implements LaunchService {
   private async remember(handle: GameProcessHandle, versionId: string, javaPath: string, gameDir: string): Promise<void> {
     const { registry, inspect } = this.d
     if (!registry || !inspect) return
-    const info = await inspect(handle.pid).catch(() => null)
+    const info = await inspect(handle.pid).catch((e: unknown) => {
+      // Saved without a start time: a restarted launcher then matches on the command line alone.
+      this.d.logger.warn('could not read the game process start time', { pid: handle.pid, error: String(e) })
+      return null
+    })
     if (this.handle !== handle) return // already gone
     registry.save({ pid: handle.pid, startedAt: this.d.clock?.now() ?? Date.now(), versionId, javaPath, gameDir, processStart: info?.started ?? '' })
   }
@@ -100,7 +105,14 @@ export class LaunchServiceImpl implements LaunchService {
     if (!registry || !inspect || !adopt || this.isRunning()) return null
     const record = registry.load()
     if (!record) return null
-    const info = await inspect(record.pid).catch(() => null)
+    let info: Awaited<ReturnType<ProcessInspector>>
+    try {
+      info = await inspect(record.pid)
+    } catch (e) {
+      // Could not check: keep the record so the next launcher start can try again, but do not take over an unverified pid.
+      this.d.logger.warn('could not check the game left running by the previous launcher run', { pid: record.pid, error: String(e) })
+      return null
+    }
     const same =
       info !== null &&
       commandIncludesPath(info.command, record.javaPath) &&

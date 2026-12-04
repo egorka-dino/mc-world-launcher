@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { GameControllerImpl } from '../../src/core/GameController'
 import { LaunchServiceImpl } from '../../src/core/services/LaunchService'
 import type { ProcessInspector, RunningGameRecord, RunningGameRegistry } from '../../src/core/services/LaunchService'
-import { FileRunningGameRegistry, adoptGameProcess, inspectProcess } from '../../src/adapters/xmcl/runningGame'
+import { FileRunningGameRegistry, adoptGameProcess, inspectProcess, retryingInspector } from '../../src/adapters/xmcl/runningGame'
 import { spawnGameProcess } from '../../src/adapters/xmcl/launcher'
 import type { ResolvedJava } from '../../src/shared/java'
 import type { LaunchSession } from '../../src/shared/session'
@@ -71,6 +71,45 @@ describe('a game that outlives the launcher (review finding 3)', () => {
     }
   })
 
+  it('a lookup that fails (e.g. a cold Windows CIM query timing out) is not "not running": the record is kept for the next try', async () => {
+    const registry = new MemRegistry()
+    registry.rec = record
+    const { svc } = service({ registry, inspect: async () => { throw new Error('process lookup failed after 20000 ms: timed out') } })
+    expect(await svc.recover()).toBeNull()
+    expect(svc.isRunning()).toBe(false)
+    expect(registry.rec).toEqual(record)
+  })
+
+  it('start() still records the game when its start time cannot be read, and says so in the log', async () => {
+    const registry = new MemRegistry()
+    const logger = spyLogger()
+    const svc = new LaunchServiceImpl({
+      launcher: { start: async () => new FakeHandle() }, settings: { get: () => ({ gameDir: '/g', memoryMb: 1024 }) as never },
+      logger, registry, inspect: async () => { throw new Error('timed out') }, adopt: () => new FakeHandle(), killTimeoutMs: 30,
+    })
+    await svc.start({ versionId: '1.21.1', java, session })
+    await vi.waitFor(() => expect(registry.rec).toMatchObject({ pid: 4242, processStart: '' }))
+    expect(logger.entries.some((e) => e.level === 'warn' && e.msg.includes('start time'))).toBe(true)
+  })
+
+  it('retryingInspector retries failed lookups with backoff, but returns a definite answer (even null) at once', async () => {
+    const sleeps: number[] = []
+    const sleep = async (ms: number) => void sleeps.push(ms)
+    let calls = 0
+    const flaky = retryingInspector(async () => (++calls < 3 ? Promise.reject(new Error('timed out')) : goodInfo), [1000, 3000], sleep)
+    expect(await flaky(1)).toEqual(goodInfo)
+    expect(sleeps).toEqual([1000, 3000])
+
+    sleeps.length = 0
+    const gone = vi.fn(async () => null)
+    expect(await retryingInspector(gone, [1000], sleep)(1)).toBeNull()
+    expect(gone).toHaveBeenCalledTimes(1)
+    expect(sleeps).toEqual([])
+
+    await expect(retryingInspector(async () => { throw new Error('still down') }, [5, 5], sleep)(1)).rejects.toThrow('still down')
+    expect(sleeps).toEqual([5, 5])
+  })
+
   it('without a record there is nothing to take over', async () => {
     expect(await service().svc.recover()).toBeNull()
   })
@@ -116,7 +155,7 @@ describe('real process: the game survives a launcher restart (integration)', () 
     const first = mk()
     const handle = await first.start({ versionId: 'v', java: { ...java, path: process.execPath }, session })
     try {
-      await vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 17_000, interval: 50 })
+      await vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 75_000, interval: 50 })
       expect(new FileRunningGameRegistry(file).load()?.processStart).toBeTruthy()
 
       const restarted = mk()
@@ -132,5 +171,5 @@ describe('real process: the game survives a launcher restart (integration)', () 
     } finally {
       await first.stop()
     }
-  }, 50_000)
+  }, 150_000)
 })

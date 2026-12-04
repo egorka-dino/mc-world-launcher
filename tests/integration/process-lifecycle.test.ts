@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { spawnGameProcess } from '../../src/adapters/xmcl/launcher'
 import type { GameProcessHandle, GameProcessLauncher } from '../../src/core/ports'
 import { LaunchServiceImpl } from '../../src/core/services/LaunchService'
@@ -56,8 +56,8 @@ describe('process lifecycle with a fake game', () => {
   it('stop() terminates the child and clears isRunning', async () => {
     const svc = service(launcherFor())
     const h = await svc.start(req)
-    const { exit } = collect(h)
-    await new Promise((r) => setTimeout(r, 200))
+    const { lines, exit } = collect(h)
+    await vi.waitFor(() => expect(lines).toContainEqual(['stdout', 'ready']), { timeout: 10_000, interval: 20 })
     expect(svc.isRunning()).toBe(true)
     await svc.stop()
     expect(await exit).toEqual(process.platform === 'win32' ? [null, 'SIGTERM'] : [143, null])
@@ -67,8 +67,9 @@ describe('process lifecycle with a fake game', () => {
   it.skipIf(process.platform === 'win32')('stop() kills a process that ignores SIGTERM within the (shortened) kill timeout', async () => {
     const svc = service(launcherFor('--ignore-term'), 300)
     const h = await svc.start(req)
-    const { exit } = collect(h)
-    await new Promise((r) => setTimeout(r, 300))
+    const { lines, exit } = collect(h)
+    // SIGTERM before the fixture has installed its handler would simply end it (a cold Node start can take longer than any fixed delay).
+    await vi.waitFor(() => expect(lines).toContainEqual(['stdout', 'ready']), { timeout: 10_000, interval: 20 })
     const t = Date.now()
     await svc.stop()
     const [code, signal] = await exit
