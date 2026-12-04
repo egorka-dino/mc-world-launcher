@@ -16,17 +16,14 @@ The launcher is the desktop app behind the **MC-Launcher** button on the MC Worl
 | Minecraft install | `@xmcl/installer` 6.x install manifests (`executeInstallManifest`) | Spec FR-03. 6.x replaced the old `installTask` API with resumable manifests that validate checksums and skip valid files, which is exactly FR-03. |
 | Launch | `@xmcl/core` 2.16 `launch()` + `createMinecraftProcessWatcher()` | Spec FR-05. |
 | Java | Mojang's official Java runtime manifest via `fetchJavaRuntimeManifest` + `createJavaRuntimeInstallWorkflow` | "Trusted source" in FR-04. It is what the official launcher uses; the 1.21.1 runtime (`java-runtime-delta`, Java 21.0.13) is published for `mac-os-arm64` and `mac-os` (also `windows-x64` and `linux`, for later) (checked 2026-12-04). |
-| Authorized session | Microsoft account sign-in (device code flow) via `@azure/msal-node` + `@xmcl/user` `MicrosoftAuthenticator`, with an ownership check | Spec FR-05 "supported, authorized launch sessions" and §12 "no entitlement bypass". See §6 and Question 1 in §11. |
+| Session | **Offline only (Ivan, 2026-12-04):** the player enters a nickname, the launcher builds an offline profile (UUID derived from the name, as vanilla does). No Microsoft sign-in, no ownership check, no tokens. Ships in release builds. | Ivan's decision; supersedes the Microsoft device-code plan. Deviates from spec FR-05 "authorized sessions" and §11 "authorized installation launches"; recorded in §6.1 and §11 Q1. |
 | Settings | `electron-store` 12 behind a `KeyValueStore` port, validated with Zod | Spec FR-06. |
-| Secrets | Electron `safeStorage` (macOS Keychain) for the Microsoft refresh token, never in `electron-store` plain JSON | Spec FR-07 "never expose tokens". |
 | Tests | Vitest (unit + integration in Node), manual acceptance for real launches | Spec §10. |
 | Packaging | electron-builder: macOS `dmg` + `zip`, separate `arm64` and `x64` builds | Spec §3/§11, narrowed to macOS by Ivan's decision. |
 | CI | GitHub Actions: `ci.yml` (typecheck, lint, test, build) and `release.yml` (macOS artifacts on tag) | Spec §2, §11. Nothing is pushed or deployed during phase 1. |
 
 Dependencies not named in the spec, each with its reason:
 
-- `@xmcl/user` (same XMCL monorepo): Xbox Live, XSTS, Minecraft services login, profile and ownership calls.
-- `@azure/msal-node`: obtains the Microsoft OAuth token with the device code flow. `@xmcl/user` starts from an OAuth access token and does not obtain it.
 - `@fontsource/jost`, `@fontsource/press-start-2p`, `@fontsource/jetbrains-mono`: MC World's fonts bundled locally so the launcher renders correctly offline and the CSP can stay `'self'`.
 - `conf`: the library `electron-store` is built on, used only in Node integration tests as the same `KeyValueStore` implementation without an Electron runtime.
 - `tsx` (dev only): runs the feasibility spike script.
@@ -48,7 +45,7 @@ No other runtime dependency is added without a written reason in the PR that add
 ┌──────────────┴──────── Main process ─────▼──────────────────┐
 │ ipc/handlers: Zod-validate every payload → call a service   │
 │ core/services: use cases + lifecycle state machine          │
-│ adapters: XMCL, fs, Java, HTTP, process, store, safeStorage │
+│ adapters: XMCL, fs, Java, HTTP, process, store            │
 └─────────────────────────────┬────────────────────────────────┘
                               │ spawn
                       ┌───────▼────────┐
@@ -61,7 +58,7 @@ BrowserWindow settings (all required, checked by a unit test that reads `src/mai
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`.
 - `width: 1000, height: 650, minWidth: 800, minHeight: 550`, resizable, native frame (spec §5). macOS uses `titleBarStyle: 'hiddenInset'` so the top bar can host the logo (other platforms, later, keep the default frame).
 - `backgroundColor: '#1a1d22'` to avoid a white flash.
-- Navigation is blocked (`will-navigate` → `preventDefault`), `setWindowOpenHandler` denies everything and opens only `https://` URLs from an allow-list (`microsoft.com/link`, `mc-world.egorka.fun`) with `shell.openExternal`.
+- Navigation is blocked (`will-navigate` → `preventDefault`), `setWindowOpenHandler` denies everything and opens only `https://` URLs from an allow-list (`mc-world.egorka.fun`) with `shell.openExternal`.
 - Content-Security-Policy meta tag in `index.html`: `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'`. The renderer makes no network requests; all HTTP happens in main.
 - `app.requestSingleInstanceLock()`: a second launcher instance focuses the first and exits. This is the first layer of duplicate-launch prevention.
 
@@ -94,18 +91,16 @@ mc-world-launcher/
 │  │  ├─ GameController.ts   owns the reducer, sequences install → launch, emits state
 │  │  └─ services/
 │  │     ├─ SettingsService.ts
-│  │     ├─ ProfileService.ts
+│  │     ├─ ProfileService.ts     (nickname storage)
 │  │     ├─ VersionService.ts
 │  │     ├─ JavaService.ts
 │  │     ├─ InstallationService.ts
 │  │     ├─ LaunchService.ts
-│  │     ├─ SessionService.ts
+│  │     ├─ SessionService.ts     (offline session from nickname)
 │  │     └─ DiagnosticsService.ts
 │  ├─ adapters/
 │  │  ├─ xmcl/               versionManifest.ts, installer.ts, javaRuntime.ts, launcher.ts
-│  │  ├─ auth/               microsoft.ts (MSAL device code + @xmcl/user), devOffline.ts
 │  │  ├─ store/              electronStore.ts (prod), confStore.ts (tests)
-│  │  ├─ secrets/            safeStorage.ts (prod), memorySecrets.ts (tests)
 │  │  ├─ log/                fileLogger.ts (rotating, redacting)
 │  │  └─ paths.ts            resolves all directories (see §7)
 │  ├─ main/
@@ -120,7 +115,7 @@ mc-world-launcher/
 │     ├─ main.tsx, App.tsx   screen switch: 'play' | 'settings' (no router library)
 │     ├─ styles/tokens.css   MC World tokens → Tailwind @theme + shadcn vars (DESIGN.md §3)
 │     ├─ components/ui/      shadcn components restyled to MC World
-│     ├─ components/         PlayBar, Hero, VersionSelect, AccountCard, LogDrawer, DeviceCodeDialog …
+│     ├─ components/         PlayBar, Hero, VersionSelect, AccountCard, LogDrawer, NicknameDialog …
 │     ├─ screens/            PlayScreen.tsx, SettingsScreen.tsx
 │     ├─ hooks/              useGameState, useSettings, useSession (subscribe via bridge)
 │     └─ i18n/ru.ts          every user-visible string (DESIGN.md §6)
@@ -130,7 +125,7 @@ mc-world-launcher/
    └─ fixtures/              manifest JSON, fake version JSON, fake-java scripts
 ```
 
-Rule: `src/core` and `src/shared` must not import `electron`. An ESLint `no-restricted-imports` rule enforces it. Only `src/main`, `src/preload` and the two Electron adapters (`electronStore.ts`, `safeStorage.ts`) may import `electron`.
+Rule: `src/core` and `src/shared` must not import `electron`. An ESLint `no-restricted-imports` rule enforces it. Only `src/main`, `src/preload` and the Electron adapter `electronStore.ts` may import `electron`.
 
 ## 4. Service and port interfaces
 
@@ -139,7 +134,6 @@ These are written first (PLAN step 2) and then frozen; parallel work codes again
 ```ts
 // src/core/ports.ts
 export interface KeyValueStore { get<T>(key: string): T | undefined; set<T>(key: string, value: T): void; }
-export interface SecretStore { get(key: string): Promise<string | undefined>; set(key: string, value: string): Promise<void>; delete(key: string): Promise<void>; }
 export interface Logger { info(msg: string, data?: object): void; warn(...): void; error(...): void; }   // redacts (see §8)
 export interface Http { getJson<T>(url: string, opts?: { signal?: AbortSignal; timeoutMs?: number }): Promise<T>; }
 export interface Clock { now(): number; }
@@ -164,18 +158,12 @@ export interface GameProcessHandle {
   onExit(cb: (code: number | null, signal: string | null) => void): void;
   kill(signal?: 'SIGTERM' | 'SIGKILL'): void;
 }
-export interface SessionProvider {                         // adapters/auth/*
-  kind: 'microsoft' | 'dev-offline';
-  current(): Promise<LaunchSession | null>;                // refreshes silently if possible
-  beginSignIn(onCode: (c: DeviceCode) => void, signal: AbortSignal): Promise<AccountSummary>;
-  signOut(): Promise<void>;
-}
 ```
 
 ```ts
 // Services (src/core/services). Each takes its ports in the constructor.
 SettingsService   get(): Settings; update(patch: SettingsPatch): Settings /* Zod-validated, throws SETTINGS_INVALID */; limits(): SettingsLimits
-ProfileService    get(): Profile; setUsername(name: string): Profile   // /^[A-Za-z0-9_]{3,16}$/
+ProfileService    get(): Profile; setUsername(name: string): Profile   // /^[A-Za-z0-9_]{3,16}$/, persists in settings
 VersionService    list(opts: { includeUnverified: boolean }): Promise<VersionList>   // { items: VersionItem[]; source: 'network' | 'cache'; fetchedAt }
                   getMeta(id: string): Promise<MinecraftVersionMeta>
 JavaService       requirement(versionId: string): Promise<{ component: string; major: number }>
@@ -187,7 +175,9 @@ InstallationService status(versionId): Promise<'installed' | 'missing' | 'partia
                   install(versionId, onProgress, signal): Promise<void>
 LaunchService     start(req: { versionId; java: ResolvedJava; session: LaunchSession }): Promise<GameProcessHandle>
                   stop(): Promise<void>; isRunning(): boolean
-SessionService    get(): Promise<SessionSummary>; signIn(onCode, signal); signOut()
+SessionService    get(): SessionSummary                       // { nickname: string | null; uuid: string | null }, offline UUID derived from nickname
+                  setNickname(name: string): SessionSummary   // validates (NICKNAME_INVALID), persists via ProfileService
+                  launchSession(): LaunchSession              // { name, uuid, accessToken: placeholder, userType }; throws NICKNAME_REQUIRED
 DiagnosticsService log paths; recentGameLog(lines); collect(): Promise<string> /* redacted report for "Copy" */
 GameController    state(): GameState; subscribe(cb); primary(): Promise<void> /* install-if-needed then play */
                   install(); cancel(); stop(); retry(); refresh()   // the only place lifecycle transitions happen
@@ -238,7 +228,7 @@ main GameController.primary()
   1 state=checking   VersionService.getMeta(selected)   (cache if offline)
                      InstallationService.status(id) → diagnose
                      JavaService.resolve(id)
-                     SessionService.get()  → if none: error AUTH_REQUIRED (UI opens sign-in)
+                     SessionService.launchSession() → if no valid nickname: error NICKNAME_REQUIRED (UI opens the nickname dialog)
   2 state=installing (only if Java missing or game not 'installed')
                      JavaService.ensure(...)            step:'java'
                      InstallationService.install(...)   step:'game'
@@ -259,41 +249,34 @@ Invoke channels (renderer → main). Every payload has a Zod schema; handlers ca
 | --- | --- | --- |
 | `app:info` | — | `{ version, platform, arch, totalMemoryMb }` |
 | `settings:get` / `settings:update` | — / `SettingsPatch` | `Settings` |
-| `profile:get` / `profile:setUsername` | — / `{ username: string }` | `Profile` |
 | `versions:list` | `{ includeUnverified: boolean }` | `VersionList` |
 | `game:state` | — | `GameState` |
 | `game:primary`, `game:install`, `game:cancel`, `game:stop`, `game:retry` | — | `void` |
 | `java:detect` | — | `JavaProbe[]` |
 | `java:validate` | `{ path: string }` (absolute, ≤ 1024 chars) | `JavaProbe` |
-| `session:get` / `session:signIn` / `session:cancelSignIn` / `session:signOut` | — | `SessionSummary` |
+| `session:get` / `session:setNickname` | — / `{ nickname: string }` (`/^[A-Za-z0-9_]{3,16}$/`) | `SessionSummary` |
 | `dialog:pickJava` / `dialog:pickGameDir` | — | `string \| null` (native dialog in main) |
 | `shell:openGameDir` / `shell:openLogsDir` | — | `void` |
 | `diag:collect` | — | `string` (redacted report; renderer copies with `navigator.clipboard`) |
 | `diag:recentLog` | `{ lines: number (1–2000) }` | `string[]` |
 
-Push channels (main → renderer): `game:state` (`GameState`), `game:log` (batched `string[]`, ≤ 4 batches/s), `session:deviceCode` (`{ userCode, verificationUri, expiresAt }`), `session:changed` (`SessionSummary`).
+Push channels (main → renderer): `game:state` (`GameState`), `game:log` (batched `string[]`, ≤ 4 batches/s), `session:changed` (`SessionSummary`).
 
 The preload exposes exactly the object typed as `LauncherBridge` in `shared/ipc.ts` (e.g. `launcher.game.primary()`, `launcher.on.gameState(cb) → unsubscribe`). It never exposes `ipcRenderer` itself.
 
 ## 6. Authentication, download and launch
 
-### 6.1 Identity vs session (spec FR-01)
+### 6.1 Offline session (spec FR-01, FR-05; Ivan's decision 2026-12-04)
 
-- **Profile** (`ProfileService`): a local username, stored in settings, editable any time, no sign-in needed to open or configure the launcher.
-- **Session** (`SessionService` + a `SessionProvider`): proof that the player may run Minecraft Java Edition. Required only when pressing Play.
-- **Entitlement**: checked once per sign-in with `MojangClient.checkGameOwnership(token)`; no ownership → `AUTH_NO_GAME`, the game is not launched.
+**There is no Microsoft sign-in, no Azure/Mojang client ID, no ownership check and no secret store, now or in v0.1.** Every session is offline:
 
-Microsoft session (release builds):
+- **Profile** (`ProfileService`): the nickname, stored in settings, editable any time, validated with `/^[A-Za-z0-9_]{3,16}$/`.
+- **Session** (`SessionService`): derives an offline `LaunchSession` from the nickname. UUID = UUID v3 (MD5) of the bytes `OfflinePlayer:<name>` with version/variant bits set, exactly as vanilla and `@xmcl/user` `offline()` do; unit-tested against known vectors. The access token is a fixed placeholder (offline servers and single player do not validate it); it is not a secret and is not stored.
+- Pressing Play with no valid nickname opens the nickname dialog instead of launching (`NICKNAME_REQUIRED`).
+- Offline mode ships in release builds; nothing strips it out. Consequence (stated in the UI and README): online-mode servers reject offline sessions, so only single player and offline-mode servers work, and skins are not loaded.
+- **Spec deviation, owned by Ivan:** spec FR-05 asks for "supported, authorized launch sessions" and §11 for an "authorized installation". An offline session performs no entitlement check, so those lines are not met by design, and the spec's "do not implement game entitlement bypasses" is a judgement call that Ivan has accepted. The launcher never downloads from anywhere but Mojang's official hosts and never alters the game files.
 
-1. `@azure/msal-node` `PublicClientApplication` with Ivan's Azure client ID (Question 1), authority `https://login.microsoftonline.com/consumers`, scopes `XboxLive.signin offline_access`, `acquireTokenByDeviceCode`. The renderer shows the user code and a button that opens `https://www.microsoft.com/link` in the system browser. A parent can sign in on a phone.
-2. `MicrosoftAuthenticator.acquireXBoxToken(msAccessToken)` → `loginMinecraftWithXBox(uhs, xsts)` → Minecraft access token (≈ 24 h).
-3. `MojangClient.checkGameOwnership` and `getProfile` → Minecraft name + UUID.
-4. MSAL token cache is serialized into `SecretStore` (safeStorage-encrypted file under `userData/secrets/`). Settings store only `{ accountName, uuid }`. Silent refresh happens in `current()` before each launch.
-5. Launch options: `gameProfile: { name, id: uuid }`, `accessToken`, `userType: 'mojang'` (`msa` is passed through `extraMCArgs` if XMCL's typing does not allow it; verify in the spike).
-
-The in-game name is always the Minecraft account's profile name. The local profile name is shown in the launcher UI and is used as the player name only by the dev offline provider.
-
-Dev offline provider (`devOffline.ts`): `@xmcl/user` `offline(username)`. It is compiled in only when `import.meta.env.MODE !== 'production'` **and** the env var `MCWL_DEV_OFFLINE=1` is set. Release builds tree-shake it out; a unit test asserts the production bundle contains no `dev-offline` string. It exists so engineers who own Java Edition can run the lifecycle before the Azure app is approved and so integration tests can exercise launch arguments. It is not a user feature.
+Launch options for the offline session: `gameProfile: { name, id: uuid }`, `accessToken: <placeholder>`, `userType` as determined in the spike (docs/SPIKE.md). Extension point: a future MC World account provider replaces `SessionService.launchSession()` behind the same interface.
 
 ### 6.2 Version metadata (FR-02)
 
@@ -364,7 +347,6 @@ All paths derive from `app.getPath('userData')`, so a later Windows port gets `%
 | What | macOS |
 | --- | --- |
 | Launcher config (`electron-store`, `config.json`) | `~/Library/Application Support/MC World Launcher/config.json` |
-| Secrets (encrypted) | `…/MC World Launcher/secrets/msal.bin` |
 | Launcher logs | `…/MC World Launcher/logs/launcher.log` (+ `game-*.log`) |
 | Metadata cache | `…/MC World Launcher/cache/` |
 | Java runtimes | `…/MC World Launcher/runtimes/<component>/` |
@@ -375,7 +357,7 @@ All paths derive from `app.getPath('userData')`, so a later Windows port gets `%
 - `paths.ts` refuses (error `GAME_DIR_FORBIDDEN`) a game directory equal to or inside the official launcher's `~/Library/Application Support/minecraft` or TLauncher's `~/Library/Application Support/tlauncher` (the list also holds the Windows equivalents `%APPDATA%\.minecraft` and `%APPDATA%\.tlauncher` so the check is ready for a later port). This guarantees spec §8 "never modify existing installations".
 - Nothing in the app deletes directories. "Repair" is the same install pass with checksum validation.
 
-## 8. Diagnostics and secrets (FR-07)
+## 8. Diagnostics and redaction (FR-07)
 
 - `fileLogger` writes JSON lines to `launcher.log` (rotate at 5 MB, keep 3). Every message and data object passes through `redact()` before writing.
 - `redact()` replaces: values of keys matching `/token|secret|authorization|password|refresh|code/i`; JWT-shaped strings (`/eyJ[\w-]+\.[\w-]+\.[\w-]+/`); the `--accessToken <x>` argument in launch command lines; the user's home path with `~`. Unit-tested with real-shaped samples.
@@ -397,9 +379,8 @@ All paths derive from `app.getPath('userData')`, so a later Windows port gets `%
 | `GAME_DIR_FORBIDDEN` | game dir inside official/TLauncher dir | §7 |
 | `INSTALL_INCOMPLETE` | diagnose still reports issues after install | |
 | `JAVA_NOT_FOUND`, `JAVA_INVALID`, `JAVA_WRONG_VERSION`, `JAVA_WRONG_ARCH`, `JAVA_DOWNLOAD_FAILED` | FR-04 | |
-| `AUTH_REQUIRED`, `AUTH_CANCELLED`, `AUTH_EXPIRED`, `AUTH_FAILED`, `AUTH_NO_GAME`, `AUTH_APP_NOT_APPROVED` | §6.1; `AUTH_APP_NOT_APPROVED` = HTTP 403 from `login_with_xbox` | |
-| `AUTH_XBOX_CHILD` | XSTS `XErr 2148916238` (child account not in a family) | important for kids |
-| `AUTH_XBOX_NO_ACCOUNT` | XSTS `XErr 2148916233` | |
+| `NICKNAME_REQUIRED` | Play pressed with no saved valid nickname | §6.1 |
+| `NICKNAME_INVALID` | nickname fails `/^[A-Za-z0-9_]{3,16}$/` | §6.1 |
 | `ALREADY_RUNNING` | duplicate launch | |
 | `LAUNCH_FAILED` | process failed to start | |
 | `GAME_CRASHED` | non-zero exit | |
@@ -413,7 +394,7 @@ Messages per code are in DESIGN.md §6.3.
 `electron-builder.yml`:
 
 - `appId: fun.egorka.mcworld.launcher`, `productName: MC World Launcher`, `artifactName: MC-World-Launcher-${version}-${os}-${arch}.${ext}`.
-- macOS: targets `dmg` and `zip`, `arch: [arm64, x64]` (two separate builds; no universal binary to keep size down), `category: public.app-category.games`, `hardenedRuntime: true`, entitlements allowing JIT for Electron. Signing and notarization run only if `CSC_LINK` / `APPLE_ID` secrets exist (Question 3); otherwise unsigned with README instructions.
+- macOS: targets `dmg` and `zip`, `arch: [arm64, x64]` (two separate builds; no universal binary to keep size down), `category: public.app-category.games`, `hardenedRuntime: true`, entitlements allowing JIT for Electron. Signing and notarization run only if `CSC_LINK` / `APPLE_ID` secrets exist (Question 3); notarization comes later via CI secrets; otherwise unsigned with README instructions.
 - Windows and Linux targets are not configured in v0.1 (Ivan: macOS first). Adding them later is a packaging + CI change plus a manual smoke test; the code does not need restructuring.
 - `asar: true`; `@xmcl/*` are pure JS, so no `asarUnpack` is expected; verify in step 16.
 - Icons generated from MC World's `public/mc-world-icon.png` (512×512) into `resources/icon.icns`, `resources/icon.ico`.
@@ -431,13 +412,13 @@ No auto-update in v0.1 (spec §12). The extension point is `electron-updater` re
 
 Each has a recommended default; the plan is written with the default.
 
-1. **How does a player get an authorized session?** The spec forbids entitlement bypass, requires authorized launch sessions, and lists "production MC World authentication" and "Microsoft account acquisition" as out of scope. Options: (a) Microsoft sign-in with ownership check; (b) offline username only, like TLauncher; (c) offline names allowed after one owning Microsoft account was verified (Prism Launcher's model). **Default: (a)**, plus a dev-only offline provider that is not in release builds. Microsoft sign-in requires an Azure app registration (public client, device code flow enabled) **and Mojang's approval of that client ID** for the Minecraft services API (form at https://aka.ms/mce-reviewappid). Ivan should register it and submit the form now, because approval can take days to weeks. Until it is approved, real launches can be tested only with the dev offline provider on a machine whose owner has Java Edition.
-2. **UI language.** The spec is in English; MC World's AGENTS.md says the interface is Russian and the site is Russian. **Default: Russian UI only**, with all strings in `i18n/ru.ts` so English can be added later. DESIGN.md lists English equivalents for reference.
-3. **Code signing.** Unsigned macOS apps are blocked by Gatekeeper (on macOS 15+ the user must go to System Settings → Privacy & Security → "Open Anyway"), which kids cannot get past alone. **Default: ship v0.1 unsigned** with README instructions for a parent; signing and notarization (Apple Developer ID, $99/year) are wired in CI behind secrets so it can be switched on later.
-4. **Hero art.** The spec asks for a "Minecraft landscape hero". Mojang screenshots and textures carry licensing questions. **Default: an original pixel landscape drawn in CSS/SVG** in the style of the MC-Launcher button on the site (grass, dirt, sky), shipped as `renderer/assets/hero.svg`, swappable for art Ivan provides (e.g. a wide version of the MC World logo background).
-5. **Which version is validated first?** The spec says 1.21.1. MC World's commands target Java 1.21.5+ (catalogs on 26.1.2 / 26.3; current release is 26.3, which needs Java 25 `java-runtime-epsilon`). **Default: validate 1.21.1 as specified**; add 26.3 to `SUPPORTED_VERSIONS` as the first follow-up after it passes the same manual checks, because kids using MC World commands need 1.21.5+.
-6. **Distribution channel.** **Default: GitHub Releases** of `egorka-dino/mc-world-launcher` (repository visibility is Ivan's call; a private repo makes downloads require GitHub sign-in). Changing the MC World button to link to the download is a separate MC World task.
-7. **App icon.** The MC World logo contains a creeper. **Default: use the existing MC World logo** as the app icon for v0.1, since it is already the site's public icon.
+1. **How does a player get a session?** Resolved by Ivan on 2026-12-04: **offline only**, a nickname and a derived offline UUID. No Microsoft sign-in at all, no Azure/Mojang client ID, no ownership check, no token store, in v0.1 or in the plan. Offline mode ships in release builds. The spec's "authorized session" lines (FR-05, §11) are therefore not met by design; see §6.1.
+2. **UI language.** The spec is in English; MC World's AGENTS.md says the interface is Russian and the site is Russian. **Ivan confirmed (2026-12-04): Russian UI only**, with all strings in `i18n/ru.ts` so English can be added later. DESIGN.md lists English equivalents for reference.
+3. **Code signing.** Unsigned macOS apps are blocked by Gatekeeper (on macOS 15+ the user must go to System Settings → Privacy & Security → "Open Anyway"), which kids cannot get past alone. **Ivan confirmed: unsigned builds first** with README instructions for a parent; signing and notarization (Apple Developer ID, $99/year) are wired in CI behind secrets so it can be switched on later.
+4. **Hero art.** The spec asks for a "Minecraft landscape hero". Mojang screenshots and textures carry licensing questions. **Ivan confirmed: an original pixel landscape drawn in CSS/SVG** in the style of the MC-Launcher button on the site (grass, dirt, sky), shipped as `renderer/assets/hero.svg`, swappable for art Ivan provides (e.g. a wide version of the MC World logo background).
+5. **Which version is validated first?** The spec says 1.21.1. MC World's commands target Java 1.21.5+ (catalogs on 26.1.2 / 26.3; current release is 26.3, which needs Java 25 `java-runtime-epsilon`). **Ivan confirmed: validate 1.21.1 first, then 26.3**; add 26.3 to `SUPPORTED_VERSIONS` as the first follow-up after it passes the same manual checks, because kids using MC World commands need 1.21.5+.
+6. **Distribution channel.** **Ivan confirmed: GitHub Releases** of `egorka-dino/mc-world-launcher` (repository visibility is Ivan's call; a private repo makes downloads require GitHub sign-in). Changing the MC World button to link to the download is a separate MC World task.
+7. **App icon.** The MC World logo contains a creeper. **Ivan confirmed: use the MC World logo** as the app icon for v0.1, since it is already the site's public icon.
 8. **Target OS.** Resolved by Ivan on 2026-12-04: macOS first; Windows/Linux not planned now. The spec's Windows smoke test and Windows artifacts (§10, §11) are therefore out of v0.1 acceptance.
 9. **Spec file.** `spec.md` is untracked in the main checkout. This branch commits an identical copy at `spec.md`. **Default: keep it tracked**; when merging, delete or move the untracked copy in the main checkout first, or Git will refuse the merge.
 
@@ -445,10 +426,9 @@ Each has a recommended default; the plan is written with the default.
 
 | Risk | Likelihood / impact | Mitigation |
 | --- | --- | --- |
-| Azure client ID not approved by Mojang in time | High / blocks real-session acceptance (spec §11 "authorized installation launches") | Ivan files now (Q1). Dev offline provider lets every other step proceed. Launch code path is identical apart from the session object. |
 | `@xmcl/installer` 6.x is new (6.4.0 released 2026-11-28); API differs from most online examples (`installTask` is gone) | Medium / medium | Spike (PLAN step 1) proves the exact calls on macOS arm64 before any UI work; versions pinned by lockfile; adapter isolates XMCL from the rest. |
 | `electron-store` 12 is ESM-only; sandboxed preload scripts must be CommonJS | Medium / low | `"type": "module"` for main; electron-vite preload output forced to CJS (`build.rollupOptions.output.format: 'cjs'`, file `index.cjs`). Proven in step 0. |
-| Kid accounts: Xbox child accounts need family consent; XSTS errors are cryptic | High for this audience / medium | Dedicated `AUTH_XBOX_CHILD` message telling the child to ask a parent and linking to the Microsoft family page. |
+| Offline sessions are rejected by online-mode servers and show no skins | Certain / low for v0.1 (single player and offline servers only) | Stated in the UI hint and README known limitations. |
 | Unsigned builds blocked by Gatekeeper | High / medium | README parent instructions; CI ready for signing (Q3). |
 | Apple Silicon: x64 Java or x64 natives | Low with Mojang runtime / high if it happens | Arch check on every Java probe; Mojang `mac-os-arm64` runtime by default; spike verifies LWJGL arm64 natives for 1.21.1. |
 | Large first download (~600 MB incl. Java) on slow home Wi-Fi | Medium / medium | Byte progress + file counts, cancel/resume, retries with backoff; second run downloads nothing. |
@@ -456,7 +436,7 @@ Each has a recommended default; the plan is written with the default.
 
 ## 13. Extension points (spec §9), deliberately not built
 
-- `SessionProvider` interface: MC World account is another provider.
+- `SessionService.launchSession()` is the single seam where a future MC World account session replaces the offline one.
 - `MinecraftInstaller` adapter: Fabric/Forge/NeoForge use XMCL's `createFabricInstallWorkflow` etc. behind the same interface.
 - `SUPPORTED_VERSIONS` + `gameDir` per profile: multiple instances later turn the single profile into a list.
 - `GameController` methods are plain async functions: CLI/MCP/AI control can call them without the UI.

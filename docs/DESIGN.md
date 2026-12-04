@@ -52,8 +52,8 @@ Taken from MC World `origin/main` (`style.css` `:root`, `app/components/ui/ui.cs
 | `accent-3` | `#8ab4f8` | `--accent-3` | focus ring, info, links in dialogs |
 | `danger` | `#ee5555` | `--danger` (`#e55`) | error border, Stop button border |
 | `danger-text` | `#ff8a8a` | `--ui-danger-text` | error text |
-| `code-bg` | `#0e1013` | `--code-bg` | inputs, log view, device code box |
-| `code-text` | `#a7e85f` | `--code-text` | device code digits |
+| `code-bg` | `#0e1013` | `--code-bg` | inputs, log view |
+| `code-text` | `#a7e85f` | `--code-text` | reserved (log accents) |
 | `link` / `link-hover` | `#c1dcf7` / `#eef6ff` | `--link` | text links |
 
 Hero-only palette (from the site's MC-Launcher button, original art, no Mojang textures): grass `#a1d35d`, `#86b84c`, `#6ba641`, `#548436`, `#4b7935`, `#38682f`; dirt `#744832`, `#a77048`, `#92613f`, `#57372b`, `#4b2e23`; sky gradient `#2b3a55` → `#1a1d22` (dark sky so the H1 and logo stay legible and the app keeps a dark background).
@@ -71,7 +71,6 @@ Hero-only palette (from the site's MC-Launcher button, original art, no Mojang t
 | Labels | Jost | 14 / 1.3 | 500 | |
 | Hints, meta, errors under fields | Jost | 13 / 1.4 | 400 | |
 | Logs, paths | JetBrains Mono | 13 / 1.5 | 500 | |
-| Device code | JetBrains Mono | 28 / 1.2 | 500 | letter-spacing .08em, color `code-text` |
 
 Fonts are bundled via `@fontsource/jost` (400, 500, 600, 700; latin + cyrillic), `@fontsource/press-start-2p` (400; latin + cyrillic), `@fontsource/jetbrains-mono` (500). No Google Fonts requests at runtime.
 
@@ -160,7 +159,7 @@ Install with `pnpm dlx shadcn@latest add button input label select slider radio-
 | `Select` | `.ui-select-trigger`: like Input with chevron; items 40 px with right-aligned meta text 13 px `muted`; check icon `accent` | — |
 | `Slider` | track 8 px `panel-3`, range `accent`, thumb 20 px `text` with 2 px `accent` ring | — |
 | `RadioGroup`, `Switch` | `accent` when checked | — |
-| `Dialog` | `.ui-modal`: `panel`, radius 8, title 20/600, footer with top border; Esc and overlay click close (except during sign-in request) | — |
+| `Dialog` | `.ui-modal`: `panel`, radius 8, title 20/600, footer with top border; Esc and overlay click close | — |
 | `Sheet` | right drawer 560 px (full width < 900 px), `panel` | — |
 | `Tooltip` | `panel-2`, 13 px, shows shortcut on the right in `muted` | — |
 | `Sonner` toast | bottom-center, `panel-2`, 4 s, for confirmations only ("Скопировано", "Сохранено") | — |
@@ -187,7 +186,7 @@ Window 1000 × 650 default, min 800 × 550, resizable (spec §5). Native window 
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ Имя игрока             │ Версия                        │                     │
 │ [Steve_____________]   │ [1.21.1                    ▾] │  [▶  ИГРАТЬ      ]  │ play bar 120
-│ ✓ Microsoft: Steve     │ ■ Установлена                 │                     │
+│ Без входа в аккаунт    │ ■ Установлена                 │                     │
 └──────────────────────────────────────────────────────────────────────────────┘
    grid: 280px | 1fr | 236px, gap 24, padding 20/24
 ```
@@ -216,7 +215,7 @@ The play bar renders only from `GameState` (ARCHITECTURE.md §5.1), `SessionSumm
 | `running` | status `ok` "Игра запущена" + "идёт 12 мин" | danger button **"Остановить игру"** (icon Square) | |
 | `stopping` | status `busy` "Останавливаем…" | danger disabled | |
 | `error` | last known status | primary label from `retry`: "Повторить" (retry install/check) or "Играть" | banner above play bar (§5.3), `role="alert"` |
-| No session, any idle | unchanged | primary still enabled; press → sign-in dialog opens, then flow continues | account line shows "Войти через Microsoft" |
+| No valid nickname, any idle | unchanged | primary still enabled; press → nickname dialog opens, then flow continues | username field empty or invalid |
 
 Progress block (installing), replaces the version column:
 
@@ -230,16 +229,14 @@ Progress block (installing), replaces the version column:
 - Byte line uses МБ with one decimal under 10 МБ; if totals are unknown, show only "1 840 файлов" and an indeterminate bar.
 - While installing, the version select and username field are disabled (changing them mid-install is not allowed).
 
-Account column:
+Account column (offline only, Ivan's decision; there is no sign-in):
 
-| Session | Line under the username field |
+| Nickname | Line under the username field |
 | --- | --- |
-| signed in | `✓ Microsoft: Steve` (`text-soft`; icon `accent`) + quiet icon button "Выйти" in Settings, not here |
-| signed out | ghost button **"Войти через Microsoft"** (icon LogIn) |
-| token expired, offline | `warn` "Нужен интернет, чтобы войти" |
-| dev offline provider (dev builds only) | `warn` "Режим разработчика: без входа" |
+| valid | `Без входа в аккаунт` (`text-soft`, icon User `accent`); hint in the field's tooltip: "Подходит для одиночной игры и серверов без проверки лицензии." |
+| empty or invalid | the validation error (see below); pressing Play opens the nickname dialog (§5.4) |
 
-Username field: label "Имя игрока", placeholder "Например, Steve", validation on blur and on Play: 3–16 characters, latin letters, digits, `_`. Error text under the field (one line), value preserved. Saved automatically on valid blur. Hint (only when signed in with a different name): "В игре будет имя аккаунта: Steve".
+Username field: label "Имя игрока", placeholder "Например, Steve", validation on blur and on Play: 3–16 characters, latin letters, digits, `_`. Error text under the field (one line), value preserved. Saved automatically on valid blur. The in-game name is exactly this nickname; the UUID is derived from it (ARCHITECTURE §6.1).
 
 Version select: items show id + meta ("Установлена" / "Не установлена" / "Не проверена" in `accent-2`). With "Показывать непроверенные версии" off (default), only supported versions are listed; with one supported version the select still renders (shows what will run) but has one item. Changing the version triggers `checking`.
 
@@ -254,28 +251,23 @@ Version select: items show id + meta ("Установлена" / "Не уста�
 
 Placed directly above the play bar, full width, `panel` fill, 1 px `danger` border, radius 8, padding 12/16. Content: icon (CircleAlert, `danger-text`), **title** (Jost 600 16, `text`), one-line **what to do** (`text-soft` 14), actions on the right: primary recovery action (from the error table), "Подробнее" (opens the log drawer on the Launcher tab), "Скопировать диагностику". Dismiss (X) returns to `idle`. Only one banner at a time; a new error replaces the old one. Copy is in §6.3.
 
-### 5.4 Sign-in dialog (Microsoft device code)
+### 5.4 Nickname dialog
+
+Opens when Play is pressed with no valid nickname (first launch, or the saved name is invalid), and from Settings → "Ник" → "Изменить…". No account, no browser, no codes.
 
 ```
-┌ Вход через Microsoft ─────────────────────────────── [x] ┐
-│ Нужен аккаунт Microsoft, где куплена Minecraft:           │
-│ Java Edition. Можно попросить взрослого помочь.           │
+┌ Как тебя зовут в игре? ───────────────────────────── [x] ┐
+│ Придумай ник: так тебя будут видеть в игре.                │
 │                                                            │
-│ 1  Открой страницу microsoft.com/link                      │
-│    [↗ Открыть страницу]                                    │
-│                                                            │
-│ 2  Введи этот код                                          │
-│    ┌──────────────────────┐                                │
-│    │   ABCD-EFGH      [⧉] │   code-bg, mono 28, code-text  │
-│    └──────────────────────┘                                │
-│                                                            │
-│ ◌ Ждём, пока ты войдёшь… (код действует 15 мин)           │
+│ Имя игрока                                                 │
+│ [ Steve________________ ]  code-bg input, 44 px            │
+│ От 3 до 16 символов: латинские буквы, цифры и _            │
 ├────────────────────────────────────────────────────────────┤
-│                                              [ Отмена ]    │
+│                       [ Отмена ]  [ Сохранить и играть ]   │
 └────────────────────────────────────────────────────────────┘
 ```
 
-States: requesting code (code box shows skeleton, "Получаем код…"); waiting (above); success (dialog closes, toast "Готово! Привет, Steve", and if it was opened by Play, the play flow continues); expired ("Код устарел." + primary "Получить новый код"); errors `AUTH_NO_GAME`, `AUTH_XBOX_CHILD`, `AUTH_XBOX_NO_ACCOUNT`, `AUTH_APP_NOT_APPROVED`, `NETWORK_OFFLINE` shown inline inside the dialog with their copy from §6.3. Copy button → toast "Код скопирован". Focus starts on "Открыть страницу". Esc = Отмена (cancels the device flow).
+States: pristine (input focused, primary disabled until valid); invalid (inline error under the field, value kept, primary disabled); saving (primary disabled, < 100 ms); success (dialog closes; when opened by Play the play flow continues, from Settings a toast "Сохранено"). Opened from Settings the primary label is "Сохранить". Enter in the input submits when valid. Esc or Отмена closes without changes (Play flow is not started). Focus starts in the input and returns to the opener on close.
 
 ### 5.5 Log drawer
 
@@ -305,7 +297,7 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 │            Версии                                                     │
 │            [ ○] Показывать непроверенные версии                       │
 │            ────────────────────────────────────────                   │
-│            Аккаунт       Steve (Microsoft)   [Выйти]                  │
+│            Ник           Steve               [Изменить…]              │
 │            Журналы       [Открыть папку журналов] [Скопировать диагн.]│
 │            Лаунчер       MC World Launcher 0.1.0                      │
 └──────────────────────────────────────────────────────────────────────┘
@@ -316,7 +308,7 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 - **Java:** radio group. Auto shows the resolved Java (or "Скачаем при первом запуске"). Custom: readonly path input + "Выбрать…" (native file dialog). After choosing, the path is validated; result inline: `ok` "Java 21 · arm64 подходит" or the error copy for `JAVA_*` codes, and the setting is **not** saved while invalid.
 - **Game directory:** readonly mono path, "Изменить…" (native folder dialog; rejects forbidden dirs with the `GAME_DIR_FORBIDDEN` message), "Открыть папку".
 - **Unverified versions:** switch; hint "Эти версии могут не запуститься."
-- **Account:** name + "Выйти" (ghost); signed out → "Войти через Microsoft".
+- **Nickname:** current nickname (or "—") + "Изменить…" (ghost) that opens the nickname dialog (§5.4).
 - **Launcher version** from `app:info`.
 - Changes save immediately when valid; a toast "Сохранено" appears only for game dir and Java changes (slider saves silently on release).
 - While `installing`, `launching`, `running` or `stopping`: memory, Java and game directory controls are disabled with one line at the top: "Эти настройки можно менять, когда игра не запущена и не скачивается."
@@ -349,11 +341,8 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 | `profile.label` | Имя игрока | Player name |
 | `profile.placeholder` | Например, Steve | For example, Steve |
 | `profile.error` | От 3 до 16 символов: латинские буквы, цифры и _ | 3–16 characters: Latin letters, digits and _ |
-| `profile.accountHint` | В игре будет имя аккаунта: {name} | In game you will be {name} |
-| `session.signedIn` | Microsoft: {name} | Microsoft: {name} |
-| `session.signIn` | Войти через Microsoft | Sign in with Microsoft |
-| `session.needOnline` | Нужен интернет, чтобы войти | Internet needed to sign in |
-| `session.dev` | Режим разработчика: без входа | Developer mode: no sign-in |
+| `session.offline` | Без входа в аккаунт | No account sign-in |
+| `session.offlineHint` | Подходит для одиночной игры и серверов без проверки лицензии. | Works for single player and servers that do not check licenses. |
 | `version.label` | Версия | Version |
 | `version.installed` | Установлена | Installed |
 | `version.missing` | Не установлена | Not installed |
@@ -399,8 +388,7 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 | `settings.versions` | Версии | Versions |
 | `settings.unverified` | Показывать непроверенные версии | Show unverified versions |
 | `settings.unverifiedHint` | Эти версии могут не запуститься. | These versions may not start. |
-| `settings.account` | Аккаунт | Account |
-| `settings.signOut` | Выйти | Sign out |
+| `settings.nickname` | Ник | Nickname |
 | `settings.logs` | Журналы | Logs |
 | `settings.openLogs` | Открыть папку журналов | Open logs folder |
 | `settings.launcher` | Лаунчер | Launcher |
@@ -418,22 +406,17 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 | `close.keep` | Продолжить скачивание | Keep downloading |
 | `close.quit` | Закрыть | Close |
 
-### 6.2 Sign-in dialog
+### 6.2 Nickname dialog
 
 | Key | Русский | English |
 | --- | --- | --- |
-| `signin.title` | Вход через Microsoft | Sign in with Microsoft |
-| `signin.intro` | Нужен аккаунт Microsoft, где куплена Minecraft: Java Edition. Можно попросить взрослого помочь. | You need a Microsoft account that owns Minecraft: Java Edition. You can ask a grown-up to help. |
-| `signin.step1` | Открой страницу microsoft.com/link | Open microsoft.com/link |
-| `signin.open` | Открыть страницу | Open page |
-| `signin.step2` | Введи этот код | Enter this code |
-| `signin.requesting` | Получаем код… | Getting a code… |
-| `signin.waiting` | Ждём, пока ты войдёшь… (код действует {minutes} мин) | Waiting for you to sign in… (code valid for {minutes} min) |
-| `signin.copied` | Код скопирован | Code copied |
-| `signin.expired` | Код устарел. | The code expired. |
-| `signin.newCode` | Получить новый код | Get a new code |
-| `signin.success` | Готово! Привет, {name} | Done! Hi, {name} |
-| `signin.cancel` | Отмена | Cancel |
+| `nick.title` | Как тебя зовут в игре? | What is your name in the game? |
+| `nick.intro` | Придумай ник: так тебя будут видеть в игре. | Pick a nickname: this is how you appear in the game. |
+| `nick.save` | Сохранить | Save |
+| `nick.savePlay` | Сохранить и играть | Save and play |
+| `nick.cancel` | Отмена | Cancel |
+
+The label, placeholder and validation error reuse `profile.label`, `profile.placeholder` and `profile.error`; the Settings row uses `settings.nickname` and `settings.change`.
 
 ### 6.3 Errors (title · what to do · primary action)
 
@@ -452,14 +435,8 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 | `JAVA_WRONG_VERSION` | Нужна Java {required}, а выбрана Java {found} | Включи «Автоматически» или выбери Java {required}. | Открыть настройки |
 | `JAVA_WRONG_ARCH` | Эта Java не для твоего компьютера | Нужна Java для {arch}. Включи «Автоматически». | Открыть настройки |
 | `JAVA_DOWNLOAD_FAILED` | Не получилось скачать Java | Проверь интернет и нажми «Повторить». | Повторить |
-| `AUTH_REQUIRED` | Нужно войти | Войди через Microsoft, чтобы играть. | Войти через Microsoft |
-| `AUTH_CANCELLED` | Вход отменён | Можно войти позже. | Войти через Microsoft |
-| `AUTH_EXPIRED` | Вход устарел | Войди ещё раз. | Войти через Microsoft |
-| `AUTH_FAILED` | Не получилось войти | Попробуй ещё раз. Если не выходит, скопируй диагностику для взрослого. | Повторить |
-| `AUTH_NO_GAME` | На этом аккаунте нет Minecraft: Java Edition | Войди в аккаунт, где игра куплена. | Войти в другой аккаунт |
-| `AUTH_XBOX_CHILD` | Нужно разрешение взрослого | Детский аккаунт Microsoft нужно добавить в семью. Попроси взрослого открыть family.microsoft.com. | Открыть страницу |
-| `AUTH_XBOX_NO_ACCOUNT` | У аккаунта нет профиля Xbox | Открой xbox.com, войди и создай профиль, потом повтори. | Открыть страницу |
-| `AUTH_APP_NOT_APPROVED` | Вход пока не работает | Лаунчер ещё ждёт разрешения от Minecraft. Мы уже знаем об этом. | — |
+| `NICKNAME_REQUIRED` | Нужен ник | Введи имя игрока, чтобы играть. | Ввести ник |
+| `NICKNAME_INVALID` | Ник не подходит | От 3 до 16 символов: латинские буквы, цифры и _. | Изменить ник |
 | `ALREADY_RUNNING` | Игра уже запущена | Закрой её или нажми «Остановить игру». | — |
 | `LAUNCH_FAILED` | Игра не запустилась | Открой журнал или скопируй диагностику для взрослого. | Повторить |
 | `GAME_CRASHED` | Игра закрылась с ошибкой (код {code}) | Попробуй запустить ещё раз. Подробности в журнале. | Играть |
@@ -476,7 +453,7 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 
 ## 8. Design review checklist (run in PLAN step 17)
 
-- [ ] Primary path with realistic data: fresh install → sign in → install → play → stop, at 1000 × 650 and 800 × 550.
+- [ ] Primary path with realistic data: fresh install → enter nickname → install → play → stop, at 1000 × 650 and 800 × 550.
 - [ ] Every row of the §5.1 matrix and every §6.3 error reachable and readable (errors can be forced with the debug env vars in PLAN step 12).
 - [ ] Keyboard-only run of the whole flow; focus visible everywhere; dialogs return focus.
 - [ ] VoiceOver (macOS) announces state changes and errors.
