@@ -125,6 +125,14 @@ describe('JavaService (fake runtime)', () => {
     expect((await svc.validateCustom('/c')).major).toBe(21)
   })
 
+  it('detect() lists the managed runtime first once it is installed', async () => {
+    const managedPath = '/rt/java-runtime-delta/jre.bundle/Contents/Home/bin/java'
+    const none = make({ scan: [p('/sys/java21', 21)] })
+    expect((await none.svc.detect()).map((x) => x.path)).toEqual(['/sys/java21'])
+    const withManaged = make({ scan: [p('/sys/java21', 21), p(managedPath, 21)], probes: { [managedPath]: p(managedPath, 21) } })
+    expect((await withManaged.svc.detect()).map((x) => x.path)).toEqual([managedPath, '/sys/java21'])
+  })
+
   it('maps install failures: abort → CANCELLED, ENOSPC → DISK_FULL, others → JAVA_DOWNLOAD_FAILED', async () => {
     const run = (installError: unknown) => make({ installError }).svc.ensure('1.21.1', () => undefined, new AbortController().signal)
     await expect(run(new DOMException('aborted', 'AbortError'))).rejects.toMatchObject({ code: 'CANCELLED' })

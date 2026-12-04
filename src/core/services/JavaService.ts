@@ -82,8 +82,13 @@ export class JavaServiceImpl implements JavaService {
     return this.check(path, await this.requirement(versionId))
   }
 
-  detect(): Promise<JavaProbe[]> {
-    return this.d.runtime.scan()
+  /** Javas found on this computer, plus the launcher's own runtime for the selected version when it is installed (the settings screen shows it as "скачана лаунчером"). */
+  async detect(): Promise<JavaProbe[]> {
+    const scanned = await this.d.runtime.scan()
+    const managed = await this.requirement(this.d.settings.get().selectedVersion)
+      .then((r) => this.d.runtime.probe(this.d.managedJavaPath(join(this.d.runtimesDir, r.component))))
+      .catch(() => undefined)
+    return managed ? [managed, ...scanned.filter((p) => p.path !== managed.path)] : scanned
   }
 
   /** Probe `path` and compare with the requirement: JAVA_INVALID / JAVA_WRONG_VERSION / JAVA_WRONG_ARCH. */
