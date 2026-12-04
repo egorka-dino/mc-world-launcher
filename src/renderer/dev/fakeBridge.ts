@@ -289,6 +289,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         setServers({ ...serverState, loading: false })
         return ok(serverState)
       },
+      refreshStatuses: async () => ok(undefined),
     },
     java: {
       detect: async () => ok(missingJava ? [] : [java]),

@@ -37,6 +37,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
     servers: {
       state: () => call('servers:state'),
       refresh: () => call('servers:refresh'),
+      refreshStatuses: () => call('servers:refreshStatuses'),
       cancelWake: () => call('servers:cancelWake'),
     },
     java: { detect: () => call('java:detect'), validate: (path) => call('java:validate', { path }) },

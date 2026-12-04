@@ -132,7 +132,10 @@ export const ru = {
   'servers.offlineHint':
     'Спящий сервер просыпается, когда ты на него заходишь: подожди около минуты на экране подключения. Если зайти не получилось, подожди минутку и нажми «Играть на сервере» ещё раз.',
   'servers.unknown': 'Не знаем, работает ли',
-  'servers.players': '{online} из {max} игроков',
+  'servers.playersOne': '{online} из {max} играет',
+  'servers.playersMany': '{online} из {max} играют',
+  'servers.nobody': 'Никого нет',
+  'servers.playerNames': 'Кто играет',
   'servers.versionMismatch': 'Сервер на версии {server}, а у тебя {game}. Может не пустить.',
   'servers.switchVersion': 'Выбрать {version}',
 } as const

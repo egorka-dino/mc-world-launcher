@@ -8,6 +8,8 @@ import type { Settings, SettingsPatch } from '@shared/settings'
 import type { UpdateState } from '@shared/update'
 import type { VersionList } from '@shared/versions'
 import { invoke } from '../bridge'
+import { documentPollerEnv, startPolling } from '../lib/statusPoller'
+import type { PollerEnv } from '../lib/statusPoller'
 
 function useBridgeValue<T>(
   read: () => Promise<IpcResult<T>>,
@@ -110,7 +112,7 @@ export function useUpdateState(bridge: LauncherBridge) {
 /** A list older than this is fetched again when the window comes back to the front. */
 const SERVERS_STALE_MS = 60_000
 
-export function useServers(bridge: LauncherBridge) {
+export function useServers(bridge: LauncherBridge, pollerEnv: () => PollerEnv = documentPollerEnv) {
   const { value, setValue } = useBridgeValue<ServerListState>(bridge.servers.state, bridge.on.serversState)
   const lastAttempt = useRef(0)
   const refresh = useCallback(async () => {
@@ -130,5 +132,7 @@ export function useServers(bridge: LauncherBridge) {
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [fetchedAt, source, refresh])
+  // "Кто на сервере": live player counts every 30 s while the window is on screen (paused when hidden or minimized).
+  useEffect(() => startPolling(() => invoke(bridge.servers.refreshStatuses), pollerEnv()), [bridge, pollerEnv])
   return { servers: value, refreshServers: refresh }
 }
