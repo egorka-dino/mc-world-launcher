@@ -23,7 +23,7 @@ const list: ServerListState = {
 }
 
 function panel(state: ServerListState | undefined, over: Partial<Parameters<typeof ServersPanel>[0]> = {}) {
-  const props = { state, gameVersion: '26.3', versions: ['26.3', '1.21.1'], disabled: false, onRefresh: vi.fn(), onPlay: vi.fn(), onVersion: vi.fn(), ...over }
+  const props = { state, gameVersion: '26.3', versions: ['26.3', '1.21.1'], disabled: false, onRefresh: vi.fn(), onPlay: vi.fn(), onVersion: vi.fn(), onCancelWake: vi.fn(), ...over }
   render(<ServersPanel {...props} />)
   return props
 }
@@ -39,27 +39,49 @@ describe('ServersPanel', () => {
     expect(rows[0]!.textContent).toContain('3 из 20 игроков')
     expect(rows[1]!.textContent).toContain('Просыпается')
     expect(rows[2]!.textContent).toContain('Сервер спит')
-    expect(region.textContent).toContain('Спящий сервер просыпается, когда ты на него заходишь')
+    expect(region.textContent).not.toContain('Спящий сервер просыпается, когда ты на него заходишь')
     expect(rows[2]!.textContent).not.toContain('Спящий сервер')
     expect(rows[2]!.textContent).not.toContain('игроков')
     await user.click(screen.getByRole('button', { name: 'Играть на сервере MC World: Выживание' }))
     expect(props.onPlay).toHaveBeenCalledExactlyOnceWith(list.servers[0])
   })
 
-  it('a sleeping or waking server can be joined (joining wakes it) and its button is described by the wake-up hint; a busy game disables every join', () => {
+  it('offers to join a sleeping server and shows the autostart hint after falling back', () => {
     panel(list)
     for (const name of ['Мини-игры', 'Креатив']) {
       const button = screen.getByRole<HTMLButtonElement>('button', { name: `Играть на сервере ${name}` })
       expect(button.disabled).toBe(false)
-      expect(document.getElementById(button.getAttribute('aria-describedby')!)!.textContent).toContain('около минуты')
+      expect(button.getAttribute('aria-describedby')).toBeNull()
     }
     expect(screen.getByRole('button', { name: 'Играть на сервере MC World: Выживание' }).getAttribute('aria-describedby')).toBeNull()
     cleanup()
-    panel({ ...list, servers: [list.servers[0]!] })
-    expect(screen.queryByText(/Спящий сервер/)).toBeNull()
+    panel({ ...list, join: { kind: 'fallback', id: 'mini' } })
+    const button = screen.getByRole('button', { name: 'Играть на сервере Мини-игры' })
+    expect(document.getElementById(button.getAttribute('aria-describedby')!)?.textContent).toContain('около минуты')
     cleanup()
     panel(list, { disabled: true })
     for (const b of screen.getAllByRole<HTMLButtonElement>('button', { name: /^Играть на сервере/ })) expect(b.disabled).toBe(true)
+  })
+
+  it('shows a timer and Cancel in the waking row and locks other server joins', async () => {
+    const user = userEvent.setup()
+    const onCancelWake = vi.fn()
+    panel({ ...list, join: { kind: 'waking', id: 'mini', startedAt: Date.now() - 13_000 } }, { onCancelWake })
+    const row = screen.getAllByRole('listitem')[2]!
+    expect(within(row).getByRole('status').textContent).toBe('Сервер просыпается…')
+    expect(within(row).getByText('0:13')).toBeTruthy()
+    for (const button of screen.getAllByRole<HTMLButtonElement>('button', { name: /^Играть на сервере/ })) {
+      expect(button.disabled).toBe(true)
+    }
+    await user.click(within(row).getByRole('button', { name: 'Отмена' }))
+    expect(onCancelWake).toHaveBeenCalledOnce()
+  })
+
+  it('shows a timeout beside the server and lets children try again', () => {
+    panel({ ...list, join: { kind: 'timeout', id: 'mini' } })
+    const row = screen.getAllByRole('listitem')[2]!
+    expect(within(row).getByRole('alert').textContent).toBe('Не получилось разбудить сервер, попробуй ещё раз')
+    expect(within(row).getByRole<HTMLButtonElement>('button', { name: 'Играть на сервере Мини-игры' }).disabled).toBe(false)
   })
 
   it('warns when the server runs another version and offers to switch to it', async () => {

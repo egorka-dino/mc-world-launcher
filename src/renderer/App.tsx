@@ -34,6 +34,7 @@ function Launcher({
   const mac = (appInfo?.platform ?? (preview ? 'darwin' : undefined)) === 'darwin'
   const update = useUpdateState(bridge)
   const { servers, refreshServers } = useServers(bridge)
+  const waking = servers?.join?.kind === 'waking'
   // The X on the ready banner hides it until the next start (the update still installs on quit).
   const [updateDismissed, setUpdateDismissed] = useState(false)
   const { versions, versionsError } = useVersions(bridge, settings?.showUnverified ?? false, versionRevision)
@@ -54,14 +55,14 @@ function Launcher({
       if (event.key.toLowerCase() === 'l') {
         event.preventDefault()
         toggleLogs()
-      } else if (event.key === ',' && !logs) {
+      } else if (event.key === ',' && !logs && !waking) {
         event.preventDefault()
         openSettings()
       }
     }
     window.addEventListener('keydown', shortcuts)
     return () => window.removeEventListener('keydown', shortcuts)
-  }, [logs, mac, nickname, openSettings, toggleLogs])
+  }, [logs, mac, nickname, openSettings, toggleLogs, waking])
 
   return (
     <>
@@ -69,6 +70,7 @@ function Launcher({
         screen={screen}
         onBack={goBack}
         onSettings={openSettings}
+        settingsDisabled={waking}
         onLogs={toggleLogs}
         preview={preview}
         mac={mac}

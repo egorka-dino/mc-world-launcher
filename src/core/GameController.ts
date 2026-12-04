@@ -7,6 +7,7 @@ import { DEFAULT_MINECRAFT_PORT } from '@shared/servers'
 import type { JoinTarget, LauncherServer } from '@shared/servers'
 import type { Clock, GameProcessHandle, Logger } from './ports'
 import { reduce } from './lifecycle'
+import type { ServerWakeResult } from './services/waitForServer'
 import type {
   DiagnosticsService,
   GameController,
@@ -46,6 +47,7 @@ export interface GameControllerDeps {
 
 export interface ServerJoin {
   find(id: string): LauncherServer | undefined
+  prepareJoin?(server: LauncherServer, signal: AbortSignal): Promise<ServerWakeResult>
   /** servers.dat of the current game folder. A failure is logged and never stops the launch. */
   syncGameDir(): Promise<void>
 }
@@ -65,6 +67,7 @@ export class GameControllerImpl implements GameController {
   private watched: { version: string; gameDir: string; java: string }
   /** Server of the last play request; kept for "Повторить"/"Играть" after an error, replaced by every new request. */
   private join: JoinTarget | undefined
+  private wake: AbortController | undefined
 
   constructor(private readonly d: GameControllerDeps) {
     this.fakeError = d.fakeError
@@ -110,9 +113,28 @@ export class GameControllerImpl implements GameController {
   }
 
   async playOnServer(serverId: string): Promise<void> {
-    const server = this.d.servers?.find(serverId)
+    const servers = this.d.servers
+    const server = servers?.find(serverId)
     if (!server) throw new LauncherError('INVALID_INPUT', { details: `unknown server ${serverId}` })
-    this.play({ host: server.address, port: server.port ?? DEFAULT_MINECRAFT_PORT })
+    if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
+    const target = { host: server.address, port: server.port ?? DEFAULT_MINECRAFT_PORT }
+    if (!servers?.prepareJoin || this.d.session.get().nickname === null || this.fakeError) {
+      this.play(target)
+      return
+    }
+    const wake = new AbortController()
+    this.wake = wake
+    let result: ServerWakeResult
+    try {
+      result = await servers.prepareJoin(server, wake.signal)
+    } finally {
+      this.wake = undefined
+    }
+    if (!wake.signal.aborted && (result === 'online' || result === 'fallback')) this.play(target)
+  }
+
+  cancelWake(): void {
+    this.wake?.abort()
   }
 
   private play(target: JoinTarget | undefined): void {
@@ -162,11 +184,15 @@ export class GameControllerImpl implements GameController {
   }
 
   private isBusy(): boolean {
-    return ['installing', 'launching', 'running', 'stopping'].includes(this.current.kind)
+    return this.wake !== undefined || ['installing', 'launching', 'running', 'stopping'].includes(this.current.kind)
   }
 
   /** Feed a user request to the reducer; a rejection (busy) throws ALREADY_RUNNING, the state stays as it is. */
   private accept(type: 'PLAY' | 'INSTALL' | 'RETRY' | 'CHECK'): void {
+    if (this.wake) {
+      if (type === 'CHECK') return
+      throw new LauncherError('ALREADY_RUNNING')
+    }
     const t = reduce(this.current, { type })
     if (t.effect?.type === 'REJECTED') throw new LauncherError(t.effect.code)
     this.commit(t.state)

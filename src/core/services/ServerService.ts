@@ -1,8 +1,10 @@
 import { EMPTY_SERVER_LIST_STATE, serverAddress } from '@shared/servers'
-import type { LauncherServer, ServerList, ServerListState } from '@shared/servers'
+import type { LauncherServer, ServerJoinState, ServerList, ServerListState } from '@shared/servers'
 import type { Unsubscribe } from '@shared/ipc'
 import type { Clock, KeyValueStore, Logger, ServerListSource, ServersDatFile } from '../ports'
 import type { ServerService } from './types'
+import { waitForServer } from './waitForServer'
+import type { ServerWakeResult, ServerWakeSource } from './waitForServer'
 
 export interface CachedServerList {
   /** Epoch ms of the network fetch that produced `list`. */
@@ -23,10 +25,12 @@ export interface ServerServiceDeps {
   store: KeyValueStore
   clock: Clock
   logger: Logger
+  wakeSource?: ServerWakeSource
 }
 
 /** Per game folder: the servers.dat addresses this launcher wrote (to remove them when the site drops a server). */
 const MANAGED_KEY = 'managedServers'
+const ONLINE_LIST_MAX_AGE_MS = 30_000
 
 /**
  * MC-World servers (item #61): the list from the site with a saved copy for offline starts, and the game's Multiplayer
@@ -51,6 +55,36 @@ export class ServerServiceImpl implements ServerService {
 
   find(id: string): LauncherServer | undefined {
     return this.current.servers.find((s) => s.id === id)
+  }
+
+  async prepareJoin(server: LauncherServer, signal: AbortSignal): Promise<ServerWakeResult> {
+    const { wakeSource, clock, logger } = this.d
+    const { source, failed, fetchedAt } = this.current
+    const startedAt = clock.now()
+    const freshList = source === 'network' && !failed && fetchedAt !== null && startedAt - fetchedAt < ONLINE_LIST_MAX_AGE_MS
+    if (!wakeSource || (server.status === 'online' && freshList)) {
+      if (this.current.join) this.set({ ...this.current, join: undefined })
+      return 'online'
+    }
+
+    this.set({ ...this.current, join: { kind: 'waking', id: server.id, startedAt } })
+    const result = await waitForServer(
+      wakeSource,
+      server.id,
+      server.status === 'online',
+      signal,
+      ({ status, players }) => this.set({
+        ...this.current,
+        servers: this.current.servers.map((item) => item.id === server.id ? { ...item, status, players } : item),
+      }),
+      () => clock.now(),
+      (error) => logger.warn('server wake API unavailable', { id: server.id, error: String(error) }),
+    )
+    const join: ServerJoinState | undefined =
+      result === 'timeout' || result === 'fallback' ? { kind: result, id: server.id } : undefined
+    this.set({ ...this.current, join })
+    logger.info('server wake finished', { id: server.id, result, elapsedMs: clock.now() - startedAt })
+    return result
   }
 
   /** Fetch the list now (one request serves concurrent callers). On failure the saved list stays, marked `failed`. */
@@ -111,7 +145,7 @@ export class ServerServiceImpl implements ServerService {
       const list = await this.d.source.fetch()
       const fetchedAt = this.d.clock.now()
       await this.d.cache.write({ fetchedAt, list }).catch((e: unknown) => this.d.logger.warn('could not save the server list', { error: String(e) }))
-      this.set({ servers: list.servers, source: 'network', fetchedAt, loading: false, failed: false })
+      this.set({ ...this.current, servers: list.servers, source: 'network', fetchedAt, loading: false, failed: false })
     } catch (e) {
       this.d.logger.warn('server list fetch failed', { error: e instanceof Error ? e.message : String(e) })
       this.set({ ...this.current, loading: false, failed: true })

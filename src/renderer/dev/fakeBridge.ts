@@ -279,6 +279,10 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     },
     servers: {
       state: async () => ok(serverState),
+      cancelWake: async () => {
+        setServers({ ...serverState, join: undefined })
+        return ok(undefined)
+      },
       refresh: async () => {
         setServers({ ...serverState, loading: true })
         await new Promise((resolve) => setTimeout(resolve, 600))

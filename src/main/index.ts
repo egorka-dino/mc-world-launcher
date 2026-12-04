@@ -211,6 +211,7 @@ function openMainWindow(c: Container): void {
   attachCloseGuard(win, c.controller, (w, o) => dialog.showMessageBox(w, o))
   wirePushes(c, win)
   win.on('closed', () => {
+    c.controller.cancelWake()
     mainWindow = null
   })
 }
@@ -256,6 +257,7 @@ if (!app.requestSingleInstanceLock()) {
   // handoff (marker written, helper started or failed) finish, then quit for real. Later before-quit events pass straight through.
   let quitHandled = false
   app.on('before-quit', (event) => {
+    container?.controller.cancelWake()
     if (quitHandled || !updateService?.hasReady()) return
     event.preventDefault()
     quitHandled = true
@@ -286,11 +288,18 @@ if (!app.requestSingleInstanceLock()) {
               logger: c.logger,
             })
           : manualUpdater,
-      gameKind: () => c.controller.state().kind,
+      gameKind: () => c.servers.state().join?.kind === 'waking' ? 'waking' : c.controller.state().kind,
       quit: () => app.quit(),
       logger: c.logger,
     })
     c.controller.subscribe(() => updateService?.notifyGameState())
+    let waking = false
+    c.servers.onChange((state) => {
+      const next = state.join?.kind === 'waking'
+      if (next === waking) return
+      waking = next
+      updateService?.notifyGameState()
+    })
     wireE2e(updateService)
     registerIpc(c, updateService)
     openMainWindow(container)
