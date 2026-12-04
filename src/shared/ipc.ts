@@ -1,0 +1,132 @@
+import { z } from 'zod'
+import type { PublicError } from './errors'
+import type { JavaProbe } from './java'
+import type { GameState } from './lifecycle'
+import type { SessionSummary } from './session'
+import type { Settings, SettingsPatch } from './settings'
+import { absolutePathSchema, settingsPatchSchema, usernameSchema } from './settings'
+import type { VersionList } from './versions'
+
+/** Every reply from main: never a raw throw across IPC (ARCHITECTURE §5.3). */
+export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: PublicError }
+export type Unsubscribe = () => void
+
+export interface AppInfo {
+  version: string
+  platform: 'darwin' | 'win32' | 'linux'
+  arch: 'arm64' | 'x64'
+  totalMemoryMb: number
+}
+
+/** Invoke channels (renderer → main). */
+export const INVOKE_CHANNELS = [
+  'app:info',
+  'settings:get',
+  'settings:update',
+  'session:get',
+  'session:setNickname',
+  'versions:list',
+  'game:state',
+  'game:primary',
+  'game:install',
+  'game:cancel',
+  'game:stop',
+  'game:retry',
+  'game:refresh',
+  'java:detect',
+  'java:validate',
+  'dialog:pickJava',
+  'dialog:pickGameDir',
+  'shell:openGameDir',
+  'shell:openLogsDir',
+  'diag:collect',
+  'diag:recentLog',
+] as const
+export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
+
+/** Push channels (main → renderer). */
+export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed'] as const
+export type PushChannel = (typeof PUSH_CHANNELS)[number]
+
+export const MAX_LOG_LINES = 2000
+
+/** Payload schemas, strict (unknown keys rejected). Channels not listed here take no payload. */
+export const ipcPayloadSchemas = {
+  'settings:update': settingsPatchSchema,
+  'session:setNickname': z.object({ nickname: usernameSchema }).strict(),
+  'versions:list': z.object({ includeUnverified: z.boolean() }).strict(),
+  'java:validate': z.object({ path: absolutePathSchema }).strict(),
+  'diag:recentLog': z
+    .object({
+      lines: z.int().min(1).max(MAX_LOG_LINES),
+      source: z.enum(['game', 'launcher']).optional(),
+    })
+    .strict(),
+} as const
+
+export type IpcPayloadChannel = keyof typeof ipcPayloadSchemas
+export type IpcPayload<C extends IpcPayloadChannel> = z.infer<(typeof ipcPayloadSchemas)[C]>
+
+export interface RecentLogRequest {
+  lines: number
+  /** Which log: the running/last game (default) or the launcher itself. */
+  source?: 'game' | 'launcher'
+}
+
+/**
+ * The exact object the preload exposes as `window.launcher` (ARCHITECTURE §5.3, PLAN S02/S11).
+ * It never exposes `ipcRenderer`. Event subscriptions return an unsubscribe function.
+ */
+export interface LauncherBridge {
+  app: { info(): Promise<IpcResult<AppInfo>> }
+  settings: {
+    get(): Promise<IpcResult<Settings>>
+    update(patch: SettingsPatch): Promise<IpcResult<Settings>>
+  }
+  session: {
+    get(): Promise<IpcResult<SessionSummary>>
+    /** Validates `/^[A-Za-z0-9_]{3,16}$/`, persists, and returns the new offline session. */
+    setNickname(nickname: string): Promise<IpcResult<SessionSummary>>
+  }
+  versions: { list(opts: { includeUnverified: boolean }): Promise<IpcResult<VersionList>> }
+  game: {
+    state(): Promise<IpcResult<GameState>>
+    /** "Установить и играть" / "Играть": install if needed, then launch. */
+    primary(): Promise<IpcResult<void>>
+    install(): Promise<IpcResult<void>>
+    cancel(): Promise<IpcResult<void>>
+    stop(): Promise<IpcResult<void>>
+    retry(): Promise<IpcResult<void>>
+    /** Re-run the install check (also dismisses an error banner). */
+    refresh(): Promise<IpcResult<void>>
+  }
+  java: {
+    detect(): Promise<IpcResult<JavaProbe[]>>
+    validate(path: string): Promise<IpcResult<JavaProbe>>
+  }
+  dialog: {
+    pickJava(): Promise<IpcResult<string | null>>
+    pickGameDir(): Promise<IpcResult<string | null>>
+  }
+  shell: {
+    openGameDir(): Promise<IpcResult<void>>
+    openLogsDir(): Promise<IpcResult<void>>
+  }
+  diag: {
+    /** Redacted diagnostics report; the renderer copies it with `navigator.clipboard`. */
+    collect(): Promise<IpcResult<string>>
+    recentLog(req: RecentLogRequest): Promise<IpcResult<string[]>>
+  }
+  on: {
+    gameState(cb: (state: GameState) => void): Unsubscribe
+    /** Batched lines, at most 4 batches per second. */
+    gameLog(cb: (lines: string[]) => void): Unsubscribe
+    sessionChanged(cb: (session: SessionSummary) => void): Unsubscribe
+  }
+}
+
+declare global {
+  interface Window {
+    launcher: LauncherBridge
+  }
+}

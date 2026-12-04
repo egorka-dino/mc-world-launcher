@@ -194,8 +194,8 @@ GameController    state(): GameState; subscribe(cb); primary(): Promise<void> /*
 export type InstallStatus = 'unknown' | 'installed' | 'missing' | 'partial';
 export type GameState =
   | { kind: 'idle'; install: InstallStatus }
-  | { kind: 'checking' }
-  | { kind: 'installing'; step: 'java' | 'game'; phase: 'version' | 'libraries' | 'assets' | 'runtime';
+  | { kind: 'checking'; thenPlay: boolean; verify: boolean }
+  | { kind: 'installing'; thenPlay: boolean; step: 'java' | 'game'; phase: 'version' | 'libraries' | 'assets' | 'runtime';
       doneBytes: number; totalBytes: number | null; doneFiles: number; totalFiles: number | null }
   | { kind: 'launching' }
   | { kind: 'running'; pid: number; startedAt: number }
@@ -218,7 +218,9 @@ export type GameState =
 | any | `FAIL(err)` | `error` | `retry` chosen by where it failed. |
 | `error` | `RETRY` | the step named by `retry` | |
 
-\* busy = `installing`, `launching`, `running`, `stopping`. Any `PLAY`/`INSTALL` while busy is rejected with `ALREADY_RUNNING` (second layer of duplicate-launch prevention). The reducer is pure and fully unit-tested; the controller performs side effects after each transition.
+\* busy = `installing`, `launching`, `running`, `stopping`.
+
+**As implemented in S02** (`src/core/lifecycle.ts`, frozen): `reduce(state, event)` returns `{ state, effect }`; `effect` is `null`, `{ type: 'REJECTED', code: 'ALREADY_RUNNING' }` for PLAY/INSTALL while busy, or `{ type: 'IGNORED', event }` for a stale event (state unchanged). `thenPlay` (launch when the work ends) and `verify` (this check follows an install, so anything but `installed` becomes `INSTALL_INCOMPLETE`) live inside `checking`/`installing`, so the reducer needs no other memory. `PLAY` from `idle{unknown}` or from `error` re-checks first (`checking{thenPlay}`), then installs or launches; `RETRY` maps `check` → `checking`, `install` → `installing`, `play` → `checking{thenPlay}`. `STOP`'s `EXITED` (any code) → `idle{installed}`; `EXITED(0)` while running/launching → `idle{installed}`; any other code → `error{GAME_CRASHED, retry:'play', params:{code}}`. Events: `CHECK`, `CHECKED`, `INSTALL`, `PLAY`, `PROGRESS`, `INSTALLED`, `CANCEL`, `STARTED`, `STOP`, `EXITED`, `FAIL`, `RETRY`; dismissing an error banner is `CHECK`. Any `PLAY`/`INSTALL` while busy is rejected with `ALREADY_RUNNING` (second layer of duplicate-launch prevention). The reducer is pure and fully unit-tested; the controller performs side effects after each transition.
 
 ### 5.2 "Install and Play" flow
 
@@ -251,14 +253,14 @@ Invoke channels (renderer → main). Every payload has a Zod schema; handlers ca
 | `settings:get` / `settings:update` | — / `SettingsPatch` | `Settings` |
 | `versions:list` | `{ includeUnverified: boolean }` | `VersionList` |
 | `game:state` | — | `GameState` |
-| `game:primary`, `game:install`, `game:cancel`, `game:stop`, `game:retry` | — | `void` |
+| `game:primary`, `game:install`, `game:cancel`, `game:stop`, `game:retry`, `game:refresh` | — | `void` (`refresh` = `CHECK`, also dismisses an error) |
 | `java:detect` | — | `JavaProbe[]` |
 | `java:validate` | `{ path: string }` (absolute, ≤ 1024 chars) | `JavaProbe` |
 | `session:get` / `session:setNickname` | — / `{ nickname: string }` (`/^[A-Za-z0-9_]{3,16}$/`) | `SessionSummary` |
 | `dialog:pickJava` / `dialog:pickGameDir` | — | `string \| null` (native dialog in main) |
 | `shell:openGameDir` / `shell:openLogsDir` | — | `void` |
 | `diag:collect` | — | `string` (redacted report; renderer copies with `navigator.clipboard`) |
-| `diag:recentLog` | `{ lines: number (1–2000) }` | `string[]` |
+| `diag:recentLog` | `{ lines: number (1–2000), source?: 'game' \| 'launcher' }` (default `game`) | `string[]` |
 
 Push channels (main → renderer): `game:state` (`GameState`), `game:log` (batched `string[]`, ≤ 4 batches/s), `session:changed` (`SessionSummary`).
 
@@ -368,7 +370,7 @@ All paths derive from `app.getPath('userData')`, so a later Windows port gets `%
 
 ## 9. Error model
 
-`src/shared/errors.ts` defines `ErrorCode` and `PublicError { code; message /* ru, from i18n */; details?: string /* technical, redacted */ }`. Adapters throw `LauncherError(code, cause)`; `toPublicError()` maps unknown exceptions (by `errno` and XMCL error classes) to codes:
+`src/shared/errors.ts` defines `ErrorCode` and `PublicError { code; message /* short English fallback; the UI picks Russian copy by code */; details?: string /* technical, redacted */; params?: Record<string, string | number> /* e.g. { code: 1 }, { required: 21, found: 17 } for the copy */ }`. S02 added the codes `CANCELLED` (install aborted) and `INVALID_INPUT` (IPC payload failed validation). Adapters throw `LauncherError(code, cause)`; `toPublicError(e, t?, redact?)` (message lookup and redaction are injected so shared code stays free of i18n and S09) maps unknown exceptions (by `errno` and XMCL error classes) to codes:
 
 | Code | Typical cause | Mapping hint |
 | --- | --- | --- |

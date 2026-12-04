@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import { INVOKE_CHANNELS, PUSH_CHANNELS, ipcPayloadSchemas } from '../../src/shared/ipc'
+import type { IpcPayloadChannel } from '../../src/shared/ipc'
+
+const channels = Object.keys(ipcPayloadSchemas) as IpcPayloadChannel[]
+const valid: Record<IpcPayloadChannel, unknown> = {
+  'settings:update': { memoryMb: 4096 },
+  'session:setNickname': { nickname: 'Steve' },
+  'versions:list': { includeUnverified: false },
+  'java:validate': { path: '/Library/Java/bin/java' },
+  'diag:recentLog': { lines: 100 },
+}
+
+describe('IPC payload schemas', () => {
+  it('cover exactly the channels that carry a payload and all are real invoke channels', () => {
+    expect(new Set(channels)).toEqual(new Set(Object.keys(valid)))
+    for (const c of channels) expect(INVOKE_CHANNELS).toContain(c)
+  })
+
+  it('has unique, namespaced channel names and no auth channels', () => {
+    expect(new Set(INVOKE_CHANNELS).size).toBe(INVOKE_CHANNELS.length)
+    for (const c of [...INVOKE_CHANNELS, ...PUSH_CHANNELS]) expect(c).toMatch(/^[a-z]+:[A-Za-z]+$/)
+    expect([...INVOKE_CHANNELS, ...PUSH_CHANNELS].some((c) => /signIn|signOut|deviceCode|profile:/.test(c))).toBe(false)
+  })
+
+  it.each(channels)('%s accepts its valid payload', (c) => {
+    expect(ipcPayloadSchemas[c].safeParse(valid[c]).success).toBe(true)
+  })
+
+  it.each(channels)('%s rejects non-objects', (c) => {
+    for (const bad of [undefined, null, 'x', 42, true, [], () => 1]) expect(ipcPayloadSchemas[c].safeParse(bad).success).toBe(false)
+  })
+
+  it.each(channels.filter((c) => c !== 'settings:update'))('%s rejects a missing field and unknown extra keys', (c) => {
+    expect(ipcPayloadSchemas[c].safeParse({}).success).toBe(false)
+    expect(ipcPayloadSchemas[c].safeParse({ ...(valid[c] as object), extra: 1 }).success).toBe(false)
+  })
+
+  describe('settings:update', () => {
+    const s = ipcPayloadSchemas['settings:update']
+    it('accepts partial patches, rejects wrong types, bad values, unknown keys', () => {
+      expect(s.safeParse({}).success).toBe(true)
+      expect(s.safeParse({ memoryMb: '4096' }).success).toBe(false)
+      expect(s.safeParse({ memoryMb: -1 }).success).toBe(false)
+      expect(s.safeParse({ memoryMb: 1e9 }).success).toBe(false)
+      expect(s.safeParse({ gameDir: 'relative' }).success).toBe(false)
+      expect(s.safeParse({ gameDir: '/' + 'a'.repeat(2000) }).success).toBe(false)
+      expect(s.safeParse({ selectedVersion: 'x'.repeat(200) }).success).toBe(false)
+      expect(s.safeParse({ profile: { username: 'a' } }).success).toBe(false)
+      expect(s.safeParse({ unknownKey: 1 }).success).toBe(false)
+      expect(s.safeParse({ java: { mode: 'custom' } }).success).toBe(false)
+    })
+  })
+
+  describe('session:setNickname', () => {
+    const s = ipcPayloadSchemas['session:setNickname']
+    it.each(['', 'ab', 'a'.repeat(17), 'a'.repeat(5000), 'Игорь', 'a b', 123, null])('rejects %j', (nickname) => {
+      expect(s.safeParse({ nickname }).success).toBe(false)
+    })
+    it('accepts 3 and 16 characters', () => {
+      expect(s.safeParse({ nickname: 'abc' }).success).toBe(true)
+      expect(s.safeParse({ nickname: 'a'.repeat(16) }).success).toBe(true)
+    })
+  })
+
+  describe('versions:list', () => {
+    it('requires a boolean', () => {
+      const s = ipcPayloadSchemas['versions:list']
+      expect(s.safeParse({ includeUnverified: 'true' }).success).toBe(false)
+      expect(s.safeParse({ includeUnverified: 1 }).success).toBe(false)
+      expect(s.safeParse({ includeUnverified: true }).success).toBe(true)
+    })
+  })
+
+  describe('java:validate', () => {
+    const s = ipcPayloadSchemas['java:validate']
+    it('requires an absolute path of at most 1024 characters', () => {
+      expect(s.safeParse({ path: '' }).success).toBe(false)
+      expect(s.safeParse({ path: 'java' }).success).toBe(false)
+      expect(s.safeParse({ path: '/' + 'a'.repeat(1024) }).success).toBe(false)
+      expect(s.safeParse({ path: '/a\0b' }).success).toBe(false)
+      expect(s.safeParse({ path: 5 }).success).toBe(false)
+      expect(s.safeParse({ path: '/' + 'a'.repeat(1023) }).success).toBe(true)
+    })
+  })
+
+  describe('diag:recentLog', () => {
+    const s = ipcPayloadSchemas['diag:recentLog']
+    it('bounds lines to 1..2000 integers and restricts the source', () => {
+      for (const lines of [0, -1, 2001, 1.5, '10', null, Number.NaN]) expect(s.safeParse({ lines }).success).toBe(false)
+      expect(s.safeParse({ lines: 1 }).success).toBe(true)
+      expect(s.safeParse({ lines: 2000 }).success).toBe(true)
+      expect(s.safeParse({ lines: 10, source: 'launcher' }).success).toBe(true)
+      expect(s.safeParse({ lines: 10, source: 'etc/passwd' }).success).toBe(false)
+    })
+  })
+})

@@ -1,0 +1,224 @@
+import { z } from 'zod'
+
+/**
+ * Every error code the launcher can show (ARCHITECTURE §9). The renderer maps a code to its Russian
+ * title / hint / action (DESIGN §6.3); `PublicError.message` is a short English fallback for logs and diagnostics.
+ *
+ * Additions to ARCHITECTURE §9, decided in S02: `CANCELLED` (install aborted by the user), `INVALID_INPUT`
+ * (an IPC payload failed validation). `AUTH_*` codes do not exist: sessions are offline only (A§6.1).
+ */
+export const ERROR_CODES = [
+  'NETWORK_OFFLINE',
+  'MANIFEST_UNAVAILABLE',
+  'DOWNLOAD_FAILED',
+  'CHECKSUM_MISMATCH',
+  'DISK_FULL',
+  'PERMISSION_DENIED',
+  'GAME_DIR_FORBIDDEN',
+  'INSTALL_INCOMPLETE',
+  'JAVA_NOT_FOUND',
+  'JAVA_INVALID',
+  'JAVA_WRONG_VERSION',
+  'JAVA_WRONG_ARCH',
+  'JAVA_DOWNLOAD_FAILED',
+  'NICKNAME_REQUIRED',
+  'NICKNAME_INVALID',
+  'ALREADY_RUNNING',
+  'LAUNCH_FAILED',
+  'GAME_CRASHED',
+  'SETTINGS_INVALID',
+  'INVALID_INPUT',
+  'CANCELLED',
+  'UNKNOWN',
+] as const
+
+export type ErrorCode = (typeof ERROR_CODES)[number]
+export const errorCodeSchema = z.enum(ERROR_CODES)
+
+/** Values substituted into the Russian copy, e.g. `{ code: 1 }` for GAME_CRASHED, `{ required: 21, found: 17 }`. */
+export type ErrorParams = Record<string, string | number>
+
+export interface PublicError {
+  code: ErrorCode
+  /** Short English fallback text. The UI shows copy chosen by `code` (+ `params`), not this string. */
+  message: string
+  /** Technical detail for "Подробнее" and diagnostics. Already redacted by the caller of `toPublicError`. */
+  details?: string
+  params?: ErrorParams
+}
+
+export const publicErrorSchema = z.object({
+  code: errorCodeSchema,
+  message: z.string(),
+  details: z.string().optional(),
+  params: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+})
+
+/** Message lookup injected into `toPublicError` so shared code has no i18n dependency. */
+export type ErrorMessageLookup = (code: ErrorCode, params?: ErrorParams) => string
+
+export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
+  NETWORK_OFFLINE: 'No internet connection',
+  MANIFEST_UNAVAILABLE: 'The version list is unavailable and there is no cached copy',
+  DOWNLOAD_FAILED: 'A download failed',
+  CHECKSUM_MISMATCH: 'A downloaded file does not match its checksum',
+  DISK_FULL: 'The disk is full',
+  PERMISSION_DENIED: 'Permission denied',
+  GAME_DIR_FORBIDDEN: 'The game folder is inside another launcher folder',
+  INSTALL_INCOMPLETE: 'The installation is incomplete',
+  JAVA_NOT_FOUND: 'No suitable Java was found',
+  JAVA_INVALID: 'The selected file is not a working Java',
+  JAVA_WRONG_VERSION: 'The selected Java has the wrong version',
+  JAVA_WRONG_ARCH: 'The selected Java is for a different CPU architecture',
+  JAVA_DOWNLOAD_FAILED: 'The Java runtime could not be downloaded',
+  NICKNAME_REQUIRED: 'A nickname is required to play',
+  NICKNAME_INVALID: 'The nickname must be 3-16 Latin letters, digits or _',
+  ALREADY_RUNNING: 'The game is already running or busy',
+  LAUNCH_FAILED: 'The game process could not be started',
+  GAME_CRASHED: 'The game exited with an error',
+  SETTINGS_INVALID: 'The settings are invalid',
+  INVALID_INPUT: 'Invalid request',
+  CANCELLED: 'Cancelled',
+  UNKNOWN: 'Unexpected error',
+}
+
+export const defaultErrorMessage: ErrorMessageLookup = (code) => DEFAULT_ERROR_MESSAGES[code]
+
+export interface LauncherErrorOptions {
+  cause?: unknown
+  params?: ErrorParams
+  /** Technical detail; defaults to the cause's message. */
+  details?: string
+}
+
+/** Thrown by services and adapters. Anything else thrown is mapped by `toPublicError`. */
+export class LauncherError extends Error {
+  readonly code: ErrorCode
+  readonly params: ErrorParams | undefined
+  readonly details: string | undefined
+
+  constructor(code: ErrorCode, options: LauncherErrorOptions = {}) {
+    super(DEFAULT_ERROR_MESSAGES[code], options.cause === undefined ? undefined : { cause: options.cause })
+    this.name = 'LauncherError'
+    this.code = code
+    this.params = options.params
+    this.details = options.details
+  }
+}
+
+export function isLauncherError(e: unknown): e is LauncherError {
+  return e instanceof LauncherError
+}
+
+const NETWORK_ERRNO = new Set([
+  'ENOTFOUND',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'UND_ERR_HEADERS_TIMEOUT',
+])
+
+const ERRNO_TO_CODE: Record<string, ErrorCode> = {
+  ENOSPC: 'DISK_FULL',
+  EDQUOT: 'DISK_FULL',
+  EACCES: 'PERMISSION_DENIED',
+  EPERM: 'PERMISSION_DENIED',
+  EROFS: 'PERMISSION_DENIED',
+}
+
+function codeOf(e: unknown): string | undefined {
+  if (typeof e === 'object' && e !== null && 'code' in e) {
+    const c = (e as { code: unknown }).code
+    if (typeof c === 'string') return c
+  }
+  return undefined
+}
+
+function nameOf(e: unknown): string | undefined {
+  return typeof e === 'object' && e !== null && 'name' in e && typeof (e as { name: unknown }).name === 'string'
+    ? (e as { name: string }).name
+    : undefined
+}
+
+function causeOf(e: unknown): unknown {
+  return typeof e === 'object' && e !== null && 'cause' in e ? (e as { cause: unknown }).cause : undefined
+}
+
+/** Walk `e` and its `cause` chain (undici wraps socket errors in `TypeError: fetch failed`). */
+function* chain(e: unknown): Generator<unknown> {
+  const seen = new Set<unknown>()
+  for (let cur = e, depth = 0; cur !== undefined && cur !== null && depth < 6 && !seen.has(cur); depth++) {
+    seen.add(cur)
+    yield cur
+    cur = causeOf(cur)
+  }
+}
+
+function classify(e: unknown): { code: ErrorCode; params?: ErrorParams | undefined } {
+  for (const link of chain(e)) {
+    if (isLauncherError(link)) return { code: link.code, params: link.params }
+  }
+  for (const link of chain(e)) {
+    const name = nameOf(link)
+    if (name === 'AbortError') return { code: 'CANCELLED' }
+    const c = codeOf(link)
+    if (c !== undefined) {
+      const mapped = ERRNO_TO_CODE[c]
+      if (mapped) return { code: mapped }
+      if (NETWORK_ERRNO.has(c)) return { code: 'NETWORK_OFFLINE' }
+    }
+    // @xmcl/installer's InstallError carries a list of broken files after the install ran.
+    if (name === 'InstallError') return { code: 'INSTALL_INCOMPLETE' }
+  }
+  return { code: 'UNKNOWN' }
+}
+
+function describe(e: unknown): string {
+  if (e instanceof Error) return `${e.name}: ${e.message}`
+  try {
+    return typeof e === 'string' ? e : JSON.stringify(e)
+  } catch {
+    return String(e)
+  }
+}
+
+function detailsOf(e: unknown): string | undefined {
+  if (e === undefined || e === null) return undefined
+  if (isLauncherError(e)) {
+    if (e.details !== undefined) return e.details
+    return e.cause === undefined ? undefined : describe(e.cause) // the code already says everything else
+  }
+  return describe(e)
+}
+
+/**
+ * Convert anything thrown into the error shape that crosses IPC. `t` supplies the message text and `redact`
+ * (S09) is applied to `details` because technical messages can contain home paths or URLs with secrets.
+ */
+export function toPublicError(
+  e: unknown,
+  t: ErrorMessageLookup = defaultErrorMessage,
+  redact: (text: string) => string = (s) => s,
+): PublicError {
+  const { code, params } = classify(e)
+  const out: PublicError = { code, message: t(code, params) }
+  const details = detailsOf(e)
+  if (details !== undefined && details !== out.message) out.details = redact(details)
+  if (params) out.params = params
+  return out
+}
+
+/** Build a PublicError for a known code (used by the lifecycle reducer and the controller). */
+export function publicError(
+  code: ErrorCode,
+  params?: ErrorParams,
+  t: ErrorMessageLookup = defaultErrorMessage,
+): PublicError {
+  return params ? { code, message: t(code, params), params } : { code, message: t(code) }
+}

@@ -103,7 +103,7 @@ Spec §13: prove XMCL install, Java runtime resolution and a real game start bef
   1. Types and Zod schemas exactly as A§4, A§5.1, A§5.3, A§9. `Settings` schema: `{ schemaVersion: 1, selectedVersion: string, profile: { username: string }, memoryMb: int, java: { mode: 'auto' } | { mode: 'custom', path: string }, gameDir: string, showUnverified: boolean, window: { width, height, x?, y?, maximized } }`; defaults and limits per D§5.6; a `settingsLimits(totalMemoryMb)` pure function.
   2. Username schema `/^[A-Za-z0-9_]{3,16}$/`, also used as the nickname schema. Session types: `SessionSummary { nickname: string | null; uuid: string | null }`, `LaunchSession { name; uuid; accessToken; userType }` (offline only, A§6.1).
   3. `ErrorCode` union with every code in A§9; `LauncherError`; `toPublicError(e, t)` mapping `errno` codes and unknowns per A§9 (message lookup injected as `t` so shared code has no i18n dependency).
-  4. `reduce(state, event): state` pure, implementing the table in A§5.1, rejecting busy-state `PLAY`/`INSTALL` with an `ALREADY_RUNNING` effect.
+  4. `reduce(state, event): { state, effect }` pure, implementing the table in A§5.1 (as refined in A§5.1 "As implemented in S02"), rejecting busy-state `PLAY`/`INSTALL` with an `ALREADY_RUNNING` effect.
   5. Service interfaces from A§4 in `src/core/services/types.ts`; ports in `src/core/ports.ts`.
   6. `LauncherBridge` type in `ipc.ts`: the exact object the preload will expose (A§5.3).
 - **Acceptance:**
@@ -112,6 +112,7 @@ Spec §13: prove XMCL install, Java runtime resolution and a real game start bef
   - IPC schema tests: each channel with a payload rejects wrong types, extra-long strings and missing fields.
   - Error mapping tests: `ENOSPC`→`DISK_FULL`, `EACCES`→`PERMISSION_DENIED`, `ENOTFOUND`→`NETWORK_OFFLINE`, random `Error`→`UNKNOWN`.
 - **Verify:** `pnpm test -- tests/unit/lifecycle.test.ts tests/unit/settings-schema.test.ts tests/unit/ipc-schemas.test.ts tests/unit/errors.test.ts`; coverage of `src/core/lifecycle.ts` ≥ 95 % lines.
+- **As built:** two additive shared files besides the listed ones, `src/shared/java.ts` (`JavaProbe`, `ResolvedJava`, `JavaRequirement`) and `src/shared/session.ts` (`SessionSummary`, `LaunchSession`, `Profile`). Service interfaces keep the plain names (`SettingsService`); implementations are classes named `<Name>Impl` in `src/core/services/<Name>.ts`. `SettingsService.onChange`, `SessionService.onChange` and the `DiagnosticsService` game-log hooks exist so main can push `session:changed` and `game:log`. `MinecraftInstaller.javaRequirement()` reads the version JSON's `javaVersion`.
 - **After merge:** these files change only through a coordinator-approved PR, because steps S03–S15 code against them.
 
 ## S03. SettingsService, ProfileService, stores and paths

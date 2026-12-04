@@ -1,0 +1,58 @@
+import type { PublicError } from './errors'
+
+/** Result of diagnosing the installed files (never inferred from one file, spec §7). `unknown` = not checked yet. */
+export type InstallStatus = 'unknown' | 'installed' | 'missing' | 'partial'
+
+export type InstallStep = 'java' | 'game'
+export type InstallPhase = 'version' | 'libraries' | 'assets' | 'runtime'
+
+/** Progress of one install pass. Totals are `null` while unknown (the UI then shows only counts). */
+export interface InstallProgress {
+  step: InstallStep
+  phase: InstallPhase
+  doneBytes: number
+  totalBytes: number | null
+  doneFiles: number
+  totalFiles: number | null
+}
+
+/** What the "Повторить" button of an error does. `play` = install if needed, then launch. */
+export type RetryAction = 'check' | 'install' | 'play'
+
+/**
+ * Explicit lifecycle (spec §7, ARCHITECTURE §5.1). The renderer renders this object and nothing else.
+ * `thenPlay` / `verify` are bookkeeping for the reducer, not for the UI:
+ * - `thenPlay`: launch the game when the work finishes (the user pressed Play).
+ * - `verify`: this check follows an install, so anything but `installed` is INSTALL_INCOMPLETE.
+ */
+export type GameState =
+  | { kind: 'idle'; install: InstallStatus }
+  | { kind: 'checking'; thenPlay: boolean; verify: boolean }
+  | ({ kind: 'installing'; thenPlay: boolean } & InstallProgress)
+  | { kind: 'launching' }
+  | { kind: 'running'; pid: number; startedAt: number }
+  | { kind: 'stopping' }
+  | { kind: 'error'; error: PublicError; retry: RetryAction | null }
+
+export type GameStateKind = GameState['kind']
+
+/** Busy states reject PLAY / INSTALL with ALREADY_RUNNING. */
+export const BUSY_KINDS: readonly GameStateKind[] = ['installing', 'launching', 'running', 'stopping']
+
+export type GameEvent =
+  | { type: 'CHECK' }
+  | { type: 'CHECKED'; status: InstallStatus }
+  | { type: 'INSTALL' }
+  | { type: 'PLAY' }
+  | { type: 'PROGRESS'; progress: InstallProgress }
+  | { type: 'INSTALLED' }
+  | { type: 'CANCEL' }
+  | { type: 'STARTED'; pid: number; startedAt: number }
+  | { type: 'STOP' }
+  | { type: 'EXITED'; code: number | null }
+  | { type: 'FAIL'; error: PublicError; retry: RetryAction | null }
+  | { type: 'RETRY' }
+
+export type GameEventType = GameEvent['type']
+
+export const INITIAL_GAME_STATE: GameState = { kind: 'idle', install: 'unknown' }
