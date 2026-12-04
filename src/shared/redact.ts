@@ -1,0 +1,48 @@
+/**
+ * Redaction for logs and diagnostics (ARCHITECTURE §8, spec FR-07). Offline sessions carry no real secrets, but the
+ * launcher still never writes tokens, codes or the user's home path anywhere: future sessions and third-party output
+ * (game arguments, HTTP errors) can contain them.
+ */
+export const REDACTED = '<redacted>'
+
+// Bounded repeats keep the regexes linear on long lines.
+const SECRET_KEY = '(?:[\\w.-]{0,40}(?:token|secret|password|passwd|authorization|refresh|code)[\\w.-]{0,40})'
+
+export interface RedactOptions {
+  /** The user's home directory; every occurrence becomes `~`. Empty/undefined disables it. */
+  home?: string | undefined
+}
+
+export type Redactor = (text: string) => string
+
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+export function createRedactor(options: RedactOptions = {}): Redactor {
+  const home = options.home && options.home.length > 1 ? options.home.replace(/[\\/]+$/, '') : undefined
+  const homeRe = home ? new RegExp(escapeRegExp(home), 'g') : undefined
+
+  // JSON: "refresh_token":"abc", "user_code": "ABCD-EFGH" (string values only, escapes respected)
+  const jsonPair = new RegExp(`("${SECRET_KEY.slice(3, -1)}"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`, 'gi')
+  // `--accessToken x`, `--accessToken=x`, `--token x`
+  const cliArg = /(--(?:access-?token|token|refresh-?token|password|secret)(?:=|\s+))(?!<redacted>)("[^"]*"|\S+)/gi
+  const bearer = /\b(Authorization\s*[:=]\s*)?\b(Bearer|Basic)\s+(?!<redacted>)[A-Za-z0-9._~+/=-]{6,}/gi
+  const jwt = /eyJ[\w-]+\.[\w-]+\.[\w-]+/g
+  // key=value / key: value, unquoted (query strings, env dumps, "user_code: ABCD-EFGH")
+  const pair = new RegExp(`\\b(${SECRET_KEY}|user[_-]?code|device[_-]?code)(\\s*[=:]\\s*)(?!<redacted>|Bearer\\b|Basic\\b|"|\\s)([^\\s"&,;]+)`, 'gi')
+
+  // Cheap pre-check: most lines contain nothing worth rewriting.
+  const interesting = /eyJ|token|secret|password|passwd|authorization|refresh|code|bearer|basic|--/i
+
+  return (text: string): string => {
+    if (!interesting.test(text) && !homeRe) return text
+    let out = text
+    if (!interesting.test(text)) return homeRe ? out.replace(homeRe, '~') : out
+    out = out.replace(jwt, REDACTED)
+    out = out.replace(bearer, (_m, prefix: string | undefined, scheme: string) => `${prefix ?? ''}${scheme} ${REDACTED}`)
+    out = out.replace(cliArg, `$1${REDACTED}`)
+    out = out.replace(jsonPair, `$1"${REDACTED}"`)
+    out = out.replace(pair, `$1$2${REDACTED}`)
+    if (homeRe) out = out.replace(homeRe, '~')
+    return out
+  }
+}

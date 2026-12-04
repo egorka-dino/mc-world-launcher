@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest'
+import { createRedactor } from '../../src/shared/redact'
+
+const HOME = '/Users/kid'
+const redact = createRedactor({ home: HOME })
+// Realistic but fake values.
+const JWT = 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJVadQssw5c'
+
+describe('redact', () => {
+  it('removes a JWT', () => {
+    const out = redact(`token is ${JWT} ok`)
+    expect(out).not.toContain('eyJ')
+    expect(out).toContain('<redacted>')
+  })
+
+  it('removes the --accessToken argument value in a launch command line', () => {
+    const cmd = `java -Xmx2G net.minecraft.client.main.Main --username Steve --accessToken eyJhbGciOi.abc.def --uuid 5627dd98 --userType legacy`
+    const out = redact(cmd)
+    expect(out).toContain('--accessToken <redacted>')
+    expect(out).not.toContain('eyJ')
+    expect(out).toContain('--username Steve')
+    expect(out).toContain('--userType legacy')
+    expect(redact('--accessToken plain-token-123 --x')).toBe('--accessToken <redacted> --x')
+    expect(redact('--accessToken=plain-token-123')).toBe('--accessToken=<redacted>')
+  })
+
+  it('removes secret values in JSON by key name', () => {
+    const out = redact('{"refresh_token":"M.R3_BAY.abcdef","access_token":"at-123","user_code":"ABCD-EFGH","name":"Steve","n":5}')
+    expect(out).not.toMatch(/M\.R3_BAY|at-123|ABCD-EFGH/)
+    expect(out).toContain('"name":"Steve"')
+    expect(out).toContain('"n":5')
+  })
+
+  it('removes Authorization headers', () => {
+    expect(redact('Authorization: Bearer abcdef0123456789xyz')).toBe('Authorization: Bearer <redacted>')
+    expect(redact('authorization=Bearer abcdef0123456789xyz')).not.toContain('abcdef0123456789xyz')
+    expect(redact('Basic dXNlcjpwYXNz')).toBe('Basic <redacted>')
+  })
+
+  it('removes a device user code written as text and key=value secrets in URLs', () => {
+    expect(redact('user_code: ABCD-EFGH, verification at microsoft.com/link')).not.toContain('ABCD-EFGH')
+    expect(redact('GET /oauth?client_secret=s3cr3t&access_token=abc123&x=1')).toBe('GET /oauth?client_secret=<redacted>&access_token=<redacted>&x=1')
+    expect(redact('password=hunter2')).toBe('password=<redacted>')
+  })
+
+  it('replaces the home directory with ~', () => {
+    expect(redact('/Users/kid/Library/Application Support/MC World Launcher/game')).toBe('~/Library/Application Support/MC World Launcher/game')
+    expect(redact(`open ${HOME}/a and ${HOME}/b`)).toBe('open ~/a and ~/b')
+  })
+
+  it('leaves non-secret text unchanged', () => {
+    for (const s of [
+      '[INFO] net.minecraft.client.Minecraft: Sound engine started',
+      'java.version = 21.0.13.1',
+      'Downloaded 312 of 604 MB, 1840 files',
+      '{"level":"info","msg":"game exited","data":{"code":0}}'.replace('"code":0', '"exitCode":0'),
+      'Setting user: Steve',
+      'HTTP 503 from https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',
+    ]) expect(redact(s)).toBe(s)
+  })
+
+  it('without a home option it only redacts secrets, and a root home is ignored', () => {
+    expect(createRedactor()('/Users/kid/x')).toBe('/Users/kid/x')
+    expect(createRedactor({ home: '/' })('/etc/hosts')).toBe('/etc/hosts')
+  })
+
+  it('is idempotent', () => {
+    const once = redact(`--accessToken abc ${JWT} Authorization: Bearer abcdefghijkl`)
+    expect(redact(once)).toBe(once)
+  })
+})
