@@ -21,7 +21,7 @@ describe('production bundle', () => {
       expect(text, f).not.toContain('MCWL_FAKE_ERROR')
       expect(text, f).not.toMatch(/dev-offline|MCWL_DEV_OFFLINE/)
       // The feed override exists only in `--mode e2e` builds; a release can never be pointed at another feed.
-      expect(text, f).not.toMatch(/MCWL_UPDATE_FEED_URL|__MCWL_E2E__/)
+      expect(text, f).not.toMatch(/MCWL_UPDATE_FEED_URL|MCWL_E2E_|__MCWL_E2E__/)
     }
   })
 

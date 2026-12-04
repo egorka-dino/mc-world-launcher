@@ -13,7 +13,7 @@ import { createContainer } from './container'
 import type { Container } from './container'
 import { createIpcHandlers, isTrustedSender } from './ipc'
 import { UpdateService } from './update/UpdateService'
-import { resolveFeedUrl } from './update/feedUrl'
+import { e2eOverrides, resolveFeedUrl } from './update/feedUrl'
 import { MacZipUpdater } from './update/macZipUpdater'
 import { manualUpdater } from './update/manualUpdater'
 import { createLogBatcher, createStatePusher } from './throttle'
@@ -23,6 +23,10 @@ import { attachWindowPrefs, restoreBounds } from './windowPrefs'
 
 // Must run before app.getPath('userData') is read anywhere (ARCHITECTURE §7).
 app.setName('MC World Launcher')
+// Local update test builds only (`--mode e2e`): an isolated data folder and a DevTools port; both are removed from releases.
+const e2e = e2eOverrides(process.env)
+if (e2e.userDataDir) app.setPath('userData', e2e.userDataDir)
+if (e2e.debugPort) app.commandLine.appendSwitch('remote-debugging-port', e2e.debugPort)
 
 const preloadPath = fileURLToPath(new URL('../preload/index.cjs', import.meta.url))
 const rendererFile = fileURLToPath(new URL('../renderer/index.html', import.meta.url))

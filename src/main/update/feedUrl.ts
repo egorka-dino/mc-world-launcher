@@ -11,3 +11,15 @@ export function resolveFeedUrl(env: NodeJS.ProcessEnv): string {
   if (typeof __MCWL_E2E__ !== 'undefined' && __MCWL_E2E__) return env['MCWL_UPDATE_FEED_URL'] || UPDATE_FEED_URL
   return UPDATE_FEED_URL
 }
+
+/**
+ * Local update test only (same compile-time switch): where the test instance keeps its data and which DevTools port it
+ * opens. Both are `undefined` in every other build.
+ */
+export function e2eOverrides(env: NodeJS.ProcessEnv): { userDataDir?: string; debugPort?: string } {
+  if (typeof __MCWL_E2E__ === 'undefined' || !__MCWL_E2E__) return {}
+  return {
+    ...(env['MCWL_E2E_USER_DATA'] ? { userDataDir: env['MCWL_E2E_USER_DATA'] } : {}),
+    ...(env['MCWL_E2E_DEBUG_PORT'] ? { debugPort: env['MCWL_E2E_DEBUG_PORT'] } : {}),
+  }
+}
