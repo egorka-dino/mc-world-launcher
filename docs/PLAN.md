@@ -1,6 +1,6 @@
 # MC World Launcher: implementation plan (v0.1, macOS)
 
-Status: plan, 2026-12-04. Target OS: **macOS only** (Apple Silicon primary, Intel secondary), per Ivan's decision. Read [ARCHITECTURE.md](ARCHITECTURE.md) and [DESIGN.md](DESIGN.md) first; this plan refers to their sections as `A§n` and `D§n`.
+Status: plan, 2026-12-04. Target OS: **macOS only** (Apple Silicon primary, Intel secondary), per the owner's decision. Read [ARCHITECTURE.md](ARCHITECTURE.md) and [DESIGN.md](DESIGN.md) first; this plan refers to their sections as `A§n` and `D§n`.
 
 Steps may be given to different implementers (e.g. a Sonnet worker and a Codex worker). Each step is self-contained: it lists what it depends on, the files it **owns** (only that step creates or edits them), what it must not touch, and how to prove it is done.
 
@@ -8,7 +8,7 @@ Steps may be given to different implementers (e.g. a Sonnet worker and a Codex w
 
 ### Working rules
 
-1. One step = one commit (message `Sxx: <slug>`) on the integration branch `egorka-dino/launcher-plan` (Ivan's override of the earlier branch-per-step rule). A step that is handed to a parallel implementer may use its own branch `launcher/<step-id>-<slug>` and is merged back into the integration branch by the coordinator. Do not push to remotes unless the coordinator says so.
+1. One step = one commit (message `Sxx: <slug>`) on the integration branch `egorka-dino/launcher-plan` (the owner's override of the earlier branch-per-step rule). A step that is handed to a parallel implementer may use its own branch `launcher/<step-id>-<slug>` and is merged back into the integration branch by the coordinator. Do not push to remotes unless the coordinator says so.
 2. Edit only the files the step owns. If a step needs a change in a file it does not own (most often `src/shared/*`), stop and ask the coordinator; do not edit it. Small additive exceptions are named in each step.
 3. Dependencies are installed once in S00. A later step that truly needs a new package asks the coordinator first, because `package.json` and `pnpm-lock.yaml` are owned by S00 (and S16 for build-only tooling).
 4. `src/core` and `src/shared` never import `electron` (lint rule from S00).
@@ -296,4 +296,4 @@ Spec §13: prove XMCL install, Java runtime resolution and a real game start bef
 | Process lifecycle monitoring | S08 process-lifecycle |
 | Settings persistence | S03 settings-persistence |
 | Manual: fresh install, authorized launch, second launch, cancel/retry, persistence, invalid Java | S18 items 1–9 |
-| Manual: Windows smoke test | **Deferred** (Ivan: macOS first) |
+| Manual: Windows smoke test | **Deferred** (owner: macOS first) |

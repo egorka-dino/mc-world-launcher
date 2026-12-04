@@ -4,9 +4,9 @@ Status: plan, 2026-12-04, written against `main` at `85ca0f9`. Read [ARCHITECTUR
 
 ## 0. Scope
 
-**Target OS: macOS only (Ivan, 2026-12-04).** Windows and other systems are ported only after the macOS feature set is stable and approved as the first version. The code stays portable as in v0.1 (platform branches only in `src/adapters/**`, `src/main/**` and packaging config; `src/core` and `src/shared` platform-free), but nothing Windows-specific is planned or built in v0.2.
+**Target OS: macOS only (owner, 2026-12-04).** Windows and other systems are ported only after the macOS feature set is stable and approved as the first version. The code stays portable as in v0.1 (platform branches only in `src/adapters/**`, `src/main/**` and packaging config; `src/core` and `src/shared` platform-free), but nothing Windows-specific is planned or built in v0.2.
 
-**Distribution: the launcher repo `egorka-dino/mc-world-launcher` becomes public**, and its own GitHub Releases are the download and update source. Quark flips the visibility with Ivan's approval after step P0.
+**Distribution: the launcher repo `egorka-dino/mc-world-launcher` becomes public**, and its own GitHub Releases are the download and update source. the release manager flips the visibility with the owner's approval after step P0.
 
 | # | Scope item | Steps |
 | --- | --- | --- |
@@ -24,9 +24,9 @@ Out of scope: Windows, Linux, Android, iOS; code signing (ad-hoc only, as `pnpm 
 1. **CI release builds would be "damaged" on a friend's Mac.** `release.yml` runs `electron-builder --mac` without `MCWL_ADHOC_SIGN=1`, so the `afterSign` hook does nothing there and a downloaded copy hits v0.1 defect D1 again (ACCEPTANCE.md, re-run 3). Only `pnpm dist:mac` sets the variable. Fixed in V04.
 2. **`JavaSetting.tsx` hard-codes Java 21** for the default version (`probe.major === 21` when `selectedVersion === DEFAULT_VERSION`). With 26.3 (Java 25) as the default it would show the wrong Java. Fixed in V01.
 3. **electron-updater cannot update this app on macOS.** Its macOS path goes through Squirrel.Mac, which requires the new bundle to satisfy the running app's code-signing requirement; an ad-hoc signature's requirement is its own hash, so every update is rejected. V05/V06 use a small purpose-built updater instead (decision D3).
-4. **A personal e-mail address is the author and committer of every commit** (35 commits, one identity). Once the repo is public it is visible and scrapeable. P0 asks Ivan whether to rewrite it (D1).
+4. **A personal e-mail address is the author and committer of every commit** (35 commits, one identity). Once the repo is public it is visible and scrapeable. P0 asks the owner whether to rewrite it (D1).
 
-## 1. Decisions for Ivan (the plan is written with the recommended default)
+## 1. Decisions for the owner (the plan is written with the recommended default)
 
 | # | Decision | Options | Recommended default |
 | --- | --- | --- | --- |
@@ -35,9 +35,9 @@ Out of scope: Windows, Linux, Android, iOS; code signing (ad-hoc only, as `pnpm 
 | D3 | macOS auto-update for the unsigned app | (a) notify and open the download page; (b) in-place update by the launcher itself; (c) buy an Apple Developer ID ($99/yr), sign + notarise, use electron-updater | **(b)**, with (a) as its fallback. (a) means the Gatekeeper "Open Anyway" steps on every update, which kids will not manage; (c) is the clean long-term fix, and the CI signing path stays ready for it |
 | D4 | Default version for new installs | 26.3 / 1.21.1 | **26.3** (MC World commands need 1.21.5+). 1.21.1 stays verified; a saved choice is never changed |
 | D5 | macOS build shape | one universal dmg / two dmgs (arm64, x64) | **Universal** (~2× size, about 250 MB, but one link and no "which Mac do I have" question; browsers cannot tell Apple Silicon from Intel) |
-| D6 | URL scheme name | `mcworld://` / `mcworld-launcher://` | **`mcworld-launcher://`**: `.mcworld` is Minecraft Bedrock's world file type, so the shorter name invites confusion and a clash with other apps. If Ivan prefers `mcworld://`, only the constant changes (`SCHEME` in V03, `LAUNCHER_SCHEME_URL` in V08) |
+| D6 | URL scheme name | `mcworld://` / `mcworld-launcher://` | **`mcworld-launcher://`**: `.mcworld` is Minecraft Bedrock's world file type, so the shorter name invites confusion and a clash with other apps. If the owner prefers `mcworld://`, only the constant changes (`SCHEME` in V03, `LAUNCHER_SCHEME_URL` in V08) |
 | D7 | What a site link may do | only open/focus the launcher / also pick a version or start the game | **Only open/focus.** A web page must not start a game or change settings; link contents are ignored in v0.2 |
-| D8 | Release gate | CI creates a draft and Ivan presses Publish / CI publishes | **Draft.** Updaters and the site's "latest" links only see published releases, so the draft is the safety catch |
+| D8 | Release gate | CI creates a draft and the owner presses Publish / CI publishes | **Draft.** Updaters and the site's "latest" links only see published releases, so the draft is the safety catch |
 
 ## 2. Releases and update feed (public repo)
 
@@ -57,11 +57,11 @@ Out of scope: Windows, Linux, Android, iOS; code signing (ad-hoc only, as `pnpm 
 ## 3. Order
 
 ```
-P0 pre-publication check ──► (Quark flips the repo public with Ivan's approval)
+P0 pre-publication check ──► (the release manager flips the repo public with the owner's approval)
 V01 26.3 + offline wording
 V02 packaging (universal, stable names, scheme, publish) ─► V03 URL scheme ─► V04 release workflow
 V05 update service + manual fallback ─► V06 in-place macOS updater ─► V07 update UI
-V09 docs ─► V10 release v0.2.0 (Ivan publishes) ─► V08 site (MC-World repo) ─► V10 acceptance incl. update 0.2.0 → 0.2.1
+V09 docs ─► V10 release v0.2.0 (the owner publishes) ─► V08 site (MC-World repo) ─► V10 acceptance incl. update 0.2.0 → 0.2.1
 ```
 
 P0 must finish before the flip; V01–V07 and V09 can be implemented while the repo is still private (releases from V04 then work but are not downloadable without sign-in). V08 needs a published public release, otherwise its links answer 404. One implementer goes P0 → V01 → … → V07 → V09 in order; `package.json`, `src/main/index.ts` and `src/shared/ipc.ts` are touched by several steps, so each step rebases on the previous one.
@@ -77,16 +77,16 @@ Rules added for v0.2:
 
 ## P0. Pre-publication check (before the repo is made public)
 
-- **Depends on:** nothing. **Done before** Quark flips visibility; Quark flips only with Ivan's approval of the P0 report.
+- **Depends on:** nothing. **Done before** the release manager flips visibility; the release manager flips only with the owner's approval of the P0 report.
 - **Owns:** `README.md`, `docs/ACCEPTANCE.md`, `docs/ARCHITECTURE.md`, `docs/DESIGN.md`, `docs/PLAN.md`, `docs/SPIKE.md`, `spec.md` (redactions only), `.gitignore`, new `.gitleaks.toml` (only if allow-listing is needed), new `docs/PUBLISHING.md` (the checklist and its result, without repeating any found personal data).
 - **Do:**
-  1. **Secrets in all history:** run `gitleaks git --log-opts="--all" --redact -v` (pinned release, e.g. via Homebrew or its Docker image) and `trufflehog git file://. --results=verified,unknown`; additionally `git log --all -p | grep -nE 'eyJ[A-Za-z0-9_-]{10,}\.|ghp_|github_pat_|xox[bp]-|AKIA|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|CSC_|APPLE_APP_SPECIFIC'` (expected: only workflow references to secret *names*). Any real secret: stop, tell Ivan, rotate it; it must be removed from history before the flip.
-  2. **Personal data in the current tree:** `git grep -nIiE '/Users/|/home/|/private/tmp|/tmp/mcwl|@gmail|@aristek|MacBook|M1 Pro|orca|chat-scratch'` plus a read-through of `README.md`, `spec.md` and every `docs/*.md`. Known hits on 2026-12-04: local user paths and `/tmp/mcwl-acceptance*` screenshot paths and the test machine's model in `docs/ACCEPTANCE.md`; local paths in `README.md`, `docs/ARCHITECTURE.md`, `docs/DESIGN.md`, `docs/PLAN.md`; a match in `src/shared/session.ts` (check it is only the word in a comment). Replace home paths with `~`, drop machine model/serial-like details, keep the technical content. Owner first names in docs ("Ivan's decision") are Ivan's call; default keep (they explain who decided what), ask him in the report.
-  3. **Personal data in history:** commit author/committer names and e-mails (`git log --all --format='%an %ae %cn %ce' | sort -u`): one personal e-mail on all commits → D1; commit messages (`git log --all --format=%B`): grep as in step 2; files that ever existed (`git log --all --diff-filter=A --name-only --format= | sort -u`): on 2026-12-04 there are no deleted files and no images except `resources/icon.*`, so no stray screenshots in history. If D1 = rewrite: `git filter-repo --mailmap <file>` in a fresh clone, verify `git log` shows only the no-reply address, then Ivan/Quark force-pushes all branches and tags; every existing worktree/clone must be re-cloned afterwards (Orca worktrees included).
+  1. **Secrets in all history:** run `gitleaks git --log-opts="--all" --redact -v` (pinned release, e.g. via Homebrew or its Docker image) and `trufflehog git file://. --results=verified,unknown`; additionally `git log --all -p | grep -nE 'eyJ[A-Za-z0-9_-]{10,}\.|ghp_|github_pat_|xox[bp]-|AKIA|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|CSC_|APPLE_APP_SPECIFIC'` (expected: only workflow references to secret *names*). Any real secret: stop, tell the owner, rotate it; it must be removed from history before the flip.
+  2. **Personal data in the current tree:** `git grep -nIiE '/Users/|/home/|/private/tmp|/tmp/mcwl|@gmail|@aristek|MacBook|M1 Pro|orca|chat-scratch'` plus a read-through of `README.md`, `spec.md` and every `docs/*.md`. Known hits on 2026-12-04: local user paths and `/tmp/mcwl-acceptance*` screenshot paths and the test machine's model in `docs/ACCEPTANCE.md`; local paths in `README.md`, `docs/ARCHITECTURE.md`, `docs/DESIGN.md`, `docs/PLAN.md`; a match in `src/shared/session.ts` (check it is only the word in a comment). Replace home paths with `~`, drop machine model/serial-like details, keep the technical content. Owner first names in docs ("the owner's decision") are the owner's call; default keep (they explain who decided what), ask him in the report.
+  3. **Personal data in history:** commit author/committer names and e-mails (`git log --all --format='%an %ae %cn %ce' | sort -u`): one personal e-mail on all commits → D1; commit messages (`git log --all --format=%B`): grep as in step 2; files that ever existed (`git log --all --diff-filter=A --name-only --format= | sort -u`): on 2026-12-04 there are no deleted files and no images except `resources/icon.*`, so no stray screenshots in history. If D1 = rewrite: `git filter-repo --mailmap <file>` in a fresh clone, verify `git log` shows only the no-reply address, then the owner and release manager force-pushes all branches and tags; every existing worktree/clone must be re-cloned afterwards (Orca worktrees included).
   4. **Third-party content:** no Mojang files are bundled (A§6.3); `resources/icon.*` is the MC World logo (already public on the site); the `patches/@xmcl__unzip` patch is MIT-licensed upstream code: keep the upstream license header if the patch file copies code.
-  5. **Repository settings to apply at the flip** (listed in `PUBLISHING.md` for Quark): Actions → "Require approval for all outside collaborators" for fork PRs; default `GITHUB_TOKEN` permission read-only (workflows ask for `contents: write` explicitly); a tag ruleset so only maintainers can create `v*` tags (tags trigger releases); branch protection on `main` (CI must pass); secret scanning and push protection on; Dependabot alerts on; no repository secrets beyond optional Apple signing ones.
-  6. **License (D2):** default no LICENSE file; README gets one line «Исходный код открыт для просмотра; лицензия на использование не выдаётся.» unless Ivan chooses one.
-- **Acceptance:** gitleaks and trufflehog report no findings (or only documented false positives in `.gitleaks.toml`); the step-2 grep has no hits in the tree; `PUBLISHING.md` lists every check with result and the pending decisions D1/D2; Ivan approves; after the flip, an anonymous `curl -sI https://github.com/egorka-dino/mc-world-launcher` answers 200.
+  5. **Repository settings to apply at the flip** (listed in `PUBLISHING.md` for the release manager): Actions → "Require approval for all outside collaborators" for fork PRs; default `GITHUB_TOKEN` permission read-only (workflows ask for `contents: write` explicitly); a tag ruleset so only maintainers can create `v*` tags (tags trigger releases); branch protection on `main` (CI must pass); secret scanning and push protection on; Dependabot alerts on; no repository secrets beyond optional Apple signing ones.
+  6. **License (D2):** default no LICENSE file; README gets one line «Исходный код открыт для просмотра; лицензия на использование не выдаётся.» unless the owner chooses one.
+- **Acceptance:** gitleaks and trufflehog report no findings (or only documented false positives in `.gitleaks.toml`); the step-2 grep has no hits in the tree; `PUBLISHING.md` lists every check with result and the pending decisions D1/D2; the owner approves; after the flip, an anonymous `curl -sI https://github.com/egorka-dino/mc-world-launcher` answers 200.
 - **Verify:** re-run the commands in a fresh clone of the pushed `main` (and after a D1 rewrite, of the rewritten history).
 
 ## V01. 26.3 verified and default; nickname login is the product
@@ -100,7 +100,7 @@ Rules added for v0.2:
   4. Network test: Mojang's Java runtime manifest has the component named by the 26.3 version JSON (`java-runtime-epsilon` at the time of writing) for `mac-os-arm64` and `mac-os`.
   5. Docs: README → «Проверенные версии игры: 26.3 и 1.21.1»; the first-run size re-measured for 26.3 (game + Java 25) and the `DISK_FULL` copy updated if the number changes. KNOWN_LIMITATIONS: replace the 1.21.1 bullet; rewrite the offline bullet as a product statement: «Вход по нику, без аккаунта Microsoft: лаунчер сделан для тех, у кого нет аккаунта Microsoft. Поэтому…» (keep the consequences: online-mode servers reject, no skins, UUID from the nickname; mention that an MC World account login is planned) and delete «Это отступление от пунктов спецификации…». README's account note gets the same framing. Do not edit `spec.md` (historical brief). ARCHITECTURE/DESIGN were already updated by the planning commit.
 - **Acceptance:** fresh data dir shows 26.3 selected and «Не установлена»; a data dir with `selectedVersion: '1.21.1'` keeps 1.21.1; Settings → Java on 26.3 never says Java 21; `pnpm test:network` passes the runtime check; `git grep -niE 'deviat|отступлен' -- README.md docs/KNOWN_LIMITATIONS.md docs/ARCHITECTURE.md` finds nothing about the session.
-- **Verify:** unit tests; `pnpm test:network`; one `pnpm dev` run with a fresh `--user-data-dir`: 26.3 installs and starts (Ivan already verified the game itself).
+- **Verify:** unit tests; `pnpm test:network`; one `pnpm dev` run with a fresh `--user-data-dir`: 26.3 installs and starts (the owner already verified the game itself).
 
 ## V02. Packaging for v0.2 (universal, stable names, scheme, feed)
 
@@ -139,8 +139,8 @@ Rules added for v0.2:
   2. Job `build` (`macos-latest`): verify the tag (or for dispatch, `package.json` version) equals `package.json` `version`; install; `typecheck`, `lint`, `test`; the existing "Configure signing (optional)" step, extended: when `CSC_LINK` is empty it also writes `MCWL_ADHOC_SIGN=1` to `$GITHUB_ENV` (**fixes problem 1**). Then `pnpm build && pnpm exec electron-builder --mac --universal --publish never`. Check: mount the dmg (`hdiutil attach -nobrowse -readonly`), `codesign --verify --deep --strict` on its app, `lipo -archs` has both, `CFBundleShortVersionString` equals the version; check that the `url`/`path` entries in `latest-mac.yml` name files that exist. Write `SHA256SUMS.txt`. Upload the four §2 files as a workflow artifact.
   3. Job `release` (`ubuntu-latest`, needs `build`, skipped when `dry_run`): `permissions: contents: write` on this job only; `gh release create "$TAG" --draft --title "MC World Launcher $TAG" --generate-notes` with the four files (D8). Workflow-level permissions `contents: read`.
   4. Remove the old two-architecture matrix.
-- **Acceptance:** a `workflow_dispatch` dry run from the branch is green and its artifact contains exactly the §2 files; pushing tag `v0.2.0` creates a **draft** release with those files; after Ivan publishes and the repo is public, the dmg downloaded **with a browser** shows the normal "Apple could not verify…" dialog (not "damaged"), and README's "Open Anyway" steps open it.
-- **Verify:** Actions runs; `gh release view v0.2.0`; Gatekeeper check on a Mac (an agent with Screen Recording as in ACCEPTANCE re-run 3, Ivan for the clicks that need a password).
+- **Acceptance:** a `workflow_dispatch` dry run from the branch is green and its artifact contains exactly the §2 files; pushing tag `v0.2.0` creates a **draft** release with those files; after the owner publishes and the repo is public, the dmg downloaded **with a browser** shows the normal "Apple could not verify…" dialog (not "damaged"), and README's "Open Anyway" steps open it.
+- **Verify:** Actions runs; `gh release view v0.2.0`; Gatekeeper check on a Mac (an agent with Screen Recording as in ACCEPTANCE re-run 3, the owner for the clicks that need a password).
 
 ## V05. Update service and the fallback ("download it again") updater
 
@@ -210,7 +210,7 @@ Button states and copy are specified in D§9; this step implements them.
   There is no attempt to tell Apple Silicon from Intel: browsers do not expose it reliably, so the launcher ships one universal dmg (D5) that runs on both.
 - **`app/launcher/downloads.ts`** — the only place with hosting details:
   ```ts
-  export const LAUNCHER_SCHEME_URL = "mcworld-launcher://open"; // D6; one-line change if Ivan picks mcworld://
+  export const LAUNCHER_SCHEME_URL = "mcworld-launcher://open"; // D6; one-line change if the owner picks mcworld://
   export const LAUNCHER_DOWNLOADS: Partial<Record<Platform, { url: string; label: string; note: string }>> = {
     mac: {
       url: "https://github.com/egorka-dino/mc-world-launcher/releases/latest/download/MC-World-Launcher-mac-universal.dmg",
@@ -242,12 +242,12 @@ Button states and copy are specified in D§9; this step implements them.
 
 ## V10. Release v0.2.0 and acceptance
 
-- **Depends on:** everything above, the flip (P0), Ivan for publishing.
+- **Depends on:** everything above, the flip (P0), the owner for publishing.
 - **Owns:** new `docs/ACCEPTANCE-v0.2.md` (no personal paths or machine details; screenshots stay out of the repo).
 - **Do and record:**
-  1. Tag `v0.2.0` → draft (V04). Ivan checks and publishes.
+  1. Tag `v0.2.0` → draft (V04). The owner checks and publishes.
   2. On a Mac, as a friend would: download the dmg **with a browser** from the release (later from the site), Gatekeeper flow from README, first start, 26.3 install and play, stop, restart; 1.21.1 still plays; `open 'mcworld-launcher://open'` with the launcher closed and open.
-  3. Update: bump to `0.2.1` (one-line change), tag, Ivan publishes. The installed 0.2.0 in `/Applications` shows «Есть новая версия» within 15 s of a start (or via «Проверить обновления»), downloads, «Перезапустить и обновить» → 0.2.1 starts **with no Gatekeeper dialog**; `xattr -l` on the new bundle shows no `com.apple.quarantine`; worlds, nickname and settings unchanged; `update.log` shows the swap. A copy started from `~/Downloads` (translocated) shows the manual state and its button opens the site.
+  3. Update: bump to `0.2.1` (one-line change), tag, the owner publishes. The installed 0.2.0 in `/Applications` shows «Есть новая версия» within 15 s of a start (or via «Проверить обновления»), downloads, «Перезапустить и обновить» → 0.2.1 starts **with no Gatekeeper dialog**; `xattr -l` on the new bundle shows no `com.apple.quarantine`; worlds, nickname and settings unchanged; `update.log` shows the swap. A copy started from `~/Downloads` (translocated) shows the manual state and its button opens the site.
   4. Site (after V08): the button opens the installed launcher; with the launcher removed, the fallback panel's dmg link downloads 0.2.1.
 - **Acceptance:** `ACCEPTANCE-v0.2.md` has a pass/fail row with evidence for every item above and lists what was not verified.
 
@@ -270,16 +270,16 @@ Button states and copy are specified in D§9; this step implements them.
 
 ## 5. Who verifies what
 
-| What | Automated | Agent on this Mac | Ivan |
+| What | Automated | Agent on this Mac | Owner |
 | --- | --- | --- | --- |
-| Secrets/personal-data scan (P0) | gitleaks, trufflehog, grep | runs them, writes `PUBLISHING.md` | approves; decides D1/D2; Quark flips |
+| Secrets/personal-data scan (P0) | gitleaks, trufflehog, grep | runs them, writes `PUBLISHING.md` | approves; decides D1/D2; the release manager flips |
 | 26.3 default, Java display (V01) | unit + network tests | `pnpm dev` run | — (already verified 26.3) |
 | Universal build, ad-hoc signature, scheme in `Info.plist` (V02) | `release.yml` checks | `pnpm dist:mac` + commands | — |
 | Deep link (V03) | parser tests | `open mcworld-launcher://…` on the packaged app | — |
 | Release draft (V04) | dry run, tag run | `gh release view` | publishes the draft |
 | Gatekeeper first open of a browser-downloaded dmg | — | dialog screenshot (Screen Recording) | the "Open Anyway" click and password/Touch ID |
 | Update service, feed parsing, swap/rollback script (V05, V06) | unit + macOS integration tests | — | — |
-| Real update 0.2.0 → 0.2.1 (V10) | — | driven by an agent if Accessibility is granted; otherwise Ivan clicks «Перезапустить и обновить» | publishes 0.2.1 |
+| Real update 0.2.0 → 0.2.1 (V10) | — | driven by an agent if Accessibility is granted; otherwise the owner clicks «Перезапустить и обновить» | publishes 0.2.1 |
 | Site button and `/launcher` (V08) | MC-World tests incl. UA detection | Safari/Chrome click-through on the Mac; disabled state checked with device emulation (iPad, iPhone, Android, Windows UA) | approves the production release of the site; a real iPad check if one is at hand |
 
 ## 6. Risks

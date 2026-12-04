@@ -1,5 +1,5 @@
 /**
- * Offline-only session (ARCHITECTURE §6.1; Ivan's decision 2026-12-04). There is no sign-in, no ownership check
+ * Offline-only session (ARCHITECTURE §6.1; the owner's decision 2026-12-04). There is no sign-in, no ownership check
  * and no secret: the session is derived from the nickname.
  */
 export interface SessionSummary {

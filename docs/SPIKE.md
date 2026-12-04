@@ -2,7 +2,7 @@
 
 **Gate: PASSED** on 2026-12-04. Minecraft 1.21.1 was installed with the XMCL 6.x installer, Mojang's Java 21 runtime was installed beside it, and the real game started on this Mac with an offline session (`Setting user: SpikeDev`, `Sound engine started`), then exited cleanly on SIGTERM.
 
-Script: `scripts/spike.ts` (`pnpm spike -- <flags>`). Machine: MacBook Pro, Apple M1 Pro, 32 GB, macOS 27.2.1, Node v24.4.1 (project target is Node 22, see S00), arm64.
+Script: `scripts/spike.ts` (`pnpm spike -- <flags>`). Machine: Apple Silicon Mac (arm64), macOS 27.2, Node v24.4.1 (project target is Node 22, see S00), arm64.
 
 ```
 pnpm spike -- [--root=<dir>] [--version=1.21.1] [--nickname=SpikeDev] [--memory=2048]
@@ -86,7 +86,7 @@ Evidence from the game's own log (stdout):
 ```
 Setting user: SpikeDev
 Backend library: LWJGL version 3.3.3+5
-OpenAL initialized on device MacBook Pro Speakers
+OpenAL initialized on device <device>
 Sound engine started
 ```
 

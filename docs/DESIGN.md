@@ -1,6 +1,6 @@
 # MC World Launcher: design (v0.1, with v0.2 additions)
 
-Status: design, 2026-12-04. Target OS: macOS (Ivan's decision). Read with [ARCHITECTURE.md](ARCHITECTURE.md) (states, error codes, IPC) and [PLAN.md](PLAN.md). An HTML mockup with the exact tokens is in [mockups/play.html](mockups/play.html); open it in a browser.
+Status: design, 2026-12-04. Target OS: macOS (the owner's decision). Read with [ARCHITECTURE.md](ARCHITECTURE.md) (states, error codes, IPC) and [PLAN.md](PLAN.md). An HTML mockup with the exact tokens is in [mockups/play.html](mockups/play.html); open it in a browser.
 
 **v0.2** ([PLAN-v0.2.md](PLAN-v0.2.md)), still macOS only: the update banner and Settings row (§5.9, copy §6.4) and the site's MC-Launcher button states (§9). Everything else is unchanged.
 
@@ -170,7 +170,7 @@ Install with `pnpm dlx shadcn@latest add button input label select slider radio-
 
 ## 4. Layout
 
-Window 1000 × 650 default, min 800 × 550, resizable (spec §5). Native window controls. On macOS the top bar starts after an 80 px inset for the traffic lights and the whole bar is a drag region (`-webkit-app-region: drag`; buttons `no-drag`). v0.1 targets macOS only (Ivan, 2026-12-04); a later Windows build would keep its native title bar above this top bar.
+Window 1000 × 650 default, min 800 × 550, resizable (spec §5). Native window controls. On macOS the top bar starts after an 80 px inset for the traffic lights and the whole bar is a drag region (`-webkit-app-region: drag`; buttons `no-drag`). v0.1 targets macOS only (owner, 2026-12-04); a later Windows build would keep its native title bar above this top bar.
 
 ```
 1000 px
@@ -231,7 +231,7 @@ Progress block (installing), replaces the version column:
 - Byte line uses МБ with one decimal under 10 МБ; if totals are unknown, show only "1 840 файлов" and an indeterminate bar.
 - While installing, the version select and username field are disabled (changing them mid-install is not allowed).
 
-Account column (offline only, Ivan's decision; there is no sign-in):
+Account column (offline only, the owner's decision; there is no sign-in):
 
 | Nickname | Line under the username field |
 | --- | --- |

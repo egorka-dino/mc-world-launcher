@@ -2,7 +2,7 @@
 
 Status: design, 2026-12-04. Source of requirements: [`spec.md`](../spec.md) ("the spec").
 
-**Target OS (Ivan, 2026-12-04): macOS first.** v0.1 is planned, built, packaged and accepted on macOS only (Apple Silicon primary, Intel secondary). The spec's Windows x64 smoke test and Windows artifacts are deferred. The code stays portable (no macOS-only APIs outside `adapters/paths.ts`, `main/window.ts` and packaging config), but no Windows or Linux work is planned now. Companion documents: [DESIGN.md](DESIGN.md) for screens and copy, [PLAN.md](PLAN.md) for the implementation order.
+**Target OS (owner, 2026-12-04): macOS first.** v0.1 is planned, built, packaged and accepted on macOS only (Apple Silicon primary, Intel secondary). The spec's Windows x64 smoke test and Windows artifacts are deferred. The code stays portable (no macOS-only APIs outside `adapters/paths.ts`, `main/window.ts` and packaging config), but no Windows or Linux work is planned now. Companion documents: [DESIGN.md](DESIGN.md) for screens and copy, [PLAN.md](PLAN.md) for the implementation order.
 
 **v0.2 (planned 2026-12-04, [PLAN-v0.2.md](PLAN-v0.2.md)), still macOS only:** the repository becomes public and its GitHub Releases carry a universal dmg built by GitHub Actions; the launcher updates itself; the site's MC-Launcher button opens it through the `mcworld-launcher://` link. Minecraft 26.3 is verified and becomes the default for new installs. Windows and other systems are ported only after the macOS feature set is approved as the first version; the code stays portable for that. Sections 1–13 describe v0.1 as built, with v0.2 notes where they change; §14 is the v0.2 design.
 
@@ -18,10 +18,10 @@ The launcher is the desktop app behind the **MC-Launcher** button on the MC Worl
 | Minecraft install | `@xmcl/installer` 6.x install manifests (`executeInstallManifest`) | Spec FR-03. 6.x replaced the old `installTask` API with resumable manifests that validate checksums and skip valid files, which is exactly FR-03. |
 | Launch | `@xmcl/core` 2.16 `launch()` + `createMinecraftProcessWatcher()` | Spec FR-05. |
 | Java | Mojang's official Java runtime manifest via `fetchJavaRuntimeManifest` + `createJavaRuntimeInstallWorkflow` | "Trusted source" in FR-04. It is what the official launcher uses; the 1.21.1 runtime (`java-runtime-delta`, Java 21.0.13) is published for `mac-os-arm64` and `mac-os` (also `windows-x64` and `linux`, for later) (checked 2026-12-04). |
-| Session | **Nickname login (offline session), the intended product behaviour:** the player enters a nickname, the launcher builds an offline profile (UUID derived from the name, as vanilla does). No Microsoft sign-in, no ownership check, no tokens. Ships in release builds. | The launcher is for people without Microsoft accounts (Ivan). A later MC World account login replaces the session behind the same seam (§6.1). |
+| Session | **Nickname login (offline session), the intended product behaviour:** the player enters a nickname, the launcher builds an offline profile (UUID derived from the name, as vanilla does). No Microsoft sign-in, no ownership check, no tokens. Ships in release builds. | The launcher is for people without Microsoft accounts (the owner). A later MC World account login replaces the session behind the same seam (§6.1). |
 | Settings | `electron-store` 12 behind a `KeyValueStore` port, validated with Zod | Spec FR-06. |
 | Tests | Vitest (unit + integration in Node), manual acceptance for real launches | Spec §10. |
-| Packaging | electron-builder: macOS `dmg` + `zip`, separate `arm64` and `x64` builds | Spec §3/§11, narrowed to macOS by Ivan's decision. |
+| Packaging | electron-builder: macOS `dmg` + `zip`, separate `arm64` and `x64` builds | Spec §3/§11, narrowed to macOS by the owner's decision. |
 | CI | GitHub Actions: `ci.yml` (typecheck, lint, test, build) and `release.yml` (macOS artifacts on tag) | Spec §2, §11. Nothing is pushed or deployed during phase 1. |
 
 Dependencies not named in the spec, each with its reason:
@@ -274,7 +274,7 @@ The preload exposes exactly the object typed as `LauncherBridge` in `shared/ipc.
 
 ### 6.1 Nickname login (offline session)
 
-**Nickname login is the product, not a stop-gap (Ivan, 2026-12-04):** the launcher exists for people who do not have a Microsoft account. There is no Microsoft sign-in, no Azure/Mojang client ID, no ownership check and no secret store. Every session is offline:
+**Nickname login is the product, not a stop-gap (owner, 2026-12-04):** the launcher exists for people who do not have a Microsoft account. There is no Microsoft sign-in, no Azure/Mojang client ID, no ownership check and no secret store. Every session is offline:
 
 - **Profile** (`ProfileService`): the nickname, stored in settings, editable any time, validated with `/^[A-Za-z0-9_]{3,16}$/`.
 - **Session** (`SessionService`): derives an offline `LaunchSession` from the nickname. UUID = UUID v3 (MD5) of the bytes `OfflinePlayer:<name>` with version/variant bits set, exactly as vanilla and `@xmcl/user` `offline()` do; unit-tested against known vectors. The access token is a fixed placeholder (offline servers and single player do not validate it); it is not a secret and is not stored.
@@ -404,7 +404,7 @@ Messages per code are in DESIGN.md §6.3.
 
 - `appId: fun.egorka.mcworld.launcher`, `productName: MC World Launcher`, `artifactName: MC-World-Launcher-${version}-${os}-${arch}.${ext}`.
 - macOS: targets `dmg` and `zip`, `arch: [arm64, x64]` (two separate builds; no universal binary to keep size down), `category: public.app-category.games`, `hardenedRuntime: true`, entitlements allowing JIT for Electron. Signing and notarization run only if `CSC_LINK` / `APPLE_ID` secrets exist (Question 3); notarization comes later via CI secrets; otherwise unsigned with README instructions. As built in S16: `pnpm dist:mac` sets `CSC_IDENTITY_AUTO_DISCOVERY=false` (otherwise electron-builder signs with any Apple Development identity in the developer's keychain), `pnpm dist:mac:signed` leaves discovery on; only `@xmcl/*`, `electron-store` and `zod` are runtime `dependencies` (everything the renderer needs is bundled by Vite, so it is a devDependency and stays out of the app); the release workflow builds arm64 and x64 on the same arm64 runner (no native modules) and creates a draft release.
-- Windows and Linux targets are not configured in v0.1 (Ivan: macOS first). Adding them later is a packaging + CI change plus a manual smoke test; the code does not need restructuring.
+- Windows and Linux targets are not configured in v0.1 (owner: macOS first). Adding them later is a packaging + CI change plus a manual smoke test; the code does not need restructuring.
 - `asar: true`; `@xmcl/*` are pure JS, so no `asarUnpack` is expected; verify in step 16.
 - Icons generated from MC World's `public/mc-world-icon.png` (512×512) into `resources/icon.icns`, `resources/icon.ico`.
 
@@ -417,18 +417,18 @@ Distribution: GitHub Releases of the launcher repository; MC World's MC-Launcher
 
 No auto-update in v0.1 (spec §12). v0.2 adds a purpose-built updater: §14.3.
 
-## 11. Questions for Ivan
+## 11. Questions for the owner
 
 Each has a recommended default; the plan is written with the default.
 
-1. **How does a player get a session?** Resolved by Ivan on 2026-12-04: **nickname login** (offline session with a derived UUID) is the intended product behaviour, because the launcher is for people without Microsoft accounts. No Microsoft sign-in, no ownership check, no token store. Future: an MC World account login. See §6.1.
-2. **UI language.** The spec is in English; MC World's AGENTS.md says the interface is Russian and the site is Russian. **Ivan confirmed (2026-12-04): Russian UI only**, with all strings in `i18n/ru.ts` so English can be added later. DESIGN.md lists English equivalents for reference.
-3. **Code signing.** Unsigned macOS apps are blocked by Gatekeeper (on macOS 15+ the user must go to System Settings → Privacy & Security → "Open Anyway"), which kids cannot get past alone. **Ivan confirmed: unsigned builds first** with README instructions for a parent; signing and notarization (Apple Developer ID, $99/year) are wired in CI behind secrets so it can be switched on later.
-4. **Hero art.** The spec asks for a "Minecraft landscape hero". Mojang screenshots and textures carry licensing questions. **Ivan confirmed: an original pixel landscape drawn in CSS/SVG** in the style of the MC-Launcher button on the site (grass, dirt, sky), shipped as `renderer/assets/hero.svg`, swappable for art Ivan provides (e.g. a wide version of the MC World logo background).
-5. **Which version is validated first?** The spec says 1.21.1. MC World's commands target Java 1.21.5+ (catalogs on 26.1.2 / 26.3; current release is 26.3, which needs Java 25 `java-runtime-epsilon`). **Ivan confirmed: validate 1.21.1 first, then 26.3**; add 26.3 to `SUPPORTED_VERSIONS` as the first follow-up after it passes the same manual checks, because kids using MC World commands need 1.21.5+. **v0.2:** Ivan verified 26.3; it becomes supported and the default for new installs (PLAN-v0.2 V01).
-6. **Distribution channel.** **Ivan confirmed: GitHub Releases** of `egorka-dino/mc-world-launcher` (repository visibility is Ivan's call; a private repo makes downloads require GitHub sign-in). Changing the MC World button to link to the download is a separate MC World task. **v0.2:** the repository is made public (after the pre-publication check, PLAN-v0.2 P0) and its own Releases are the download and update source; the site button change is PLAN-v0.2 V08.
-7. **App icon.** The MC World logo contains a creeper. **Ivan confirmed: use the MC World logo** as the app icon for v0.1, since it is already the site's public icon.
-8. **Target OS.** Resolved by Ivan on 2026-12-04: macOS first; Windows/Linux not planned now. The spec's Windows smoke test and Windows artifacts (§10, §11) are therefore out of v0.1 acceptance. **v0.2 (Ivan):** still macOS only; Windows comes first among other systems, but only after the macOS feature set is approved as the first version.
+1. **How does a player get a session?** Resolved by the owner on 2026-12-04: **nickname login** (offline session with a derived UUID) is the intended product behaviour, because the launcher is for people without Microsoft accounts. No Microsoft sign-in, no ownership check, no token store. Future: an MC World account login. See §6.1.
+2. **UI language.** The spec is in English; MC World's AGENTS.md says the interface is Russian and the site is Russian. **The owner confirmed (2026-12-04): Russian UI only**, with all strings in `i18n/ru.ts` so English can be added later. DESIGN.md lists English equivalents for reference.
+3. **Code signing.** Unsigned macOS apps are blocked by Gatekeeper (on macOS 15+ the user must go to System Settings → Privacy & Security → "Open Anyway"), which kids cannot get past alone. **The owner confirmed: unsigned builds first** with README instructions for a parent; signing and notarization (Apple Developer ID, $99/year) are wired in CI behind secrets so it can be switched on later.
+4. **Hero art.** The spec asks for a "Minecraft landscape hero". Mojang screenshots and textures carry licensing questions. **The owner confirmed: an original pixel landscape drawn in CSS/SVG** in the style of the MC-Launcher button on the site (grass, dirt, sky), shipped as `renderer/assets/hero.svg`, swappable for art the owner provides (e.g. a wide version of the MC World logo background).
+5. **Which version is validated first?** The spec says 1.21.1. MC World's commands target Java 1.21.5+ (catalogs on 26.1.2 / 26.3; current release is 26.3, which needs Java 25 `java-runtime-epsilon`). **The owner confirmed: validate 1.21.1 first, then 26.3**; add 26.3 to `SUPPORTED_VERSIONS` as the first follow-up after it passes the same manual checks, because kids using MC World commands need 1.21.5+. **v0.2:** the owner verified 26.3; it becomes supported and the default for new installs (PLAN-v0.2 V01).
+6. **Distribution channel.** **The owner confirmed: GitHub Releases** of `egorka-dino/mc-world-launcher` (repository visibility is the owner's call; a private repo makes downloads require GitHub sign-in). Changing the MC World button to link to the download is a separate MC World task. **v0.2:** the repository is made public (after the pre-publication check, PLAN-v0.2 P0) and its own Releases are the download and update source; the site button change is PLAN-v0.2 V08.
+7. **App icon.** The MC World logo contains a creeper. **The owner confirmed: use the MC World logo** as the app icon for v0.1, since it is already the site's public icon.
+8. **Target OS.** Resolved by the owner on 2026-12-04: macOS first; Windows/Linux not planned now. The spec's Windows smoke test and Windows artifacts (§10, §11) are therefore out of v0.1 acceptance. **v0.2 (the owner):** still macOS only; Windows comes first among other systems, but only after the macOS feature set is approved as the first version.
 9. **Spec file.** `spec.md` is untracked in the main checkout. This branch commits an identical copy at `spec.md`. **Default: keep it tracked**; when merging, delete or move the untracked copy in the main checkout first, or Git will refuse the merge.
 
 ## 12. Risks
@@ -458,7 +458,7 @@ No code for these exists in v0.1.
 ### 14.1 Packaging and releases
 
 - One **universal** macOS build (`arm64` + `x86_64` in one app), ad-hoc signed by `build/adhoc-sign.cjs` whenever no Developer ID is configured, including in CI. Stable asset names: `MC-World-Launcher-mac-universal.dmg`, `…-mac-universal.zip`, `latest-mac.yml`, `SHA256SUMS.txt`.
-- `release.yml` on tag `v*` or `workflow_dispatch` (dry run by default): test, build, verify signature/architectures/version, create a **draft** release in this (public) repository with `GITHUB_TOKEN`. Ivan publishes the draft; only published releases are seen by the updater and the site.
+- `release.yml` on tag `v*` or `workflow_dispatch` (dry run by default): test, build, verify signature/architectures/version, create a **draft** release in this (public) repository with `GITHUB_TOKEN`. The owner publishes the draft; only published releases are seen by the updater and the site.
 
 ### 14.2 Opening the launcher from a link
 
