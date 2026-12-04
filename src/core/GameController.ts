@@ -1,0 +1,232 @@
+import { LauncherError, publicError, toPublicError } from '@shared/errors'
+import type { ErrorCode, ErrorParams, PublicError } from '@shared/errors'
+import type { Unsubscribe } from '@shared/ipc'
+import { INITIAL_GAME_STATE } from '@shared/lifecycle'
+import type { GameEvent, GameState, InstallProgress, InstallStatus, RetryAction } from '@shared/lifecycle'
+import type { Clock, Logger } from './ports'
+import { reduce } from './lifecycle'
+import type {
+  DiagnosticsService,
+  GameController,
+  InstallationService,
+  JavaService,
+  LaunchService,
+  SessionService,
+  SettingsService,
+} from './services/types'
+
+/** Sample params so a forced error renders with realistic copy (DESIGN §8 review). */
+const FAKE_ERROR_PARAMS: Partial<Record<ErrorCode, ErrorParams>> = {
+  GAME_CRASHED: { code: 1 },
+  JAVA_WRONG_VERSION: { required: 21, found: 17 },
+  JAVA_WRONG_ARCH: { arch: 'arm64' },
+  SETTINGS_INVALID: { field: 'memoryMb', reason: 'too large' },
+}
+
+export interface GameControllerDeps {
+  settings: SettingsService
+  installation: InstallationService
+  java: JavaService
+  launch: LaunchService
+  session: SessionService
+  diagnostics: DiagnosticsService
+  logger: Logger
+  clock: Clock
+  /** Dev only (composition root): the next `primary()` fails with this code. Never set in production builds. */
+  fakeError?: ErrorCode | undefined
+  /** Redacts technical details of errors before they reach the UI. */
+  redact?: ((text: string) => string) | undefined
+}
+
+/**
+ * The only place lifecycle transitions happen (ARCHITECTURE §4, §5). It feeds events to the pure reducer and performs the
+ * side effect that matches the state it lands in. Methods return once the request is accepted; the work continues in the
+ * background and every outcome, success or failure, is a state (`settled()` waits for it in tests).
+ */
+export class GameControllerImpl implements GameController {
+  private current: GameState = INITIAL_GAME_STATE
+  private readonly listeners = new Set<(s: GameState) => void>()
+  private abort: AbortController | null = null
+  private driving: Promise<void> | null = null
+  private looping = false
+  private fakeError: ErrorCode | undefined
+  private watched: { version: string; gameDir: string; java: string }
+
+  constructor(private readonly d: GameControllerDeps) {
+    this.fakeError = d.fakeError
+    this.watched = this.watchKey()
+    d.settings.onChange(() => {
+      const next = this.watchKey()
+      const changed = next.version !== this.watched.version || next.gameDir !== this.watched.gameDir || next.java !== this.watched.java
+      this.watched = next
+      if (changed) void this.refresh().catch(() => undefined) // busy states ignore a CHECK
+    })
+  }
+
+  state(): GameState {
+    return this.current
+  }
+
+  subscribe(cb: (state: GameState) => void): Unsubscribe {
+    this.listeners.add(cb)
+    return () => this.listeners.delete(cb)
+  }
+
+  /** Resolves when no background work is pending. */
+  async settled(): Promise<void> {
+    while (this.looping && this.driving) await this.driving
+  }
+
+  async primary(): Promise<void> {
+    if (this.fakeError && !this.isBusy()) {
+      const code = this.fakeError
+      this.fakeError = undefined
+      this.dispatch({ type: 'FAIL', error: publicError(code, FAKE_ERROR_PARAMS[code]), retry: 'play' })
+      return
+    }
+    // Ask for the name before downloading a gigabyte: without a nickname there is nothing to play as.
+    if (!this.isBusy() && this.d.session.get().nickname === null) {
+      this.dispatch({ type: 'FAIL', error: publicError('NICKNAME_REQUIRED'), retry: 'play' })
+      return
+    }
+    this.accept('PLAY')
+  }
+
+  async install(): Promise<void> {
+    this.accept('INSTALL')
+  }
+
+  cancel(): void {
+    if (this.current.kind === 'installing') this.abort?.abort()
+  }
+
+  async stop(): Promise<void> {
+    if (this.current.kind !== 'running') return
+    this.dispatch({ type: 'STOP' })
+    await this.d.launch.stop()
+  }
+
+  async retry(): Promise<void> {
+    this.accept('RETRY')
+  }
+
+  async refresh(): Promise<void> {
+    this.accept('CHECK')
+  }
+
+  // --- internals -------------------------------------------------------------------------------------------------
+
+  private watchKey(): { version: string; gameDir: string; java: string } {
+    const s = this.d.settings.get()
+    return { version: s.selectedVersion, gameDir: s.gameDir, java: JSON.stringify(s.java) }
+  }
+
+  private isBusy(): boolean {
+    return ['installing', 'launching', 'running', 'stopping'].includes(this.current.kind)
+  }
+
+  /** Feed a user request to the reducer; a rejection (busy) throws ALREADY_RUNNING, the state stays as it is. */
+  private accept(type: 'PLAY' | 'INSTALL' | 'RETRY' | 'CHECK'): void {
+    const t = reduce(this.current, { type })
+    if (t.effect?.type === 'REJECTED') throw new LauncherError(t.effect.code)
+    this.commit(t.state)
+    this.kick()
+  }
+
+  private dispatch(event: GameEvent): void {
+    const t = reduce(this.current, event)
+    if (t.effect?.type === 'IGNORED') this.d.logger.info('lifecycle event ignored', { event: event.type, state: this.current.kind })
+    this.commit(t.state)
+    this.kick()
+  }
+
+  private commit(next: GameState): void {
+    if (next === this.current) return
+    this.current = next
+    for (const cb of [...this.listeners]) cb(next)
+  }
+
+  private kick(): void {
+    if (this.looping) return // the running loop re-reads the state on its next iteration
+    this.looping = true
+    this.driving = this.loop()
+  }
+
+  private async loop(): Promise<void> {
+    try {
+      for (;;) {
+        const s = this.current
+        try {
+          if (s.kind === 'checking') await this.doCheck()
+          else if (s.kind === 'installing') await this.doInstall(s.thenPlay)
+          else if (s.kind === 'launching') await this.doLaunch()
+          else return
+        } catch (e) {
+          // Defensive: the do* methods turn failures into FAIL events themselves.
+          this.fail(e, 'play')
+        }
+        if (this.current === s) return // nothing moved: do not spin
+      }
+    } finally {
+      // Synchronously at the return, so a request made in the same tick starts a fresh loop (no lost wake-up).
+      this.looping = false
+    }
+  }
+
+  private fail(e: unknown, retry: RetryAction | null): void {
+    const error: PublicError = toPublicError(e, undefined, this.d.redact)
+    this.d.logger.error('lifecycle failure', { code: error.code, retry, details: error.details })
+    this.dispatch({ type: 'FAIL', error, retry })
+  }
+
+  /** Status of the selected version. Game files complete but no usable Java yet counts as `partial` (Java is part of the install). */
+  private async doCheck(): Promise<void> {
+    const id = this.d.settings.get().selectedVersion
+    try {
+      let status: InstallStatus = await this.d.installation.status(id)
+      if (status === 'installed') {
+        const java = await this.d.java.resolve(id).catch(() => null)
+        // A broken custom Java is not an install problem: it is reported when launching, with its own message.
+        if (java && 'missing' in java) status = 'partial'
+      }
+      this.dispatch({ type: 'CHECKED', status })
+    } catch (e) {
+      this.fail(e, 'check')
+    }
+  }
+
+  private async doInstall(thenPlay: boolean): Promise<void> {
+    const id = this.d.settings.get().selectedVersion
+    const ac = (this.abort = new AbortController())
+    const onProgress = (progress: InstallProgress): void => this.dispatch({ type: 'PROGRESS', progress })
+    try {
+      await this.d.java.ensure(id, onProgress, ac.signal)
+      await this.d.installation.install(id, onProgress, ac.signal)
+      this.dispatch({ type: 'INSTALLED' })
+    } catch (e) {
+      if (ac.signal.aborted || toPublicError(e).code === 'CANCELLED') this.dispatch({ type: 'CANCEL' })
+      else this.fail(e, thenPlay ? 'play' : 'install')
+    } finally {
+      this.abort = null
+    }
+  }
+
+  private async doLaunch(): Promise<void> {
+    const id = this.d.settings.get().selectedVersion
+    try {
+      const session = this.d.session.launchSession()
+      const java = await this.d.java.ensure(id, () => undefined, new AbortController().signal)
+      this.d.diagnostics.startGameLog(id)
+      const handle = await this.d.launch.start({ versionId: id, java, session })
+      this.dispatch({ type: 'STARTED', pid: handle.pid, startedAt: this.d.clock.now() })
+      // Registered after STARTED: both handles buffer, so nothing that happened in between is lost.
+      handle.onOutput((stream, line) => this.d.diagnostics.appendGameLine(stream, line))
+      handle.onExit((code, signal) => {
+        this.d.logger.info('game process ended', { code, signal })
+        this.dispatch({ type: 'EXITED', code })
+      })
+    } catch (e) {
+      this.fail(e, 'play')
+    }
+  }
+}

@@ -1,0 +1,248 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { GameControllerImpl } from '../../src/core/GameController'
+import { LauncherError } from '../../src/shared/errors'
+import type { GameState } from '../../src/shared/lifecycle'
+import { FakeDiagnostics, FakeInstallation, FakeJava, FakeLaunch, FakeSession, FakeSettings } from '../helpers/fakeServices'
+import { spyLogger } from '../helpers/testDeps'
+
+let settings: FakeSettings, installation: FakeInstallation, java: FakeJava, launch: FakeLaunch, session: FakeSession, diagnostics: FakeDiagnostics
+let seen: GameState[]
+
+function make(opts: { fakeError?: 'DISK_FULL' | 'GAME_CRASHED' } = {}) {
+  settings = new FakeSettings(); installation = new FakeInstallation(); java = new FakeJava(); launch = new FakeLaunch()
+  session = new FakeSession(); diagnostics = new FakeDiagnostics()
+  const c = new GameControllerImpl({ settings, installation, java, launch, session, diagnostics, logger: spyLogger(), clock: { now: () => 1234 }, ...opts })
+  seen = []
+  c.subscribe((s) => seen.push(s))
+  return c
+}
+/** Compact trace of the states a flow went through, collapsing repeats. */
+const trace = (): string[] => {
+  const out: string[] = []
+  for (const s of seen) {
+    const label = s.kind === 'installing' ? `installing(${s.step})` : s.kind === 'idle' ? `idle(${s.install})` : s.kind === 'error' ? `error(${s.error.code})` : s.kind
+    if (out.at(-1) !== label) out.push(label)
+  }
+  return out
+}
+const ready = async (c: GameControllerImpl) => { await c.refresh(); await c.settled() }
+
+beforeEach(() => make())
+
+describe('GameController', () => {
+  it('refresh diagnoses the selected version (checking → idle with the real status)', async () => {
+    const c = make()
+    await ready(c)
+    expect(c.state()).toEqual({ kind: 'idle', install: 'missing' })
+    installation.state = 'installed'; java.installed = true
+    await ready(c)
+    expect(c.state()).toEqual({ kind: 'idle', install: 'installed' })
+  })
+
+  it('game installed but Java missing is reported as partial', async () => {
+    const c = make()
+    installation.state = 'installed'
+    await ready(c)
+    expect(c.state()).toEqual({ kind: 'idle', install: 'partial' })
+  })
+
+  it('primary() on a missing install: installing(java) → installing(game) → checking → launching → running', async () => {
+    const c = make()
+    await ready(c)
+    seen = []
+    await c.primary()
+    await c.settled()
+    expect(trace()).toEqual(['installing(java)', 'installing(game)', 'checking', 'launching', 'running'])
+    expect(c.state()).toMatchObject({ kind: 'running', pid: 4242, startedAt: 1234 })
+    expect(launch.startCalls).toBe(1)
+    expect(diagnostics.started).toEqual(['1.21.1'])
+  })
+
+  it('primary() twice quickly starts one install; the second call is rejected with ALREADY_RUNNING', async () => {
+    const c = make()
+    await ready(c)
+    let release!: () => void
+    installation.gate = new Promise<void>((r) => (release = r))
+    await c.primary()
+    await expect(c.primary()).rejects.toMatchObject({ code: 'ALREADY_RUNNING' })
+    release()
+    await c.settled()
+    expect(installation.installCalls).toBe(1)
+    expect(c.state().kind).toBe('running')
+  })
+
+  it('cancel mid-install → idle{partial}; a retry resumes and plays', async () => {
+    const c = make()
+    await ready(c)
+    installation.gate = new Promise<void>(() => undefined) // never released
+    await c.primary()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(c.state().kind).toBe('installing')
+    c.cancel()
+    await c.settled()
+    expect(c.state()).toEqual({ kind: 'idle', install: 'partial' })
+    installation.gate = undefined
+    await c.primary()
+    await c.settled()
+    expect(c.state().kind).toBe('running')
+    expect(installation.installCalls).toBe(2)
+  })
+
+  it('cancel outside installing does nothing', async () => {
+    const c = make()
+    await ready(c)
+    c.cancel()
+    expect(c.state()).toEqual({ kind: 'idle', install: 'missing' })
+  })
+
+  it('no valid nickname → error{NICKNAME_REQUIRED} before anything is downloaded', async () => {
+    const c = make()
+    session.nickname = null
+    await ready(c)
+    await c.primary()
+    await c.settled()
+    expect(c.state()).toMatchObject({ kind: 'error', retry: 'play', error: { code: 'NICKNAME_REQUIRED' } })
+    expect(installation.installCalls).toBe(0)
+    session.nickname = 'Steve'
+    await c.retry()
+    await c.settled()
+    expect(c.state().kind).toBe('running')
+  })
+
+  it('game exit 1 → error{GAME_CRASHED}; retry plays again', async () => {
+    const c = make()
+    installation.state = 'installed'; java.installed = true
+    await ready(c)
+    await c.primary(); await c.settled()
+    launch.handle.exit(1)
+    expect(c.state()).toMatchObject({ kind: 'error', retry: 'play', error: { code: 'GAME_CRASHED', params: { code: 1 } } })
+    launch.handle = new (launch.handle.constructor as new () => typeof launch.handle)()
+    await c.retry(); await c.settled()
+    expect(c.state().kind).toBe('running')
+  })
+
+  it('stop() → stopping → idle{installed}', async () => {
+    const c = make()
+    installation.state = 'installed'; java.installed = true
+    await ready(c)
+    await c.primary(); await c.settled()
+    seen = []
+    await c.stop()
+    expect(trace()).toEqual(['stopping', 'idle(installed)'])
+    expect(launch.handle.kills).toEqual(['SIGTERM'])
+  })
+
+  it('stop() when nothing runs is a no-op', async () => {
+    const c = make()
+    await ready(c)
+    await c.stop()
+    expect(c.state().kind).toBe('idle')
+  })
+
+  it('game output goes to diagnostics', async () => {
+    const c = make()
+    installation.state = 'installed'; java.installed = true
+    await ready(c)
+    await c.primary(); await c.settled()
+    launch.handle.say('hello'); launch.handle.say('oops', 'stderr')
+    expect(diagnostics.lines).toEqual(['stdout:hello', 'stderr:oops'])
+  })
+
+  it('install failures: network → error{NETWORK_OFFLINE, retry play}; INSTALL via install() uses retry install', async () => {
+    const c = make()
+    await ready(c)
+    installation.failWith = Object.assign(new Error('x'), { code: 'ENOTFOUND' })
+    await c.primary(); await c.settled()
+    expect(c.state()).toMatchObject({ kind: 'error', retry: 'play', error: { code: 'NETWORK_OFFLINE' } })
+    installation.failWith = undefined
+    await c.retry(); await c.settled()
+    expect(c.state().kind).toBe('running')
+
+    const c2 = make()
+    await ready(c2)
+    installation.failWith = new LauncherError('DISK_FULL')
+    await c2.install(); await c2.settled()
+    expect(c2.state()).toMatchObject({ kind: 'error', retry: 'install', error: { code: 'DISK_FULL' } })
+  })
+
+  it('Java download failure is reported with its code', async () => {
+    const c = make()
+    await ready(c)
+    java.failEnsure = new LauncherError('JAVA_DOWNLOAD_FAILED')
+    await c.primary(); await c.settled()
+    expect(c.state()).toMatchObject({ kind: 'error', error: { code: 'JAVA_DOWNLOAD_FAILED' } })
+    expect(installation.installCalls).toBe(0)
+  })
+
+  it('launch failure → error{LAUNCH_FAILED}', async () => {
+    const c = make()
+    installation.state = 'installed'; java.installed = true
+    await ready(c)
+    launch.failStart = new LauncherError('LAUNCH_FAILED')
+    await c.primary(); await c.settled()
+    expect(c.state()).toMatchObject({ kind: 'error', retry: 'play', error: { code: 'LAUNCH_FAILED' } })
+  })
+
+  it('a custom Java problem surfaces at launch with its own code', async () => {
+    const c = make()
+    installation.state = 'installed'; java.installed = true
+    await ready(c)
+    java.ensure = async () => { throw new LauncherError('JAVA_WRONG_VERSION', { params: { required: 21, found: 17 } }) }
+    await c.primary(); await c.settled()
+    expect(c.state()).toMatchObject({ kind: 'error', error: { code: 'JAVA_WRONG_VERSION', params: { required: 21, found: 17 } } })
+  })
+
+  it('a failed check can be retried', async () => {
+    const c = make()
+    installation.status = async () => { throw Object.assign(new Error('x'), { code: 'EACCES' }) }
+    await ready(c)
+    expect(c.state()).toMatchObject({ kind: 'error', retry: 'check', error: { code: 'PERMISSION_DENIED' } })
+    installation.status = async () => 'installed'; java.installed = true
+    await c.retry(); await c.settled()
+    expect(c.state()).toEqual({ kind: 'idle', install: 'installed' })
+  })
+
+  it('re-checks when the selected version or the game dir changes, not for other settings', async () => {
+    const c = make()
+    await ready(c)
+    seen = []
+    settings.update({ memoryMb: 2048 })
+    await c.settled()
+    expect(seen).toEqual([])
+    installation.state = 'installed'; java.installed = true
+    settings.update({ gameDir: '/other' })
+    await c.settled()
+    expect(c.state()).toEqual({ kind: 'idle', install: 'installed' })
+    expect(trace()[0]).toBe('checking')
+  })
+
+  it('install() while the game runs is rejected', async () => {
+    const c = make()
+    installation.state = 'installed'; java.installed = true
+    await ready(c)
+    await c.primary(); await c.settled()
+    await expect(c.install()).rejects.toMatchObject({ code: 'ALREADY_RUNNING' })
+    expect(c.state().kind).toBe('running')
+  })
+
+  it('dev fake error fails the next primary() once with realistic params', async () => {
+    const c = make({ fakeError: 'GAME_CRASHED' })
+    installation.state = 'installed'; java.installed = true
+    await ready(c)
+    await c.primary()
+    expect(c.state()).toMatchObject({ kind: 'error', retry: 'play', error: { code: 'GAME_CRASHED', params: { code: 1 } } })
+    await c.primary(); await c.settled()
+    expect(c.state().kind).toBe('running')
+  })
+
+  it('subscribers are not called for ignored events and can unsubscribe', async () => {
+    const c = make()
+    let n = 0
+    const off = c.subscribe(() => n++)
+    await c.refresh(); await c.settled()
+    const after = n
+    off()
+    await c.refresh(); await c.settled()
+    expect(n).toBe(after)
+  })
+})
