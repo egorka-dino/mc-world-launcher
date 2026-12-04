@@ -94,6 +94,8 @@ export interface ServerService {
   onChange(cb: (state: ServerListState) => void): Unsubscribe
   /** Fetch the list now; on failure the saved list stays (`failed: true`). Never rejects. */
   refresh(): Promise<ServerListState>
+  /** Live status and player count of every listed server (skips one being woken; errors keep the last value). Never rejects. */
+  refreshStatuses(): Promise<void>
   find(id: string): LauncherServer | undefined
   /** Put the current list into `<gameDir>/servers.dat` (the game's Multiplayer list), keeping the player's own servers. */
   syncGameDir(gameDir: string): Promise<void>

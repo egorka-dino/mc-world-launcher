@@ -34,6 +34,7 @@ function deps(over: Partial<IpcDeps> = {}) {
     playOnServer: vi.fn(async (id: string) => void id),
     cancelWake: vi.fn(),
     serversRefresh: vi.fn(async () => ({ ...EMPTY_SERVER_LIST_STATE, source: 'network' as const })),
+    serversRefreshStatuses: vi.fn(async () => undefined),
   }
   const session = new FakeSession()
   session.setNickname = (n: string) => { spies.setNickname(n); return { nickname: n, uuid: 'u' } }
@@ -51,7 +52,7 @@ function deps(over: Partial<IpcDeps> = {}) {
     settings, session, diagnostics, controller,
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
-    servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined } as ServerService,
+    servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, refreshStatuses: spies.serversRefreshStatuses, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined } as ServerService,
     platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, openPath: spies.openPath },
     update: { state: () => ({ kind: 'idle' as const }), check: spies.updateCheck, apply: spies.updateApply, subscribe: () => () => undefined, isApplying: () => false },
     redact: (s) => s.replaceAll('/Users/kid', '~'),
@@ -81,6 +82,8 @@ describe('IPC handlers: MC-World servers', () => {
     expect(spies.playOnServer).toHaveBeenCalledWith('srv-1')
     expect(await handlers['servers:state'](undefined)).toEqual({ ok: true, value: EMPTY_SERVER_LIST_STATE })
     expect(await handlers['servers:refresh'](undefined)).toMatchObject({ ok: true, value: { source: 'network' } })
+    expect(await handlers['servers:refreshStatuses'](undefined)).toEqual({ ok: true, value: undefined })
+    expect(spies.serversRefreshStatuses).toHaveBeenCalledOnce()
   })
 
   it('game:playServer is refused while an update is handed over', async () => {
@@ -299,7 +302,7 @@ describe('preload bridge', () => {
     await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
     await b.update.state(); await b.update.check(); await b.update.apply()
-    await b.game.playServer('srv-1'); await b.servers.state(); await b.servers.refresh()
+    await b.game.playServer('srv-1'); await b.servers.state(); await b.servers.refresh(); await b.servers.refreshStatuses()
     await b.servers.cancelWake()
   }
 

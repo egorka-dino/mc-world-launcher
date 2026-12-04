@@ -106,6 +106,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'game:playServer': guarded('game:playServer', (p: { serverId: string }) => notWhileUpdating(() => d.controller.playOnServer(p.serverId))),
     'servers:state': plain(() => d.servers.state()),
     'servers:refresh': plain(() => d.servers.refresh()),
+    'servers:refreshStatuses': plain(() => d.servers.refreshStatuses()),
     'servers:cancelWake': plain(() => d.controller.cancelWake()),
     'java:detect': plain(() => d.java.detect()),
     'java:validate': guarded('java:validate', (p: { path: string }) => d.java.validateCustom(p.path)),

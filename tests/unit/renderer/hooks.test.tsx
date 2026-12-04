@@ -1,7 +1,8 @@
 import { renderHook, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { createFakeBridge } from '@renderer/dev/fakeBridge'
-import { useGameState, useSession } from '@renderer/hooks/useLauncher'
+import { useGameState, useServers, useSession } from '@renderer/hooks/useLauncher'
+import type { PollerEnv } from '@renderer/lib/statusPoller'
 
 it('unsubscribes from game and session events on unmount', async () => {
   const bridge = createFakeBridge().bridge
@@ -70,4 +71,34 @@ it('mirrors IPC validation errors and treats game files without Java as partial'
     value: { kind: 'idle', install: 'partial' },
   })
   await expect(bridge.java.detect()).resolves.toEqual({ ok: true, value: [] })
+})
+
+it('useServers asks for live player counts while visible and stops on unmount', async () => {
+  vi.useFakeTimers()
+  try {
+    const bridge = createFakeBridge().bridge
+    const refreshStatuses = vi.fn(async () => ({ ok: true as const, value: undefined }))
+    bridge.servers.refreshStatuses = refreshStatuses
+    let visible = true
+    const listeners = new Set<() => void>()
+    const env = (): PollerEnv => ({
+      isVisible: () => visible,
+      onVisibilityChange: (cb) => { listeners.add(cb); return () => listeners.delete(cb) },
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+      now: () => Date.now(),
+    })
+    const hook = renderHook(() => useServers(bridge, env))
+    expect(refreshStatuses).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(refreshStatuses).toHaveBeenCalledTimes(2)
+    visible = false
+    for (const cb of listeners) cb()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(refreshStatuses).toHaveBeenCalledTimes(2)
+    hook.unmount()
+    expect(listeners.size).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
 })

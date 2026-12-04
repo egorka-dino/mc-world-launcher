@@ -39,6 +39,29 @@ function WakeTimer({ startedAt }: { startedAt: number }) {
   return <span aria-hidden className="font-mono text-[13px] text-text-soft">{elapsed}</span>
 }
 
+/** Russian agreement: 1, 21, 31… играет; everything else играют. */
+const playsOne = (n: number) => n % 10 === 1 && n % 100 !== 11
+
+/**
+ * "Кто на сервере": the live player count of a working server. `names` is for later (MC World login): the site does not
+ * give nicknames yet, so nothing passes it today.
+ */
+export function PlayerCount({ players, names }: { players: NonNullable<LauncherServer['players']>; names?: readonly string[] | undefined }) {
+  const { online, max } = players
+  return (
+    <>
+      <span className="text-[13px] text-text-soft">
+        {online === 0 ? t('servers.nobody') : t(playsOne(online) ? 'servers.playersOne' : 'servers.playersMany', { online, max })}
+      </span>
+      {names && names.length > 0 && (
+        <ul aria-label={t('servers.playerNames')} className="flex basis-full flex-wrap gap-x-2 text-[13px] text-text-soft">
+          {names.map((name) => <li key={name} className="font-mono">{name}</li>)}
+        </ul>
+      )}
+    </>
+  )
+}
+
 function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion, onCancelWake, join }: {
   server: LauncherServer
   join: ServerJoinState | undefined
@@ -64,7 +87,7 @@ function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion,
             <>
               <Status tone={status.tone}>{t(status.key)}</Status>
               {server.status === 'online' && server.players && (
-                <span className="text-[13px] text-text-soft">{t('servers.players', { online: server.players.online, max: server.players.max })}</span>
+                <PlayerCount players={server.players} />
               )}
             </>
           )}

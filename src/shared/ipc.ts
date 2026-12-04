@@ -38,6 +38,7 @@ export const INVOKE_CHANNELS = [
   'game:playServer',
   'servers:state',
   'servers:refresh',
+  'servers:refreshStatuses',
   'servers:cancelWake',
   'java:detect',
   'java:validate',
@@ -116,6 +117,8 @@ export interface LauncherBridge {
     state(): Promise<IpcResult<ServerListState>>
     /** Fetch the list from the site now; resolves with the new state (failure is `failed: true`, not an error). */
     refresh(): Promise<IpcResult<ServerListState>>
+    /** Live status and player count of every listed server; the new values arrive as `servers:state` pushes. */
+    refreshStatuses(): Promise<IpcResult<void>>
     cancelWake(): Promise<IpcResult<void>>
   }
   java: {

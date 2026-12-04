@@ -1,5 +1,5 @@
 import { EMPTY_SERVER_LIST_STATE, serverAddress } from '@shared/servers'
-import type { LauncherServer, ServerJoinState, ServerList, ServerListState } from '@shared/servers'
+import type { LauncherServer, ServerJoinState, ServerList, ServerListState, ServerStatus } from '@shared/servers'
 import type { Unsubscribe } from '@shared/ipc'
 import type { Clock, KeyValueStore, Logger, ServerListSource, ServersDatFile } from '../ports'
 import type { ServerService } from './types'
@@ -31,6 +31,8 @@ export interface ServerServiceDeps {
 /** Per game folder: the servers.dat addresses this launcher wrote (to remove them when the site drops a server). */
 const MANAGED_KEY = 'managedServers'
 const ONLINE_LIST_MAX_AGE_MS = 30_000
+/** The site caches the list for up to this long; a live status answer younger than that beats the list's copy. */
+const LIST_CACHE_MS = 60_000
 
 /**
  * MC-World servers (item #61): the list from the site with a saved copy for offline starts, and the game's Multiplayer
@@ -40,6 +42,9 @@ export class ServerServiceImpl implements ServerService {
   private current: ServerListState = EMPTY_SERVER_LIST_STATE
   private readonly listeners = new Set<(s: ServerListState) => void>()
   private inflight: Promise<ServerListState> | undefined
+  private statusInflight: Promise<void> | undefined
+  /** Per server id: epoch ms of the last live (no-store) status answer. */
+  private readonly liveAt = new Map<string, number>()
   private cacheLoaded: Promise<void> | undefined
 
   constructor(private readonly d: ServerServiceDeps) {}
@@ -73,10 +78,7 @@ export class ServerServiceImpl implements ServerService {
       server.id,
       server.status === 'online',
       signal,
-      ({ status, players }) => this.set({
-        ...this.current,
-        servers: this.current.servers.map((item) => item.id === server.id ? { ...item, status, players } : item),
-      }),
+      ({ status, players }) => this.applyLive(server.id, status, players),
       () => clock.now(),
       (error) => logger.warn('server wake API unavailable', { id: server.id, error: String(error) }),
     )
@@ -93,6 +95,18 @@ export class ServerServiceImpl implements ServerService {
       this.inflight = undefined
     })
     return this.inflight
+  }
+
+  /**
+   * Ask the site for the live status and player count of every listed server (the no-store status endpoint, not the
+   * cached list). A server being woken is skipped: the wake loop already polls it. A failed request keeps the last value
+   * quietly. One round serves concurrent callers. Never rejects.
+   */
+  refreshStatuses(): Promise<void> {
+    this.statusInflight ??= this.fetchStatuses().finally(() => {
+      this.statusInflight = undefined
+    })
+    return this.statusInflight
   }
 
   /**
@@ -138,18 +152,58 @@ export class ServerServiceImpl implements ServerService {
     return this.cacheLoaded
   }
 
+  private applyLive(id: string, status: ServerStatus, players: LauncherServer['players']): void {
+    this.liveAt.set(id, this.d.clock.now())
+    const item = this.current.servers.find((s) => s.id === id)
+    if (!item || (item.status === status && samePlayers(item.players, players))) return
+    this.set({ ...this.current, servers: this.current.servers.map((s) => (s.id === id ? { ...s, status, players } : s)) })
+  }
+
+  /** A fresh list keeps live status and players newer than what the site's list cache can hold. */
+  private keepLive(servers: LauncherServer[], requestedAt: number): LauncherServer[] {
+    return servers.map((s) => {
+      const at = this.liveAt.get(s.id)
+      const old = this.current.servers.find((c) => c.id === s.id)
+      return at !== undefined && old && at > requestedAt - LIST_CACHE_MS ? { ...s, status: old.status, players: old.players } : s
+    })
+  }
+
+  private async fetchStatuses(): Promise<void> {
+    const { wakeSource, logger } = this.d
+    if (!wakeSource) return
+    const skip = () => (this.current.join?.kind === 'waking' ? this.current.join.id : undefined)
+    const ids = this.current.servers.map((s) => s.id).filter((id) => id !== skip())
+    let failures = 0
+    await Promise.all(ids.map(async (id) => {
+      try {
+        const { status, players } = await wakeSource.status(id, new AbortController().signal)
+        // The list may have changed, or a wake started, while the request was in flight.
+        if (id === skip() || !this.current.servers.some((s) => s.id === id)) return
+        this.applyLive(id, status, players)
+      } catch {
+        failures++
+      }
+    }))
+    if (failures > 0) logger.info('server status refresh: some requests failed', { failures, servers: ids.length })
+  }
+
   private async fetchOnce(): Promise<ServerListState> {
     await this.loadCache()
     this.set({ ...this.current, loading: true })
+    const requestedAt = this.d.clock.now()
     try {
       const list = await this.d.source.fetch()
       const fetchedAt = this.d.clock.now()
       await this.d.cache.write({ fetchedAt, list }).catch((e: unknown) => this.d.logger.warn('could not save the server list', { error: String(e) }))
-      this.set({ ...this.current, servers: list.servers, source: 'network', fetchedAt, loading: false, failed: false })
+      this.set({ ...this.current, servers: this.keepLive(list.servers, requestedAt), source: 'network', fetchedAt, loading: false, failed: false })
     } catch (e) {
       this.d.logger.warn('server list fetch failed', { error: e instanceof Error ? e.message : String(e) })
       this.set({ ...this.current, loading: false, failed: true })
     }
     return this.current
   }
+}
+
+function samePlayers(a: LauncherServer['players'], b: LauncherServer['players']): boolean {
+  return a === b || (a !== null && b !== null && a.online === b.online && a.max === b.max)
 }
