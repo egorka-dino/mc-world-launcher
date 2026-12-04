@@ -8,8 +8,7 @@ const html = resolve('out/renderer/index.html')
 
 describe('production build format', () => {
   beforeAll(() => {
-    // `pnpm test` runs before `pnpm build` in the S00 acceptance order, so build when output is missing.
-    if (!existsSync(preload) || !existsSync(html)) execSync('pnpm build', { stdio: 'pipe' })
+    execSync('pnpm build', { stdio: 'pipe' }) // always: `pnpm dev` leaves development output in out/
   }, 180_000)
 
   it('emits the preload script as CommonJS (sandboxed preloads cannot be ESM)', () => {

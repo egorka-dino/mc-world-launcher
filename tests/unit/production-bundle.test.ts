@@ -9,7 +9,8 @@ const jsFiles = (dir: string): string[] =>
 
 describe('production bundle', () => {
   beforeAll(() => {
-    if (!existsSync(join(out, 'main', 'index.js'))) execSync('pnpm build', { stdio: 'pipe' })
+    // Always rebuild: `pnpm dev` also writes development output into out/, which must not be what we inspect.
+    execSync('pnpm build', { stdio: 'pipe' })
   }, 180_000)
 
   it('main contains no dev-only hooks (MCWL_FAKE_ERROR) and no developer offline switch', () => {
