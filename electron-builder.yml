@@ -15,6 +15,10 @@ files:
   - '!**/*.map'
   - '!**/{README,CHANGELOG,LICENSE}*'
 afterSign: build/adhoc-sign.cjs
+# The in-place updater's swap script (src/main/update/macZipUpdater.ts) runs from Resources.
+extraResources:
+  - from: build/mac-apply-update.sh
+    to: mac-apply-update.sh
 mac:
   category: public.app-category.games
   icon: resources/icon.icns

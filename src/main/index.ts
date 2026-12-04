@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { totalmem, homedir } from 'node:os'
 import { app, dialog, ipcMain, screen, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
@@ -13,6 +14,7 @@ import type { Container } from './container'
 import { createIpcHandlers, isTrustedSender } from './ipc'
 import { UpdateService } from './update/UpdateService'
 import { resolveFeedUrl } from './update/feedUrl'
+import { MacZipUpdater } from './update/macZipUpdater'
 import { manualUpdater } from './update/manualUpdater'
 import { createLogBatcher, createStatePusher } from './throttle'
 import { attachCloseGuard } from './closeGuard'
@@ -173,7 +175,18 @@ if (!app.requestSingleInstanceLock()) {
       currentVersion: app.getVersion(),
       feedUrl: resolveFeedUrl(process.env),
       downloadPageUrl: DOWNLOAD_PAGE_URL,
-      updater: manualUpdater,
+      updater:
+        process.platform === 'darwin'
+          ? new MacZipUpdater({
+              execPath: process.execPath,
+              userDataDir: app.getPath('userData'),
+              currentVersion: app.getVersion(),
+              arch: process.arch,
+              pid: process.pid,
+              scriptSource: join(process.resourcesPath, 'mac-apply-update.sh'),
+              logger: c.logger,
+            })
+          : manualUpdater,
       gameKind: () => c.controller.state().kind,
       quit: () => app.quit(),
       logger: c.logger,

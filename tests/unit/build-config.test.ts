@@ -20,6 +20,10 @@ describe('electron-builder.yml (v0.2 release shape)', () => {
     expect(config).toMatch(/- target: dmg\n {6}arch: universal\n {4}- target: zip\n {6}arch: universal/)
   })
 
+  it('ships the swap script of the in-place updater in Resources', () => {
+    expect(config).toMatch(/^extraResources:\n {2}- from: build\/mac-apply-update\.sh\n {4}to: mac-apply-update\.sh$/m)
+  })
+
   it('publishes through the generic provider at the release feed', () => {
     expect(config).toMatch(new RegExp(`^publish:\\n {2}provider: generic\\n {2}url: ${FEED_URL.replaceAll('.', '\\.')}$`, 'm'))
   })
