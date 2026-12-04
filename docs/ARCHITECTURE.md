@@ -411,7 +411,7 @@ Messages per code are in DESIGN.md §6.3.
 CI (`.github/workflows/`):
 
 - `ci.yml` on pull request and push to `main`: runner `macos-14` (arm64); `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`. Network integration tests run in a separate job allowed to fail on transient network errors.
-- `release.yml` on tag `v*`: `macos-14` builds `--mac --arm64` and `--mac --x64` (macos-13 runners are retired); uploads artifacts to a draft GitHub Release.
+- `release.yml` on tag `v*`: `macos-14` builds `--mac --arm64` and `--mac --x64` (macos-13 runners are retired); uploads artifacts to a GitHub Release (v0.2 publishes it directly, see §10 below).
 
 Distribution: GitHub Releases of the launcher repository; MC World's MC-Launcher button would later link to a download page (MC World change is out of scope for this phase; Question 6).
 
@@ -458,7 +458,7 @@ No code for these exists in v0.1.
 ### 14.1 Packaging and releases
 
 - One **universal** macOS build (`arm64` + `x86_64` in one app), ad-hoc signed by `build/adhoc-sign.cjs` whenever no Developer ID is configured, including in CI. Stable asset names: `MC-World-Launcher-mac-universal.dmg`, `…-mac-universal.zip`, `latest-mac.yml`, `SHA256SUMS.txt`.
-- `release.yml` on tag `v*` or `workflow_dispatch` (dry run by default): test, build, verify signature/architectures/version, create a **draft** release in this (public) repository with `GITHUB_TOKEN`. The owner publishes the draft; only published releases are seen by the updater and the site.
+- `release.yml` on tag `v*` or `workflow_dispatch` (dry run by default): test, build, verify signature/architectures/version, publish the release in this (public) repository with `GITHUB_TOKEN`, **not as a draft**: the updater and the site see it at once. A guard step refuses to publish unless the tag matches `package.json` version, the artifact checks passed and `latest-mac.yml` carries that version.
 
 ### 14.2 Opening the launcher from a link
 

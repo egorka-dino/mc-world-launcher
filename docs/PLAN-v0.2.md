@@ -37,7 +37,7 @@ Out of scope: Windows, Linux, Android, iOS; code signing (ad-hoc only, as `pnpm 
 | D5 | macOS build shape | one universal dmg / two dmgs (arm64, x64) | **Universal** (~2× size, about 250 MB, but one link and no "which Mac do I have" question; browsers cannot tell Apple Silicon from Intel) |
 | D6 | URL scheme name | `mcworld://` / `mcworld-launcher://` | **`mcworld-launcher://`**: `.mcworld` is Minecraft Bedrock's world file type, so the shorter name invites confusion and a clash with other apps. If the owner prefers `mcworld://`, only the constant changes (`SCHEME` in V03, `LAUNCHER_SCHEME_URL` in V08) |
 | D7 | What a site link may do | only open/focus the launcher / also pick a version or start the game | **Only open/focus.** A web page must not start a game or change settings; link contents are ignored in v0.2 |
-| D8 | Release gate | CI creates a draft and the owner presses Publish / CI publishes | **Draft.** Updaters and the site's "latest" links only see published releases, so the draft is the safety catch |
+| D8 | Release gate | CI creates a draft and the owner presses Publish / CI publishes | **CI publishes** (changed by the owner on 2026-12-04; the first plan was a draft). Pushing tag `v<version>` publishes the release at once so the update feed sees it immediately. The gate moves into the workflow: it refuses to publish unless the tag equals `package.json` version and every artifact check passed; `workflow_dispatch` is a dry run by default |
 
 ## 2. Releases and update feed (public repo)
 
@@ -52,7 +52,7 @@ Out of scope: Windows, Linux, Android, iOS; code signing (ad-hoc only, as `pnpm 
 | `SHA256SUMS.txt` | people who want to check a download |
 
 - Feed URL: `https://github.com/egorka-dino/mc-world-launcher/releases/latest/download` (GitHub redirects to its file host; the updater follows redirects). Kept in one constant, `UPDATE_FEED_URL` in `src/shared/release.ts` (V05), and in `electron-builder.yml` `publish` (V02). Moving hosting later (e.g. MC World's Cloudflare R2) = one launcher release that changes the constant plus one site change.
-- Drafts and prereleases are invisible to both the updater and the site.
+- A release is visible to the updater and the site as soon as CI publishes it (no draft step). Prereleases (tags with `-`) are published as prereleases and are ignored by the updater and the site.
 
 ## 3. Order
 
@@ -61,7 +61,7 @@ P0 pre-publication check ──► (the release manager flips the repo public wi
 V01 26.3 + offline wording
 V02 packaging (universal, stable names, scheme, publish) ─► V03 URL scheme ─► V04 release workflow
 V05 update service + manual fallback ─► V06 in-place macOS updater ─► V07 update UI
-V09 docs ─► V10 release v0.2.0 (the owner publishes) ─► V08 site (MC-World repo) ─► V10 acceptance incl. update 0.2.0 → 0.2.1
+V09 docs ─► V10 release v0.2.0 (CI publishes on the tag) ─► V08 site (MC-World repo) ─► V10 acceptance incl. update 0.2.0 → 0.2.1
 ```
 
 P0 must finish before the flip; V01–V07 and V09 can be implemented while the repo is still private (releases from V04 then work but are not downloadable without sign-in). V08 needs a published public release, otherwise its links answer 404. One implementer goes P0 → V01 → … → V07 → V09 in order; `package.json`, `src/main/index.ts` and `src/shared/ipc.ts` are touched by several steps, so each step rebases on the previous one.
@@ -130,16 +130,16 @@ Rules added for v0.2:
 - **Acceptance:** parser tests (valid, other scheme, `javascript:`, empty, 10 kB input); packaged app copied to `/Applications`: `open 'mcworld-launcher://open'` starts the launcher when it is not running and focuses the existing window when it is (one process, one window, `deep link received` in `launcher.log` both times); with the game running the link only focuses the launcher.
 - **Verify:** `pnpm dist:mac:dir`, copy to `/Applications` (Launch Services registers schemes of apps it has seen), run the `open` commands, read `launcher.log`.
 
-## V04. Release workflow (tag / dispatch → draft release with the macOS build)
+## V04. Release workflow (tag / dispatch → published release with the macOS build)
 
 - **Depends on:** V02, V03.
 - **Owns:** `.github/workflows/release.yml`.
 - **Do:**
   1. Triggers: `push` of tags `v*`, and `workflow_dispatch` with boolean input `dry_run` (default `true`: build and upload workflow artifacts, create no release; used to test from a branch).
   2. Job `build` (`macos-latest`): verify the tag (or for dispatch, `package.json` version) equals `package.json` `version`; install; `typecheck`, `lint`, `test`; the existing "Configure signing (optional)" step, extended: when `CSC_LINK` is empty it also writes `MCWL_ADHOC_SIGN=1` to `$GITHUB_ENV` (**fixes problem 1**). Then `pnpm build && pnpm exec electron-builder --mac --universal --publish never`. Check: mount the dmg (`hdiutil attach -nobrowse -readonly`), `codesign --verify --deep --strict` on its app, `lipo -archs` has both, `CFBundleShortVersionString` equals the version; check that the `url`/`path` entries in `latest-mac.yml` name files that exist. Write `SHA256SUMS.txt`. Upload the four §2 files as a workflow artifact.
-  3. Job `release` (`ubuntu-latest`, needs `build`, skipped when `dry_run`): `permissions: contents: write` on this job only; `gh release create "$TAG" --draft --title "MC World Launcher $TAG" --generate-notes` with the four files (D8). Workflow-level permissions `contents: read`.
+  3. Job `release` (`ubuntu-latest`, needs `build`, skipped when `dry_run`): `permissions: contents: write` on this job only; `gh release create "$TAG" --latest --title "MC World Launcher $TAG" --generate-notes` with the four files (D8, published at once). Before it, a guard step refuses to publish unless the tag equals `package.json` version, the pushed ref is that tag (a manual publish is only allowed from `main`), `latest-mac.yml` has that version, all four assets exist and are non-empty, and no release with that tag exists yet; the job `needs: build`, so a failed artifact check also stops it. Workflow-level permissions `contents: read`.
   4. Remove the old two-architecture matrix.
-- **Acceptance:** a `workflow_dispatch` dry run from the branch is green and its artifact contains exactly the §2 files; pushing tag `v0.2.0` creates a **draft** release with those files; after the owner publishes and the repo is public, the dmg downloaded **with a browser** shows the normal "Apple could not verify…" dialog (not "damaged"), and README's "Open Anyway" steps open it.
+- **Acceptance:** a `workflow_dispatch` dry run from the branch is green and its artifact contains exactly the §2 files; pushing tag `v0.2.0` publishes a release with those files; once the repo is public, the dmg downloaded **with a browser** shows the normal "Apple could not verify…" dialog (not "damaged"), and README's "Open Anyway" steps open it.
 - **Verify:** Actions runs; `gh release view v0.2.0`; Gatekeeper check on a Mac (an agent with Screen Recording as in ACCEPTANCE re-run 3, the owner for the clicks that need a password).
 
 ## V05. Update service and the fallback ("download it again") updater
@@ -245,9 +245,9 @@ Button states and copy are specified in D§9; this step implements them.
 - **Depends on:** everything above, the flip (P0), the owner for publishing.
 - **Owns:** new `docs/ACCEPTANCE-v0.2.md` (no personal paths or machine details; screenshots stay out of the repo).
 - **Do and record:**
-  1. Tag `v0.2.0` → draft (V04). The owner checks and publishes.
+  1. Tag `v0.2.0` → CI publishes the release (V04). The owner checks it afterwards.
   2. On a Mac, as a friend would: download the dmg **with a browser** from the release (later from the site), Gatekeeper flow from README, first start, 26.3 install and play, stop, restart; 1.21.1 still plays; `open 'mcworld-launcher://open'` with the launcher closed and open.
-  3. Update: bump to `0.2.1` (one-line change), tag, the owner publishes. The installed 0.2.0 in `/Applications` shows «Есть новая версия» within 15 s of a start (or via «Проверить обновления»), downloads, «Перезапустить и обновить» → 0.2.1 starts **with no Gatekeeper dialog**; `xattr -l` on the new bundle shows no `com.apple.quarantine`; worlds, nickname and settings unchanged; `update.log` shows the swap. A copy started from `~/Downloads` (translocated) shows the manual state and its button opens the site.
+  3. Update: bump to `0.2.1` (one-line change), tag; CI publishes. The installed 0.2.0 in `/Applications` shows «Есть новая версия» within 15 s of a start (or via «Проверить обновления»), downloads, «Перезапустить и обновить» → 0.2.1 starts **with no Gatekeeper dialog**; `xattr -l` on the new bundle shows no `com.apple.quarantine`; worlds, nickname and settings unchanged; `update.log` shows the swap. A copy started from `~/Downloads` (translocated) shows the manual state and its button opens the site.
   4. Site (after V08): the button opens the installed launcher; with the launcher removed, the fallback panel's dmg link downloads 0.2.1.
 - **Acceptance:** `ACCEPTANCE-v0.2.md` has a pass/fail row with evidence for every item above and lists what was not verified.
 
@@ -276,7 +276,7 @@ Button states and copy are specified in D§9; this step implements them.
 | 26.3 default, Java display (V01) | unit + network tests | `pnpm dev` run | — (already verified 26.3) |
 | Universal build, ad-hoc signature, scheme in `Info.plist` (V02) | `release.yml` checks | `pnpm dist:mac` + commands | — |
 | Deep link (V03) | parser tests | `open mcworld-launcher://…` on the packaged app | — |
-| Release draft (V04) | dry run, tag run | `gh release view` | publishes the draft |
+| Release (V04) | dry run, tag run | `gh release view` | pushes the tag |
 | Gatekeeper first open of a browser-downloaded dmg | — | dialog screenshot (Screen Recording) | the "Open Anyway" click and password/Touch ID |
 | Update service, feed parsing, swap/rollback script (V05, V06) | unit + macOS integration tests | — | — |
 | Real update 0.2.0 → 0.2.1 (V10) | — | driven by an agent if Accessibility is granted; otherwise the owner clicks «Перезапустить и обновить» | publishes 0.2.1 |

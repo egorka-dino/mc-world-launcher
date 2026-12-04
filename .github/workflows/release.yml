@@ -1,6 +1,6 @@
 name: Release
 
-# Builds the universal macOS app for a version tag (or a manual run) and attaches it to a DRAFT GitHub Release.
+# Builds the universal macOS app for a version tag (or a manual run) and publishes it as a GitHub Release (no draft: the update feed must see it at once).
 # Ad-hoc signed unless the signing secrets exist (CSC_LINK, CSC_KEY_PASSWORD); notarized only when the Apple secrets
 # (APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID) exist as well.
 #
@@ -131,27 +131,53 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
-  # Skipped for a dry run. Only this job can write to the repository.
+  # Skipped for a dry run. Only this job can write to the repository. It publishes the release at once (no draft), so the
+  # update feed and the site's "latest" links see it immediately; the guards below are therefore the release gate.
   release:
-    needs: build
+    needs: build # a failed version or artifact check in `build` means nothing is published
     if: github.event_name == 'push' || inputs.dry_run == false
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: mac-universal
           path: assets
-      - name: Create the draft release
+      - name: Refuse to publish unless everything lines up
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          TAG: ${{ needs.build.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          [ "$TAG" = "v$version" ] || { echo "::error::tag $TAG does not match package.json version $version"; exit 1; }
+          if [ "$EVENT_NAME" = "push" ]; then
+            [ "$REF" = "refs/tags/$TAG" ] || { echo "::error::pushed ref $REF is not the tag $TAG"; exit 1; }
+          else
+            [ "$REF" = "refs/heads/main" ] || { echo "::error::a manual publish is only allowed from main"; exit 1; }
+          fi
+          grep -qx "version: $version" assets/latest-mac.yml || { echo "::error::latest-mac.yml is not version $version"; exit 1; }
+          for f in MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip latest-mac.yml SHA256SUMS.txt; do
+            test -s "assets/$f" || { echo "::error::asset $f is missing or empty"; exit 1; }
+          done
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::release $TAG already exists"; exit 1
+          fi
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
         run: |
+          flags=""
+          case "$TAG" in *-*) flags="--prerelease" ;; *) flags="--latest" ;; esac
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --draft \
+            $flags \
             --title "MC World Launcher $TAG" \
             --generate-notes \
             assets/MC-World-Launcher-mac-universal.dmg \

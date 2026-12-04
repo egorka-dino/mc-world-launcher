@@ -39,3 +39,21 @@ describe('package.json (v0.2)', () => {
     for (const name of ['dist:mac', 'dist:mac:dir']) expect(pkg.scripts[name], name).toContain('MCWL_ADHOC_SIGN=1')
   })
 })
+
+describe('release workflow (D8: CI publishes, guarded)', () => {
+  const wf = readFileSync('.github/workflows/release.yml', 'utf8')
+  it('publishes the release directly, never as a draft', () => {
+    expect(wf).toContain('gh release create')
+    expect(wf).not.toMatch(/--draft/)
+  })
+  it('refuses to publish when the tag, the feed version or the assets do not line up', () => {
+    expect(wf).toContain('does not match package.json version')
+    expect(wf).toMatch(/latest-mac\.yml is not version/)
+    expect(wf).toMatch(/release \$TAG already exists/)
+    expect(wf).toMatch(/release:\n {4}needs: build/)
+  })
+  it('a manual run is a dry run by default and can only publish from main', () => {
+    expect(wf).toMatch(/dry_run:[\s\S]*?default: true/)
+    expect(wf).toContain('a manual publish is only allowed from main')
+  })
+})
