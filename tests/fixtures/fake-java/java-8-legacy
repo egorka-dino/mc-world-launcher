@@ -1,0 +1,6 @@
+#!/bin/sh
+cat >&2 <<'OUT'
+Property settings:
+    java.version = 1.8.0_513
+    os.arch = amd64
+OUT

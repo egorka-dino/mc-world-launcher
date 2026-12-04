@@ -1,0 +1,16 @@
+#!/bin/sh
+# Fake java for tests: prints what `java -XshowSettings:properties -version` prints on stderr.
+cat >&2 <<'OUT'
+Property settings:
+    file.encoding = UTF-8
+    java.home = /fake/java-21-x64
+    java.specification.version = 21
+    java.vendor = Microsoft
+    java.version = 21.0.13
+    os.arch = x86_64
+    os.name = Mac OS X
+
+openjdk version "21.0.13" 2026-01-20 LTS
+OpenJDK Runtime Environment (Microsoft-21.0.13) (build 21.0.13+0)
+OpenJDK 64-Bit Server VM (Microsoft-21.0.13) (build 21.0.13+0, mixed mode)
+OUT
