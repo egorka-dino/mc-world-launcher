@@ -23,7 +23,7 @@ export function resolveServersUrl(env: NodeJS.ProcessEnv): string {
  * Local update test only (same compile-time switch): where the test instance keeps its data and which DevTools port it
  * opens. Both are `undefined` in every other build.
  */
-export function e2eOverrides(env: NodeJS.ProcessEnv): { userDataDir?: string; debugPort?: string; autoApply?: boolean; shotDir?: string; uiShotDir?: string; updatePublicKey?: string } {
+export function e2eOverrides(env: NodeJS.ProcessEnv): { userDataDir?: string; debugPort?: string; autoApply?: boolean; quitAfterCheck?: boolean; shotDir?: string; uiShotDir?: string; updatePublicKey?: string } {
   if (typeof __MCWL_E2E__ === 'undefined' || !__MCWL_E2E__) return {}
   return {
     ...(env['MCWL_E2E_USER_DATA'] ? { userDataDir: env['MCWL_E2E_USER_DATA'] } : {}),
@@ -31,6 +31,7 @@ export function e2eOverrides(env: NodeJS.ProcessEnv): { userDataDir?: string; de
     ...(env['MCWL_E2E_UPDATE_PUBLIC_KEY'] ? { updatePublicKey: env['MCWL_E2E_UPDATE_PUBLIC_KEY'] } : {}),
     // Apply a ready update by itself (what the button does) and save window-only captures of every update state.
     ...(env['MCWL_E2E_AUTO_APPLY'] === '1' ? { autoApply: true } : {}),
+    ...(env['MCWL_E2E_QUIT_AFTER_CHECK'] === '1' ? { quitAfterCheck: true } : {}),
     ...(env['MCWL_E2E_SHOTS'] ? { shotDir: env['MCWL_E2E_SHOTS'] } : {}),
     // Captures of the name field while typing, plus layout measurements (UI check of the play bar and title bar).
     ...(env['MCWL_E2E_UISHOTS'] ? { uiShotDir: env['MCWL_E2E_UISHOTS'] } : {}),

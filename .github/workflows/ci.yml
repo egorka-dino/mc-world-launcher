@@ -55,15 +55,14 @@ jobs:
           name: windows-x64
           path: dist/MC-World-Launcher-windows-x64-setup.exe
           if-no-files-found: error
-      - name: Package two launcher versions for the Windows update test
+      - name: Package the older launcher fixture for the Windows update test
         shell: bash
         run: |
           pnpm exec electron-vite build --mode e2e
           pnpm exec electron-builder --win nsis --x64 --publish never --config.extraMetadata.version=0.2.3 --config.directories.output=dist/e2e-old
-          pnpm exec electron-builder --win nsis --x64 --publish never --config.extraMetadata.version=0.2.4 --config.directories.output=dist/e2e-new
       - name: Verify the signed Windows update end to end
         timeout-minutes: 8
-        run: node scripts/test-windows-update.mjs dist/e2e-old dist/e2e-new
+        run: node scripts/test-windows-update.mjs dist/e2e-old dist
 
   # Real Mojang endpoints: allowed to fail on transient network errors, never blocks a merge.
   network:

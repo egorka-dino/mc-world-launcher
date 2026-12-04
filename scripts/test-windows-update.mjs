@@ -1,4 +1,4 @@
-// Runs against two packaged --mode e2e builds on a disposable Windows runner.
+// Upgrades a packaged --mode e2e fixture to the production installer on a disposable Windows runner.
 import { execFile, spawn } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -17,7 +17,7 @@ if (process.platform !== 'win32' || process.env['GITHUB_ACTIONS'] !== 'true' || 
   throw new Error('test-windows-update requires a disposable Windows Actions runner and two build directories')
 }
 const oldVersion = '0.2.3'
-const newVersion = '0.2.4'
+const { version: newVersion } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 const scratch = await mkdtemp(join(tmpdir(), 'mcwl-update-'))
 // The Start menu relaunch can inherit Explorer's environment. Use the same userData with or without the test overrides.
 const userData = join(process.env['APPDATA'], 'MC World Launcher')
@@ -55,6 +55,7 @@ const env = {
   MCWL_UPDATE_FEED_URL: `http://127.0.0.1:${feedServer.address().port}`,
   MCWL_E2E_UPDATE_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
 }
+const quitAfterCheck = { MCWL_E2E_QUIT_AFTER_CHECK: '1' }
 const logText = () => readFile(log, 'utf8').catch(() => '')
 const entries = async (since) => (await logText()).slice(since).split('\n').slice(0, -1).filter(Boolean).map((line) => JSON.parse(line))
 
@@ -82,9 +83,9 @@ function start(file, args = [], overrides = {}) {
   return child
 }
 
-async function closeWindow(child) {
+async function stopFixture(child) {
   const exited = once(child, 'exit')
-  await exec(powerShell, ['-NoProfile', '-NonInteractive', '-Command', `if (!(Get-Process -Id ${child.pid}).CloseMainWindow()) { exit 1 }`])
+  child.kill()
   await exited
 }
 
@@ -102,10 +103,10 @@ try {
   ]) {
     mode = invalid
     const since = (await logText()).length
-    const child = start(launcher)
+    const exited = once(start(launcher, [], quitAfterCheck), 'exit')
     await logEvent(since, 'launcher starting', (data) => data.version === oldVersion)
     await logEvent(since, message, (data) => data.error.includes(error))
-    await closeWindow(child)
+    await exited
     if (downloads !== expectedDownloads) throw new Error(`Unexpected installer requests after ${invalid}`)
     if (await access(marker).then(() => true, () => false)) throw new Error(`An installer was handed over after ${invalid}`)
   }
@@ -119,10 +120,10 @@ try {
 
   mode = 'valid'
   const since = (await logText()).length
-  const old = start(launcher)
+  const exited = once(start(launcher, [], quitAfterCheck), 'exit')
   await logEvent(since, 'launcher starting', (data) => data.version === oldVersion)
   await logEvent(since, 'update downloaded and verified', (data) => data.version === newVersion)
-  await closeWindow(old)
+  await exited
   await logEvent(since, 'update handed over to the installer', (data) => data.version === newVersion && data.relaunch === false)
   const version = async () => (await exec(powerShell, ['-NoProfile', '-NonInteractive', '-Command', '(Get-Item -LiteralPath $env:MCWL_TEST_EXE).VersionInfo.ProductVersion'],
     { env: { ...process.env, MCWL_TEST_EXE: launcher }, windowsHide: true })).stdout.trim()
@@ -138,7 +139,7 @@ try {
   await logEvent(since, 'Windows update started successfully', (data) => data.version === newVersion)
   if (java.exitCode !== null || java.signalCode !== null) throw new Error('The Java process did not survive the update')
   console.log(`Java fixture PID ${java.pid} survived the Windows update and next launch`)
-  await closeWindow(updated)
+  await stopFixture(updated)
 
   // The explicit "restart and update" path must start the new version without a separate user launch.
   await exec(join(oldDir, WINDOWS_INSTALLER), ['/S', '/currentuser'], { timeout: 120_000, windowsHide: true })

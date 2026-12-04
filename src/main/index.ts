@@ -99,7 +99,7 @@ async function uiCheck(dir: string): Promise<void> {
 /** Local update test builds only (`--mode e2e`): auto-apply and window-only captures; inert in releases (the overrides it reads are always empty there). */
 function wireE2e(service: UpdateService): void {
   if (e2e.uiShotDir) void uiCheck(e2e.uiShotDir)
-  if (!e2e.autoApply && !e2e.shotDir) return
+  if (!e2e.autoApply && !e2e.quitAfterCheck && !e2e.shotDir) return
   const dir = e2e.shotDir
   if (dir) mkdirSync(dir, { recursive: true })
   let n = 0
@@ -130,6 +130,7 @@ function wireE2e(service: UpdateService): void {
       })()
     }
     if (e2e.autoApply && s.kind === 'ready') setTimeout(() => void service.apply(), 5000)
+    if (e2e.quitAfterCheck && (s.kind === 'ready' || s.kind === 'error')) setImmediate(() => app.quit())
   })
 }
 
