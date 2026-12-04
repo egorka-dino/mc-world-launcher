@@ -12,7 +12,7 @@
   "packageManager": "pnpm@10.33.2",
   "scripts": {
     "dev": "electron-vite dev",
-    "dev:ui": "echo 'dev:ui is added in S12' && exit 1",
+    "dev:ui": "vite --config vite.ui.config.ts --mode ui",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "lint": "eslint .",
     "test": "vitest run",

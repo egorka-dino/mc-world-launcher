@@ -1,0 +1,73 @@
+import { renderHook, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { createFakeBridge } from '@renderer/dev/fakeBridge'
+import { useGameState, useSession } from '@renderer/hooks/useLauncher'
+
+it('unsubscribes from game and session events on unmount', async () => {
+  const bridge = createFakeBridge().bridge
+  const stopGame = vi.fn()
+  const stopSession = vi.fn()
+  bridge.on.gameState = vi.fn(() => stopGame)
+  bridge.on.sessionChanged = vi.fn(() => stopSession)
+
+  const hook = renderHook(() => ({ game: useGameState(bridge), session: useSession(bridge) }))
+  await waitFor(() => expect(hook.result.current.session.session?.nickname).toBe('Steve'))
+  expect(hook.result.current.game.game).toEqual({ kind: 'idle', install: 'missing' })
+  hook.unmount()
+  expect(stopGame).toHaveBeenCalledOnce()
+  expect(stopSession).toHaveBeenCalledOnce()
+})
+
+it('accepts a lifecycle request before completing it and rejects duplicate starts', async () => {
+  vi.useFakeTimers()
+  try {
+    const { bridge } = createFakeBridge()
+    const seen = vi.fn()
+    const stop = bridge.on.gameState(seen)
+    await expect(bridge.game.primary()).resolves.toEqual({ ok: true, value: undefined })
+    expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'installing' }))
+    const before = await bridge.game.state()
+    await expect(bridge.game.primary()).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'ALREADY_RUNNING' },
+    })
+    await expect(bridge.game.install()).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'ALREADY_RUNNING' },
+    })
+    await expect(bridge.game.state()).resolves.toEqual(before)
+    await bridge.game.cancel()
+    expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'checking' }))
+    await vi.runAllTimersAsync()
+    expect(seen).toHaveBeenLastCalledWith({ kind: 'idle', install: 'partial' })
+    stop()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('mirrors IPC validation errors and treats game files without Java as partial', async () => {
+  const { bridge, scenario } = createFakeBridge()
+  await expect(bridge.session.setNickname('ab')).resolves.toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_INPUT' },
+  })
+  await expect(bridge.java.validate('relative')).resolves.toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_INPUT' },
+  })
+  await expect(bridge.diag.recentLog({ lines: 2001 })).resolves.toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_INPUT' },
+  })
+  await expect(bridge.settings.update({ memoryMb: 16384 })).resolves.toMatchObject({
+    ok: false,
+    error: { code: 'SETTINGS_INVALID', params: { field: 'memoryMb', reason: expect.any(String) } },
+  })
+  scenario('java-missing')
+  await expect(bridge.game.state()).resolves.toEqual({
+    ok: true,
+    value: { kind: 'idle', install: 'partial' },
+  })
+  await expect(bridge.java.detect()).resolves.toEqual({ ok: true, value: [] })
+})

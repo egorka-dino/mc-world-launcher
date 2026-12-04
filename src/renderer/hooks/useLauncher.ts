@@ -1,0 +1,101 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { ErrorCode } from '@shared/errors'
+import type { AppInfo, IpcResult, LauncherBridge, Unsubscribe } from '@shared/ipc'
+import type { GameState, InstallStatus } from '@shared/lifecycle'
+import type { SessionSummary } from '@shared/session'
+import type { Settings, SettingsPatch } from '@shared/settings'
+import type { VersionList } from '@shared/versions'
+import { invoke } from '../bridge'
+
+function useBridgeValue<T>(
+  read: () => Promise<IpcResult<T>>,
+  subscribe?: (cb: (value: T) => void) => Unsubscribe,
+) {
+  const [value, setValue] = useState<T>()
+  const [error, setError] = useState<ErrorCode>()
+  useEffect(() => {
+    let active = true
+    let receivedEvent = false
+    const unsubscribe = subscribe?.((next) => {
+      receivedEvent = true
+      setValue(next)
+    })
+    void invoke(read).then((result) => {
+      if (!active || receivedEvent) return
+      if (result.ok) {
+        setValue(result.value)
+        setError(undefined)
+      } else setError(result.error.code)
+    })
+    return () => {
+      active = false
+      unsubscribe?.()
+    }
+  }, [read, subscribe])
+  return { value, setValue, error }
+}
+
+export function useGameState(bridge: LauncherBridge) {
+  const [lastInstall, setLastInstall] = useState<InstallStatus>('unknown')
+  const remember = useCallback((state: GameState) => {
+    if (state.kind === 'idle') setLastInstall(state.install)
+    else if (state.kind === 'launching' || state.kind === 'running') setLastInstall('installed')
+  }, [])
+  const read = useCallback(async () => {
+    const result = await bridge.game.state()
+    if (result.ok) remember(result.value)
+    return result
+  }, [bridge, remember])
+  const subscribe = useCallback(
+    (receive: (state: GameState) => void) =>
+      bridge.on.gameState((state) => {
+        remember(state)
+        receive(state)
+      }),
+    [bridge, remember],
+  )
+  const { value, error } = useBridgeValue<GameState>(read, subscribe)
+  return { game: value, gameError: error, lastInstall }
+}
+
+export function useSession(bridge: LauncherBridge) {
+  const { value, setValue } = useBridgeValue<SessionSummary>(bridge.session.get, bridge.on.sessionChanged)
+  const saveNickname = useCallback(
+    async (nickname: string) => {
+      const result = await invoke(() => bridge.session.setNickname(nickname))
+      if (result.ok) setValue(result.value)
+      return result
+    },
+    [bridge, setValue],
+  )
+  return { session: value, saveNickname }
+}
+
+export function useSettings(bridge: LauncherBridge) {
+  const { value, setValue, error } = useBridgeValue<Settings>(bridge.settings.get)
+  const updateSettings = useCallback(
+    async (patch: SettingsPatch) => {
+      const result = await invoke(() => bridge.settings.update(patch))
+      if (result.ok) setValue(result.value)
+      return result
+    },
+    [bridge, setValue],
+  )
+  return { settings: value, settingsError: error, updateSettings }
+}
+
+export function useVersions(bridge: LauncherBridge, includeUnverified: boolean, revision: number) {
+  const read = useCallback(() => bridge.versions.list({ includeUnverified }), [bridge, includeUnverified])
+  // A refresh revision remounts this query, even when the version filter is unchanged.
+  const query = useCallback(() => {
+    void revision
+    return read()
+  }, [read, revision])
+  const { value, error } = useBridgeValue<VersionList>(query)
+  return { versions: error ? undefined : value, versionsError: error }
+}
+
+export function useAppInfo(bridge: LauncherBridge) {
+  const { value, error } = useBridgeValue<AppInfo>(bridge.app.info)
+  return { appInfo: value, appError: error }
+}
