@@ -215,7 +215,9 @@ export class McWorldAccounts {
 
     // Reserve the one-time token on disk before sending it. A crash or uncertain reply
     // leaves this mark in place, so even a new process will never send that token again.
-    this.replace({ ...account, refreshUncertain: true }, false)
+    const current = this.find(account.id)
+    if (this.expireIfNeeded(current)) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
+    this.replace({ ...current, refreshUncertain: true }, false)
     try {
       const tokens = await this.api.refresh(refreshToken)
       if (tokens.refresh_token === refreshToken) throw new LauncherError('ACCOUNT_UNAVAILABLE')
