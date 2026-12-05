@@ -3,6 +3,7 @@ import { Play, RotateCw } from 'lucide-react'
 import { minecraftVersionOf } from '@shared/servers'
 import type { LauncherServer, ServerJoinState, ServerListState, ServerStatus } from '@shared/servers'
 import { t } from '../i18n/t'
+import { PlayerHead } from './PlayerHead'
 import { Status } from './Status'
 import { Button, IconButton } from './ui/Button'
 
@@ -55,7 +56,12 @@ export function PlayerCount({ players, names }: { players: LauncherServer['playe
       )}
       {Array.isArray(names) && names.length > 0 && (
         <ul aria-label={t('servers.playerNames')} className="flex basis-full flex-wrap gap-x-2 text-[13px] text-text-soft">
-          {names.map((name) => <li key={name} className="font-mono">{name}</li>)}
+          {names.map((name) => (
+            <li key={name} className="flex items-center gap-1 font-mono">
+              <PlayerHead nickname={name} size={16} />
+              {name}
+            </li>
+          ))}
         </ul>
       )}
     </>

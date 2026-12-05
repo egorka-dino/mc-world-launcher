@@ -43,6 +43,8 @@ export interface GameControllerDeps {
   redact?: ((text: string) => string) | undefined
   /** MC-World servers (item #61): look one up for quick play, and write the list into the game folder's servers.dat. */
   servers?: ServerJoin | undefined
+  /** MC-World skins (ARCHITECTURE §16): Fabric + skin mod for the version; returns the version id to start. Setup failures fall back to vanilla (they do not reject). */
+  skins?: { prepare(versionId: string): Promise<{ versionId: string }> } | undefined
 }
 
 export interface ServerJoin {
@@ -303,9 +305,10 @@ export class GameControllerImpl implements GameController {
       const java = await this.d.java.ensure(id, () => undefined, new AbortController().signal)
       if (this.d.servers) await this.d.servers.syncGameDir().catch((e: unknown) => this.d.logger.warn('could not update servers.dat', { error: e instanceof Error ? e.message : String(e) }))
       const session = await this.d.session.launchSession()
+      const launchId = this.d.skins ? (await this.d.skins.prepare(id)).versionId : id
       this.d.diagnostics.startGameLog(id)
       const server = this.join
-      const handle = await this.d.launch.start({ versionId: id, java, session, server })
+      const handle = await this.d.launch.start({ versionId: launchId, java, session, server })
       if (server) this.d.logger.info('joining a server on start', { server: `${server.host}:${server.port}` })
       this.dispatch({ type: 'STARTED', pid: handle.pid, startedAt: this.d.clock.now() })
       // Registered after STARTED: both handles buffer, so nothing that happened in between is lost.

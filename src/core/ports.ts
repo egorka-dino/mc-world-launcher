@@ -152,3 +152,25 @@ export interface ServersDatFile {
    */
   sync(gameDir: string, wanted: readonly ServersDatEntry[], previouslyManaged: readonly string[]): Promise<{ managed: string[]; changed: boolean }>
 }
+
+/** A file the launcher downloads to an exact path, checked by size and SHA-256 (MC-World skins, ARCHITECTURE §16). */
+export interface PinnedDownload {
+  path: string
+  url: string
+  size: number
+  sha256: string
+}
+
+/** File operations for setting up skins in a game folder. Paths are absolute. */
+export interface SkinFiles {
+  /** Download the files that are missing or do not match their hash; valid files are kept. Rejects when one stays invalid. */
+  ensure(files: readonly PinnedDownload[], signal: AbortSignal): Promise<void>
+  /** File names in a directory; `[]` when it does not exist. */
+  list(dir: string): Promise<string[]>
+  /** File contents, or null when the file does not exist. */
+  read(path: string): Promise<string | null>
+  /** Write (through a temp file) unless the file already has exactly this text. Returns whether it wrote. */
+  write(path: string, text: string): Promise<boolean>
+  /** Delete one file; a missing file is fine. */
+  remove(path: string): Promise<void>
+}

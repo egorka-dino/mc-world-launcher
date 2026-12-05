@@ -376,3 +376,32 @@ describe('GameController: MC-World servers', () => {
     expect(launch.startCalls).toBe(1)
   })
 })
+
+describe('GameController: MC-World skins', () => {
+  function withSkins(prepare: (id: string) => Promise<{ versionId: string }>) {
+    settings = new FakeSettings(); installation = new FakeInstallation(); java = new FakeJava(); launch = new FakeLaunch()
+    session = new FakeSession(); diagnostics = new FakeDiagnostics()
+    installation.state = 'installed'; java.installed = true
+    return new GameControllerImpl({ settings, installation, java, launch, session, diagnostics, logger: spyLogger(), clock: { now: () => 1 }, skins: { prepare } })
+  }
+
+  it('starts the version the skin setup returns (the Fabric profile) after checking the vanilla install', async () => {
+    const prepare = vi.fn(async (id: string) => ({ versionId: `fabric-loader-0.20.1-${id}` }))
+    const c = withSkins(prepare)
+    await ready(c)
+    await c.primary()
+    await c.settled()
+    expect(prepare).toHaveBeenCalledWith('1.21.1')
+    expect(launch.requests[0]?.versionId).toBe('fabric-loader-0.20.1-1.21.1')
+    expect(diagnostics.started).toEqual(['1.21.1'])
+    expect(c.state().kind).toBe('running')
+  })
+
+  it('starts vanilla when the skin setup falls back', async () => {
+    const c = withSkins(async (id) => ({ versionId: id }))
+    await ready(c)
+    await c.primary()
+    await c.settled()
+    expect(launch.requests[0]?.versionId).toBe('1.21.1')
+  })
+})

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Download, LoaderCircle, Play, RotateCw, Square, X } from 'lucide-react'
 import type { GameState, InstallStatus } from '@shared/lifecycle'
 import type { WorldAccount } from '@shared/session'
+import { skinsSupported } from '@shared/skins'
 import type { VersionItem } from '@shared/versions'
 import { errorCopy, t } from '../i18n/t'
 import { AccountCard } from './AccountCard'
@@ -171,7 +172,12 @@ export function PlayBar({
                       <RunningTime startedAt={game.startedAt} />
                     </>
                   ) : (
-                    <InstallStatusLabel install={install} />
+                    <span className="flex min-w-0 items-baseline">
+                      <InstallStatusLabel install={install} />
+                      {selected !== '' && !skinsSupported(selected) && (
+                        <span className="truncate text-[13px] text-text-soft">&nbsp;· {t('skins.unsupported')}</span>
+                      )}
+                    </span>
                   )}
                 </div>
               </>

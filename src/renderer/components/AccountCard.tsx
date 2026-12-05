@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { User } from 'lucide-react'
 import type { WorldAccount } from '@shared/session'
 import { Input } from './ui/Input'
+import { DefaultHead, PlayerHead } from './PlayerHead'
 import { t } from '../i18n/t'
 
 export function AccountCard({
@@ -32,20 +33,26 @@ export function AccountCard({
         <label className="text-sm leading-[1.3] font-medium" htmlFor={id}>{t('profile.label')}</label>
         {picker}
       </div>
-      <Input
-        id={id}
-        value={draft}
-        disabled={disabled}
-        readOnly={Boolean(active)}
-        aria-invalid={invalid}
-        aria-describedby={hint}
-        placeholder={active ? t('common.empty') : t('profile.placeholder')}
-        title={active ? undefined : t('session.offlineHint')}
-        autoComplete="off"
-        spellCheck={false}
-        onChange={(event) => onChange(event.target.value)}
-        onBlur={onBlur}
-      />
+      <div className="relative min-w-0">
+        <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2">
+          {active ? <PlayerHead key={active.nickname ?? ''} nickname={active.nickname} size={24} /> : <DefaultHead size={24} />}
+        </span>
+        <Input
+          id={id}
+          className="pl-11!"
+          value={draft}
+          disabled={disabled}
+          readOnly={Boolean(active)}
+          aria-invalid={invalid}
+          aria-describedby={hint}
+          placeholder={active ? t('common.empty') : t('profile.placeholder')}
+          title={active ? undefined : t('session.offlineHint')}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => onChange(event.target.value)}
+          onBlur={onBlur}
+        />
+      </div>
       {/* One fixed line, always reserved: typing a valid or invalid name never moves the layout. */}
       <div
         id={hint}
