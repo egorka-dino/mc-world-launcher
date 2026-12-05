@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, X } from 'lucide-react'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { SessionSummary } from '@shared/session'
@@ -13,10 +13,14 @@ export function PlayerPicker({ bridge, session, disabled }: {
   disabled: boolean
 }) {
   const title = useId()
+  const selectedButton = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<'login' | 'change'>()
   const [message, setMessage] = useState<string>()
   const active = session.accounts?.find((account) => account.id === session.activeAccountId)
+  useLayoutEffect(() => {
+    if (open) selectedButton.current?.focus()
+  }, [open])
 
   async function run(action: () => Promise<IpcResult<void>>, kind: 'login' | 'change', close = true) {
     setBusy(kind)
@@ -43,7 +47,7 @@ export function PlayerPicker({ bridge, session, disabled }: {
         {t('accounts.title')} <ChevronDown size={16} aria-hidden />
       </Button>
       {open && (
-        <Overlay aria-labelledby={title} className="w-[420px] max-w-[calc(100%-32px)]" onDismiss={() => { if (!busy) setOpen(false) }}>
+        <Overlay aria-labelledby={title} className="w-[420px]" onDismiss={() => { if (!busy) setOpen(false) }}>
           <div className="flex items-center justify-between gap-3 px-5 py-2">
             <h2 id={title} className="text-xl font-semibold">{t('accounts.title')}</h2>
             <IconButton label={t('accounts.close')} onClick={() => setOpen(false)} disabled={Boolean(busy)}>
@@ -56,7 +60,7 @@ export function PlayerPicker({ bridge, session, disabled }: {
                 <Button
                   className="h-auto! w-full justify-start gap-3 px-3 py-2 text-left"
                   aria-pressed={account.id === active?.id}
-                  autoFocus={account.id === active?.id}
+                  ref={account.id === active?.id ? selectedButton : undefined}
                   disabled={Boolean(busy) || disabled}
                   onClick={() => void run(() => bridge.session.selectAccount(account.id), 'change')}
                 >
@@ -74,7 +78,7 @@ export function PlayerPicker({ bridge, session, disabled }: {
               <Button
                 className="w-full justify-between px-3 text-left"
                 aria-pressed={!active}
-                autoFocus={!active}
+                ref={!active ? selectedButton : undefined}
                 disabled={Boolean(busy) || disabled}
                 onClick={() => void run(() => bridge.session.selectAccount(null), 'change')}
               >
