@@ -1,5 +1,5 @@
 import { renderHook, waitFor } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createFakeBridge } from '@renderer/dev/fakeBridge'
 import { useGameState, useServers, useSession } from '@renderer/hooks/useLauncher'
 import type { PollerEnv } from '@renderer/lib/statusPoller'
@@ -101,4 +101,19 @@ it('useServers asks for live player counts while visible and stops on unmount', 
   } finally {
     vi.useRealTimers()
   }
+})
+
+describe('useAccountHead after a wardrobe change', () => {
+  it('refetches the same head URL without the HTTP cache when the revision changes', async () => {
+    const { useAccountHead } = await import('@renderer/hooks/useAccountHead')
+    const fetchHead = vi.fn(async () => ({ ok: true, headers: new Headers({ 'Content-Type': 'image/png' }), blob: async () => new Blob([new Uint8Array([1])], { type: 'image/png' }) }))
+    vi.stubGlobal('fetch', fetchHead)
+    const account = { id: 'a1', nickname: 'Alex_99', displayName: 'Алекс', avatarUrl: null, needsLogin: false }
+    const { rerender } = renderHook(({ revision }) => useAccountHead(account, revision), { initialProps: { revision: 0 } })
+    await waitFor(() => expect(fetchHead).toHaveBeenCalledTimes(1))
+    rerender({ revision: 1 })
+    await waitFor(() => expect(fetchHead).toHaveBeenCalledTimes(2))
+    expect(fetchHead.mock.calls[1]).toEqual(['https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64', expect.objectContaining({ cache: 'no-store' })])
+    vi.unstubAllGlobals()
+  })
 })

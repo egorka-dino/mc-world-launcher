@@ -20,8 +20,11 @@ async function fetchHead(url: string, signal: AbortSignal): Promise<string | nul
   })
 }
 
-/** Share one fresh preview between the active account's picker and wardrobe images. */
-export function useAccountHead(account: WorldAccount | undefined): string | null {
+/**
+ * Share one fresh preview between the active account's picker and wardrobe images. `revision` changes when the launcher
+ * itself changed the skin (the wardrobe), which refetches at once.
+ */
+export function useAccountHead(account: WorldAccount | undefined, revision = 0): string | null {
   const accountId = account?.id
   const url = headUrl(account?.nickname)
   const [head, setHead] = useState<{ accountId: string; url: string; src: string | null }>()
@@ -48,7 +51,7 @@ export function useAccountHead(account: WorldAccount | undefined): string | null
       window.removeEventListener('focus', refresh)
       window.removeEventListener('online', refresh)
     }
-  }, [accountId, url])
+  }, [accountId, url, revision])
 
   return head?.accountId === accountId && head?.url === url ? head.src : null
 }

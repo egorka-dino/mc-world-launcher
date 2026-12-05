@@ -21,6 +21,8 @@ const jsFiles = (dir: string): string[] =>
 const E2E_ENV = {
   MCWL_UPDATE_FEED_URL: 'http://127.0.0.1:1/feed',
   MCWL_SERVERS_URL: 'http://127.0.0.1:1/servers',
+  MCWL_SITE_ORIGIN: 'http://127.0.0.1:2',
+  MCWL_E2E_OPEN_VIA: 'http://127.0.0.1:3/__mock/open',
   MCWL_E2E_USER_DATA: '/tmp/mcwl-e2e',
   MCWL_E2E_DEBUG_PORT: '9229',
   MCWL_E2E_AUTO_APPLY: '1',
@@ -52,7 +54,7 @@ describe('production bundle', () => {
       expect(text, f).not.toContain('MCWL_FAKE_ERROR')
       expect(text, f).not.toMatch(/dev-offline|MCWL_DEV_OFFLINE/)
       // The feed override and the update-test hooks exist only in `--mode e2e` builds.
-      expect(text, f).not.toMatch(/MCWL_UPDATE_FEED_URL|MCWL_SERVERS_URL|MCWL_E2E_|__MCWL_E2E__/)
+      expect(text, f).not.toMatch(/MCWL_UPDATE_FEED_URL|MCWL_SERVERS_URL|MCWL_SITE_ORIGIN|MCWL_E2E_|__MCWL_E2E__/)
     }
   })
 

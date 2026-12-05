@@ -8,6 +8,8 @@ import type { SettingsPatch } from '@shared/settings'
 import type { UpdateController } from '@shared/update'
 import type { GameController, DiagnosticsService, JavaService, ServerService, SessionService, SettingsService, VersionService } from '@core/services/types'
 import type { McWorldAccounts } from '@core/services/McWorldAccounts'
+import type { WardrobeService } from '@core/services/WardrobeService'
+import type { WardrobeKind } from '@shared/wardrobe'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
 export interface PlatformApi {
@@ -21,6 +23,7 @@ export interface IpcDeps {
   settings: SettingsService
   session: SessionService
   accounts?: McWorldAccounts | undefined
+  wardrobe?: WardrobeService | undefined
   focusAfterLogin?(): void
   versions: VersionService
   java: JavaService
@@ -81,6 +84,10 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
   const accounts = () => {
     if (!d.accounts) throw new LauncherError('ACCOUNT_STORAGE_FAILED')
     return d.accounts
+  }
+  const wardrobe = () => {
+    if (!d.wardrobe) throw new LauncherError('ACCOUNT_STORAGE_FAILED')
+    return d.wardrobe
   }
   const ensureAccountEditable = () => notWhileUpdating(() => {
     if (d.servers.state().join?.kind === 'waking' ||
@@ -143,6 +150,17 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'servers:players': guarded('servers:players', (p: { id: string }) =>
       accounts().players(p.id, d.servers.state().servers.filter((server) => server.status === 'online').map((server) => server.id))),
     'servers:cancelWake': plain(() => d.controller.cancelWake()),
+    'wardrobe:list': guarded('wardrobe:list', (p: { accountId: string; kind: WardrobeKind; cursor: string | null }) =>
+      wardrobe().list(p.accountId, p.kind, p.cursor)),
+    'wardrobe:texture': guarded('wardrobe:texture', (p: { accountId: string; kind: WardrobeKind; id: string; revision: number }) =>
+      wardrobe().texture(p.accountId, p.kind, p.id, p.revision)),
+    'wardrobe:select': guarded('wardrobe:select', (p: { accountId: string; kind: WardrobeKind; id: string | null; previousId: string | null }) =>
+      wardrobe().select(p.accountId, p.kind, p.id, p.previousId)),
+    'wardrobe:authorize': guarded('wardrobe:authorize', async (p: { accountId: string }) => {
+      notWhileUpdating(() => undefined)
+      await wardrobe().authorize(p.accountId)
+      d.focusAfterLogin?.()
+    }),
     'java:detect': plain(() => d.java.detect()),
     'java:validate': guarded('java:validate', (p: { path: string }) => d.java.validateCustom(p.path)),
     'dialog:pickJava': plain(async () => {

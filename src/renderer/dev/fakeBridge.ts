@@ -9,7 +9,11 @@ import type { SessionSummary, WorldAccount } from '@shared/session'
 import { applySettingsPatch, defaultSettings, settingsLimits, settingsSchemaFor } from '@shared/settings'
 import type { UpdateState } from '@shared/update'
 import type { VersionList } from '@shared/versions'
+import type { WardrobeCape, WardrobeKind, WardrobeSkin } from '@shared/wardrobe'
 import { isBusy, reduce } from '../../core/lifecycle'
+import defaultSkin from '../assets/default-skin.png'
+import previewSkin from './assets/preview-skin.png'
+import previewCape from './assets/preview-cape.png'
 
 declare const __MCWL_FAKE_ERROR__: string
 
@@ -211,6 +215,21 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     return ok(session)
   }
 
+  // Wardrobe: two skins and two capes; `wardrobe.mode` switches to the consent, empty or failing states.
+  const wardrobe = {
+    mode: 'ready' as 'ready' | 'consent' | 'empty' | 'error' | 'noProfile',
+    active: { skins: 'a5f8a5d2-0a51-4f0e-9c9a-5b0f8a3c1d01', capes: null } as Record<WardrobeKind, string | null>,
+    skins: [
+      { id: 'a5f8a5d2-0a51-4f0e-9c9a-5b0f8a3c1d01', name: 'Лесной', model: 'classic', revision: 1 },
+      { id: 'a5f8a5d2-0a51-4f0e-9c9a-5b0f8a3c1d02', name: 'Закат', model: 'slim', revision: 3 },
+    ].map((item) => ({ ...item, width: 64, height: 64, createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T10:00:00.000Z' })) as WardrobeSkin[],
+    capes: [
+      { id: 'c1a2b3c4-0a51-4f0e-9c9a-5b0f8a3c1d01', name: 'Огонь', elytra: true, revision: 1 },
+    ].map((item) => ({ ...item, width: 64, height: 32, createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T10:00:00.000Z' })) as WardrobeCape[],
+  }
+  const wardrobeFailure = () =>
+    wardrobe.mode === 'consent' ? fail('WARDROBE_CONSENT_REQUIRED') : wardrobe.mode === 'error' ? fail('ACCOUNT_UNAVAILABLE') : null
+
   const bridge: LauncherBridge = {
     app: { info: async () => ok({ version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb }) },
     settings: {
@@ -309,6 +328,29 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
       },
       refreshStatuses: async () => ok(undefined),
       players: async () => ok({ survival: ['Alex_99', 'Steve', 'RedstoneCat'] }),
+    },
+    wardrobe: {
+      list: async (accountId, kind) => {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        const failure = wardrobeFailure()
+        if (failure) return failure
+        const items = wardrobe.mode === 'empty' ? [] : kind === 'skins' ? wardrobe.skins : wardrobe.capes
+        return ok({ accountId, kind, hasProfile: wardrobe.mode !== 'noProfile', activeId: wardrobe.mode === 'empty' ? null : wardrobe.active[kind], items, nextCursor: null } as never)
+      },
+      texture: async (accountId, kind, id, revision) => {
+        const skin = id === wardrobe.skins[1]?.id ? previewSkin : defaultSkin
+        return ok({ accountId, kind, id, revision, width: 64, height: kind === 'skins' ? 64 : 32, dataUrl: kind === 'skins' ? skin : previewCape })
+      },
+      select: async (accountId, kind, id) => {
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        wardrobe.active[kind] = id
+        return ok({ accountId, kind, outcome: 'applied', state: { hasProfile: true, activeId: id } })
+      },
+      authorize: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 800))
+        wardrobe.mode = 'ready'
+        return ok(undefined)
+      },
     },
     java: {
       detect: async () => ok(missingJava ? [] : [java]),
@@ -431,7 +473,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     selectAccount(selected)
   }
 
-  return { bridge, scenario, toggleNickname, setUpdate, setServers, setAccounts }
+  return { bridge, scenario, toggleNickname, setUpdate, setServers, setAccounts, wardrobe }
 }
 
 export function startPreview(refreshVersions: () => void) {
@@ -446,6 +488,8 @@ export function startPreview(refreshVersions: () => void) {
       { id: 'preview-cat', displayName: 'Саша', nickname: 'RedstoneCat', avatarUrl: null, needsLogin: accounts === 'reauth' },
     ], accounts === 'offline' ? null : accounts === 'reauth' ? 'preview-cat' : 'preview-alex')
   }
+  const wardrobeMode = query.get('wardrobe')
+  if (wardrobeMode === 'consent' || wardrobeMode === 'empty' || wardrobeMode === 'error' || wardrobeMode === 'noProfile') fake.wardrobe.mode = wardrobeMode
   // Hold naturally brief states only when visual review asks for them.
   if (query.get('state') === 'boot') {
     const read = fake.bridge.game.state
