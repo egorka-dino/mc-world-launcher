@@ -56,6 +56,7 @@ export function PlayerPicker({ bridge, session, disabled }: {
                 <Button
                   className="h-auto! w-full justify-start gap-3 px-3 py-2 text-left"
                   aria-pressed={account.id === active?.id}
+                  autoFocus={account.id === active?.id}
                   disabled={Boolean(busy) || disabled}
                   onClick={() => void run(() => bridge.session.selectAccount(account.id), 'change')}
                 >
@@ -73,10 +74,11 @@ export function PlayerPicker({ bridge, session, disabled }: {
               <Button
                 className="w-full justify-between px-3 text-left"
                 aria-pressed={!active}
+                autoFocus={!active}
                 disabled={Boolean(busy) || disabled}
                 onClick={() => void run(() => bridge.session.selectAccount(null), 'change')}
               >
-                {t('accounts.offline')}
+                <span className="min-w-0 flex-1">{t('accounts.offline')}</span>
                 {!active && <Check size={18} className="text-accent" aria-hidden />}
               </Button>
             </li>
