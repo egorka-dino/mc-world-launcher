@@ -65,6 +65,29 @@ it('keeps the scroll position while reading and jumps down on demand', async () 
   expect(screen.queryByRole('button', { name: 'Вниз' })).toBeNull()
 })
 
+it('resumes following when the reader scrolls to the end and respects an explicit pause', async () => {
+  const { load, emit } = show()
+  await act(async () => load(['first']))
+  const area = within(screen.getByRole('tabpanel', { name: 'Игра' })).getByLabelText('Игра')
+  const follow = screen.getByRole('button', { name: 'Следить за обновлениями журнала' })
+  Object.defineProperties(area, { scrollHeight: { value: 500 }, clientHeight: { value: 100 } })
+  area.scrollTop = 100
+  fireEvent.scroll(area)
+  expect(follow.getAttribute('aria-pressed')).toBe('false')
+  area.scrollTop = 400
+  fireEvent.scroll(area)
+  expect(follow.getAttribute('aria-pressed')).toBe('true')
+  act(() => emit(['second']))
+  expect(area.scrollTop).toBe(500)
+
+  await userEvent.click(follow)
+  area.scrollTop = 400
+  fireEvent.scroll(area)
+  act(() => emit(['third']))
+  expect(follow.getAttribute('aria-pressed')).toBe('false')
+  expect(area.scrollTop).toBe(400)
+})
+
 it('loads the launcher tab without mixing in game log entries', async () => {
   const { unsubscribe, recent, load } = show()
   await act(async () => load([]))

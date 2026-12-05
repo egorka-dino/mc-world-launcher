@@ -65,6 +65,7 @@ function LogPanel({
 }) {
   const scroll = useRef<HTMLDivElement>(null)
   const autoScroll = useRef(true)
+  const manuallyPaused = useRef(false)
   const [paused, setPaused] = useState(false)
   const [lines, setLines] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
@@ -111,6 +112,7 @@ function LogPanel({
   }, [lines, query, level])
 
   function resume() {
+    manuallyPaused.current = false
     autoScroll.current = true
     setPaused(false)
     if (scroll.current) {
@@ -130,6 +132,7 @@ function LogPanel({
             onClick={() => {
               if (paused) resume()
               else {
+                manuallyPaused.current = true
                 autoScroll.current = false
                 setPaused(true)
               }
@@ -175,10 +178,8 @@ function LogPanel({
           onScroll={(event) => {
             const element = event.currentTarget
             const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight <= 8
-            if (!atBottom) {
-              autoScroll.current = false
-              setPaused(true)
-            }
+            autoScroll.current = atBottom && !manuallyPaused.current
+            setPaused(!autoScroll.current)
           }}
         >
           {loading && (
