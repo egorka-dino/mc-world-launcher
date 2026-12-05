@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { WorldAccount } from '@shared/session'
@@ -79,9 +79,9 @@ describe('«Кто играет» picker', () => {
     const session = { nickname: 'Alex_99', uuid: null, activeAccountId: 'a1', accounts: [account(), account({ id: 'a2', displayName: 'Саша', nickname: null })] }
     render(<PlayerPicker bridge={bridge} session={session} disabled={false} onEdit={vi.fn()} />)
     await userEvent.click(screen.getByRole('button', { name: /Кто играет/ }))
-    const dialog = screen.getByRole('dialog')
-    expect(heads(dialog)).toEqual(['https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64'])
-    expect(dialog.querySelectorAll('[data-testid="default-head"]')).toHaveLength(2) // no nickname yet + nickname only
+    const accounts = within(screen.getByRole('dialog')).getByRole('list')
+    expect(heads(accounts)).toEqual(['https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64'])
+    expect(accounts.querySelectorAll('[data-testid="default-head"]')).toHaveLength(2) // no nickname yet + nickname only
   })
 })
 

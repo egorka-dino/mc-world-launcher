@@ -475,6 +475,36 @@ pre {
   font-size: 10px;
   line-height: 12px;
 }
+.local-hint {
+  margin: 2px 0 4px;
+  padding: 0 8px 0 46px;
+  color: var(--color-text-soft);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.account-notice {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0 var(--window-gutter) 12px;
+  padding: 8px 16px;
+  border: 1px solid var(--color-accent-2);
+  border-radius: var(--radius-lg);
+  background: var(--color-panel);
+}
+.version-trigger small.version-unverified {
+  color: var(--color-accent-2);
+}
+.version-trigger small.version-error {
+  color: var(--color-danger-text);
+}
+.version-trigger small .animate-spin {
+  display: inline;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
 .launcher-tile {
   display: grid;
   place-items: center;

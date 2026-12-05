@@ -1,12 +1,20 @@
 import { useId, useRef, useState } from 'react'
 import { Check, ChevronUp, Pencil, X } from 'lucide-react'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
-import type { SessionSummary } from '@shared/session'
+import type { SessionSummary, WorldAccount } from '@shared/session'
+import googleIcon from '../../../design/assets/google.svg'
 import { invoke } from '../bridge'
+import { GoogleSignInDialog } from './GoogleSignInDialog'
 import { DefaultHead, PlayerHead } from './PlayerHead'
 import { errorCopy, t } from '../i18n/t'
 import { Button, IconButton } from './ui/Button'
 import { AnchoredPopover } from './ui/AnchoredPopover'
+
+function accountStatus(account: WorldAccount) {
+  if (account.needsLogin) return t('accounts.needsLogin')
+  if (account.nickname === null) return t('accounts.noNickname')
+  return account.displayName
+}
 
 export function PlayerPicker({
   bridge,
@@ -22,6 +30,7 @@ export function PlayerPicker({
   const id = useId()
   const anchor = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
+  const [addingAccount, setAddingAccount] = useState(false)
   const [busy, setBusy] = useState<'login' | 'change'>()
   const [message, setMessage] = useState<string>()
   const active = session?.accounts?.find((account) => account.id === session.activeAccountId)
@@ -69,7 +78,7 @@ export function PlayerPicker({
         <span className="bottom-label">
           <strong>{nickname}</strong>
           <small>
-            {active?.needsLogin ? t('accounts.needsLogin') : (active?.displayName ?? t('profile.local'))}
+            {active ? accountStatus(active) : t('profile.local')}
           </small>
         </span>
         <ChevronUp size={16} aria-hidden />
@@ -92,18 +101,22 @@ export function PlayerPicker({
                   onClick={() => void run(() => bridge.session.selectAccount(null), 'change')}
                 >
                   <DefaultHead size={30} />
-                  {t('accounts.offline')}
+                  <span className="bottom-label flex-1">
+                    <strong>{t('accounts.offline')}</strong>
+                    <small>{t('session.offline')}</small>
+                  </span>
                 </button>
               ) : (
                 <div className="workspace-option selected">
                   <DefaultHead size={30} />
                   <span className="bottom-label flex-1">
                     <strong>{nickname}</strong>
-                    <small>{t('profile.local')}</small>
+                    <small>{t('session.offline')}</small>
                   </span>
                   <Check size={18} aria-hidden />
                 </div>
               )}
+              <p className="local-hint">{t('session.offlineHint')}</p>
             </li>
             {session?.accounts?.map((account) => (
               <li key={account.id}>
@@ -116,8 +129,10 @@ export function PlayerPicker({
                 >
                   <PlayerHead nickname={account.nickname} size={30} />
                   <span className="bottom-label flex-1">
-                    <strong>{account.nickname ?? t('common.empty')}</strong>
-                    <small>{account.displayName}</small>
+                    <strong>{account.nickname ?? account.displayName}</strong>
+                    <small className={account.needsLogin || account.nickname === null ? 'text-accent-2!' : undefined}>
+                      {accountStatus(account)}
+                    </small>
                   </span>
                   {account.id === active?.id && <Check size={18} aria-hidden />}
                 </button>
@@ -128,6 +143,7 @@ export function PlayerPicker({
             <button
               type="button"
               className="workspace-option"
+              data-action="edit-nickname"
               disabled={disabled || !session}
               onClick={() => {
                 close(true)
@@ -174,6 +190,21 @@ export function PlayerPicker({
               </Button>
             </div>
           )}
+          {busy !== 'login' && (
+            <button
+              type="button"
+              className="workspace-option"
+              aria-haspopup="dialog"
+              disabled={Boolean(busy) || disabled || !session}
+              onClick={() => {
+                close(true)
+                setAddingAccount(true)
+              }}
+            >
+              <img src={googleIcon} alt="" width={18} height={18} />
+              {t('accounts.add')}
+            </button>
+          )}
           {busy === 'login' && <p role="status">{t('accounts.signingIn')}</p>}
           {message && (
             <p className="px-2 text-danger-text" role="alert">
@@ -181,6 +212,9 @@ export function PlayerPicker({
             </p>
           )}
         </AnchoredPopover>
+      )}
+      {addingAccount && (
+        <GoogleSignInDialog bridge={bridge} disabled={disabled} onDismiss={() => setAddingAccount(false)} />
       )}
     </div>
   )

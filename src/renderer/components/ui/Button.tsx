@@ -30,7 +30,7 @@ export function Button({
 
 interface IconButtonProps extends Omit<ButtonProps, 'size' | 'aria-label'> {
   label: string
-  shortcut?: string
+  shortcut?: string | undefined
 }
 
 export function IconButton({ label, shortcut, ...props }: IconButtonProps) {

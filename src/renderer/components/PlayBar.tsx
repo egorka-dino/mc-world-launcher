@@ -80,6 +80,8 @@ interface PlayBarProps {
   waking: boolean
   pending: boolean
   accountBlocked?: boolean
+  /** Shown on the disabled Play button: why the active account cannot play yet. */
+  blockedReason?: string | undefined
   onVersion(value: string): void
   onPrimary(): void
 }
@@ -95,6 +97,7 @@ export function PlayBar({
   waking,
   pending,
   accountBlocked = false,
+  blockedReason,
   onVersion,
   onPrimary,
 }: PlayBarProps) {
@@ -123,6 +126,7 @@ export function PlayBar({
     ) : undefined
 
   const actionLabel = t(action.label)
+  const blockedByAccount = action.variant === 'primary' && editable && !noManifest && accountBlocked
   const visibleAction =
     action.label === 'action.installPlay' || action.label === 'action.repairPlay'
       ? t('action.play')
@@ -145,6 +149,8 @@ export function PlayBar({
             selected={selected}
             install={install}
             disabled={!editable || pending || noManifest}
+            checking={kind === 'checking'}
+            error={noManifest && game?.kind === 'error' ? errorCopy(game.error).title : undefined}
             onChange={onVersion}
           />
         )}
@@ -154,11 +160,14 @@ export function PlayBar({
           disabled={
             pending ||
             ('disabled' in action && action.disabled) ||
-            (action.variant === 'primary' && editable && !noManifest && (accountBlocked || noVersions))
+            blockedByAccount ||
+            (action.variant === 'primary' && editable && !noManifest && noVersions)
           }
           onClick={onPrimary}
           aria-label={actionLabel}
-          title={actionLabel}
+          title={
+            blockedByAccount && blockedReason ? `${actionLabel}. ${blockedReason}` : actionLabel
+          }
         >
           <Icon
             size={18}

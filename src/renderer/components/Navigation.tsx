@@ -15,10 +15,12 @@ export type Destination = keyof typeof destinations
 export function Navigation({
   selected,
   waking,
+  settingsShortcut,
   onNavigate,
 }: {
   selected: Destination | undefined
   waking: boolean
+  settingsShortcut?: string | undefined
   onNavigate(destination: Destination): void
 }) {
   return (
@@ -30,6 +32,7 @@ export function Navigation({
             key={destination}
             id={`nav-${destination}`}
             label={t(label)}
+            shortcut={destination === 'settings' ? settingsShortcut : undefined}
             aria-current={selected === destination ? 'page' : undefined}
             disabled={destination === 'settings' && waking}
             onClick={() => onNavigate(destination)}

@@ -81,7 +81,7 @@ async function uiCheck(dir: string): Promise<void> {
   if (!w) return
   await w.webContents.executeJavaScript("document.querySelector('.profile-trigger')?.click()")
   await sleep(200)
-  await w.webContents.executeJavaScript("document.querySelector('.anchored-popover .workspace-option:last-child:is(button)')?.click()")
+  await w.webContents.executeJavaScript("document.querySelector('[data-action=edit-nickname]')?.click()")
   await sleep(200)
   const measure = (): Promise<string> =>
     w.webContents.executeJavaScript(`JSON.stringify((() => {

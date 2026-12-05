@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { Folder, SquareTerminal } from 'lucide-react'
 import { publicError } from '@shared/errors'
@@ -13,6 +13,7 @@ import type { Settings, SettingsPatch } from '@shared/settings'
 import { DEFAULT_VERSION } from '@shared/versions'
 import type { VersionList } from '@shared/versions'
 import { invoke } from '../bridge'
+import { AccountNotice, accountBlockReason } from '../components/AccountNotice'
 import { ErrorBanner } from '../components/ErrorBanner'
 import { Hero } from '../components/Hero'
 import { OfflineBanner } from '../components/OfflineBanner'
@@ -40,6 +41,8 @@ interface PlayScreenProps {
   updateSettings(patch: SettingsPatch): Promise<IpcResult<Settings>>
   refreshVersions(): void
   onSettings(): void
+  /** Shows ⌘ shortcuts on macOS and Ctrl elsewhere. */
+  mac?: boolean
   /** `serverId`: the nickname was asked for by "Играть на сервере"; the dialog then joins that server. */
   onNeedNickname(draft: string, serverId?: string): void
   onOpenLogs(): void
@@ -81,6 +84,7 @@ export default function PlayScreen({
   updateSettings,
   refreshVersions,
   onSettings,
+  mac = false,
   onNeedNickname,
   onOpenLogs,
   onEditNickname,
@@ -120,10 +124,10 @@ export default function PlayScreen({
   const cached = versions?.source === 'cache'
   const canCheck = game?.kind === 'idle' || lifecycleError?.code === 'MANIFEST_UNAVAILABLE'
   const waking = servers?.join?.kind === 'waking'
-  const accountBlocked = Boolean(
-    activeAccount &&
-    ((activeAccount.needsLogin && !activeAccount.offlineFallback) || activeAccount.nickname === null),
-  )
+  const blockReason = accountBlockReason(activeAccount)
+  const accountBlocked = Boolean(blockReason)
+  const noticeId = useId()
+  const modifier = mac ? '⌘' : 'Ctrl+'
   const namesAccountId = activeAccount?.needsLogin ? undefined : activeAccount?.id
   const playerNames = usePlayerNames(bridge, servers, namesAccountId)
 
@@ -224,6 +228,7 @@ export default function PlayScreen({
         <Navigation
           selected={showLog ? undefined : destination}
           waking={waking}
+          settingsShortcut={`${modifier},`}
           onNavigate={(next) => onNavigate?.(next)}
         />
         <main className="workspace-stage" key={showLog ? 'log' : destination}>
@@ -265,6 +270,15 @@ export default function PlayScreen({
           />
         )}
       </div>
+      {activeAccount && accountBlocked && (
+        <AccountNotice
+          id={noticeId}
+          bridge={bridge}
+          account={activeAccount}
+          disabled={launchLocked}
+          perform={(action) => perform(action)}
+        />
+      )}
       {error ? (
         <ErrorBanner
           key={error.code}
@@ -304,6 +318,7 @@ export default function PlayScreen({
         selected={selected}
         pending={(pending || waking) && state?.kind !== 'installing' && state?.kind !== 'running'}
         accountBlocked={accountBlocked}
+        blockedReason={blockReason}
         noVersions={noVersions}
         waking={waking}
         profile={
@@ -325,6 +340,7 @@ export default function PlayScreen({
             <IconButton
               ref={logsButton}
               label={t('logs.title')}
+              shortcut={`${modifier}L`}
               aria-pressed={showLog}
               onClick={onToggleLogs}
             >

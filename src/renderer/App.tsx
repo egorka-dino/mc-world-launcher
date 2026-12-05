@@ -122,6 +122,7 @@ function Launcher({
         updateSettings={updateSettings}
         refreshVersions={refreshVersions}
         onSettings={openSettings}
+        mac={mac}
         onNeedNickname={(draft, serverId) => setNickname({ draft, play: true, serverId })}
         servers={servers}
         refreshServers={() => void refreshServers()}
