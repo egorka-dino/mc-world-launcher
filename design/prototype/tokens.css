@@ -1,0 +1,75 @@
+/* Generated from ../tokens.json. */
+:root {
+  --color-bg: #191b1f;
+  --color-workspace: #1c2025;
+  --color-panel: #202329;
+  --color-surface: #292e35;
+  --color-hover: #363c44;
+  --color-border: #3b4149;
+  --color-control-border: #697482;
+  --color-text: #eef0f3;
+  --color-secondary: #a5adb8;
+  --color-disabled: #737d89;
+  --color-primary: #83c65a;
+  --color-primary-hover: #9bd575;
+  --color-primary-ink: #14200f;
+  --color-selected: #2d4028;
+  --color-selected-ink: #a6db86;
+  --color-warning: #e6bf77;
+  --color-danger: #ff9696;
+  --color-focus: #9ac3ff;
+  --color-info: #9ac3ff;
+  --color-log: #131619;
+  --font-ui: Jost, system-ui, sans-serif;
+  --font-brand: "Press Start 2P", monospace;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-caption: 12px;
+  --font-body: 14px;
+  --font-section: 18px;
+  --font-title: 27px;
+  --font-brand-size: 11px;
+  --font-line: 1.4;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --radius-control: 7px;
+  --radius-panel: 11px;
+  --radius-avatar: 6px;
+  --radius-pill: 999px;
+  --size-top: 46px;
+  --size-bottom: 70px;
+  --size-rail: 60px;
+  --size-servers: 304px;
+  --size-control: 40px;
+  --size-icon: 18px;
+  --size-play: 124px;
+  --size-avatar: 34px;
+  --size-overlay: 310px;
+  --size-focus: 2px;
+  --shadow-overlay: 0 16px 48px #0009;
+  --shadow-dialog: 0 24px 80px #000b;
+  --motion-fast: 120ms;
+  --motion-spin: 900ms;
+  --window-full: 1280px;
+  --window-compact: 960px;
+  --window-minimum: 800px;
+  --window-minimum-height: 550px;
+  --window-preview: 680px;
+}
+@font-face { font-family: "Jost"; font-style: normal; font-weight: 400; font-display: swap; src: url("../assets/fonts/jost-cyrillic-400-normal.woff2") format("woff2"); unicode-range: U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: "Jost"; font-style: normal; font-weight: 400; font-display: swap; src: url("../assets/fonts/jost-latin-400-normal.woff2") format("woff2"); unicode-range: U+0000-024F,U+2000-206F,U+2190-21FF; }
+@font-face { font-family: "Jost"; font-style: normal; font-weight: 500; font-display: swap; src: url("../assets/fonts/jost-cyrillic-500-normal.woff2") format("woff2"); unicode-range: U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: "Jost"; font-style: normal; font-weight: 500; font-display: swap; src: url("../assets/fonts/jost-latin-500-normal.woff2") format("woff2"); unicode-range: U+0000-024F,U+2000-206F,U+2190-21FF; }
+@font-face { font-family: "Jost"; font-style: normal; font-weight: 600; font-display: swap; src: url("../assets/fonts/jost-cyrillic-600-normal.woff2") format("woff2"); unicode-range: U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: "Jost"; font-style: normal; font-weight: 600; font-display: swap; src: url("../assets/fonts/jost-latin-600-normal.woff2") format("woff2"); unicode-range: U+0000-024F,U+2000-206F,U+2190-21FF; }
+@font-face { font-family: "Jost"; font-style: normal; font-weight: 700; font-display: swap; src: url("../assets/fonts/jost-cyrillic-700-normal.woff2") format("woff2"); unicode-range: U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: "Jost"; font-style: normal; font-weight: 700; font-display: swap; src: url("../assets/fonts/jost-latin-700-normal.woff2") format("woff2"); unicode-range: U+0000-024F,U+2000-206F,U+2190-21FF; }
+@font-face { font-family: "Press Start 2P"; font-style: normal; font-weight: 400; font-display: swap; src: url("../assets/fonts/press-start-2p-cyrillic-400-normal.woff2") format("woff2"); unicode-range: U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: "Press Start 2P"; font-style: normal; font-weight: 400; font-display: swap; src: url("../assets/fonts/press-start-2p-latin-400-normal.woff2") format("woff2"); unicode-range: U+0000-024F,U+2000-206F,U+2190-21FF; }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("../assets/fonts/jetbrains-mono-cyrillic-500-normal.woff2") format("woff2"); unicode-range: U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("../assets/fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2"); unicode-range: U+0000-024F,U+2000-206F,U+2190-21FF; }
