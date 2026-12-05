@@ -131,7 +131,10 @@ export function PlayBar({
         : actionLabel
 
   return (
-    <footer className="play-bar" aria-busy={kind === 'checking'}>
+    <footer
+      className={kind === 'installing' ? 'play-bar play-bar-installing' : 'play-bar'}
+      aria-busy={kind === 'checking'}
+    >
       {profile}
       <div className="launch-controls">
         {activity ? (

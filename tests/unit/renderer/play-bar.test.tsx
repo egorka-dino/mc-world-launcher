@@ -89,7 +89,11 @@ it('announces progress at 25 percent steps and keeps the full progress value ava
     />,
   )
   expect(screen.getByText('Скачиваем игру, 25 процентов')).toBeTruthy()
-  expect(screen.getByRole<HTMLProgressElement>('progressbar').value).toBe(47)
+  const progress = screen.getByRole<HTMLProgressElement>('progressbar')
+  expect(progress.value).toBe(47)
+  expect(progress.closest('footer')?.classList.contains('play-bar-installing')).toBe(true)
+  expect(screen.getByTitle('Скачиваем игру · библиотеки').classList.contains('truncate')).toBe(true)
+  expect(screen.getByTitle(/МБ · 7 из 10 файлов/).classList.contains('truncate')).toBe(true)
 })
 
 function playScreen(over: Record<string, unknown>) {

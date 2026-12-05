@@ -398,6 +398,17 @@ pre {
   padding-inline: 16px;
   border-top: 1px solid var(--color-border);
 }
+.play-bar-installing {
+  grid-template-columns: clamp(208px, 20vw, 224px) minmax(0, 1fr) auto;
+}
+.play-bar-installing .launch-activity {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+.play-bar-installing .ui-button-play {
+  flex: none;
+}
 .launch-controls,
 .bottom-tools {
   display: flex;

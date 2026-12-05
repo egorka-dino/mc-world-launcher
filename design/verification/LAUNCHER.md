@@ -20,6 +20,15 @@
 | Состояние игры | [Установка](launcher-comparisons/31-game-loading.jpg), [Игра запущена](launcher-comparisons/32-game-running.jpg), [Ошибка игры](launcher-comparisons/46-game-error.jpg) |
 | Окно 800 × 550 | [Главная](launcher-comparisons/48-home-800.jpg), [Игроки](launcher-comparisons/49-players-800.jpg), [Профиль](launcher-comparisons/50-profile-800.jpg), [Гардероб](launcher-comparisons/51-wardrobe-800.jpg), [Журнал](launcher-comparisons/52-log-800.jpg), [Прокрутка длинного списка](launcher-comparisons/54-players-scroll-800.jpg) |
 
+## Нижняя панель установки
+
+На каждом снимке сверху прежняя панель, снизу новая. Оба варианта сняты в Electron на macOS с временными профилями и одним событием IPC на 99 %.
+
+- [1280 × 760](launcher-comparisons/progress-1280-before-after.png). Дорожка выросла с 270 до 784 px.
+- [800 × 550](launcher-comparisons/progress-800-before-after.png). Дорожка выросла со 184 до 332 px, высота панели вернулась к 70 px.
+
+Две строки "Скачиваем игру · звуки и текстуры" и "589 из 593 МБ · 5 231 из 5 232 файлов" помещаются на обоих размерах. Длинные значения обрезаются многоточием, полный текст доступен при наведении. Процент выровнен с правым краем дорожки. В обоих размерах отдельно проверен реальный запуск загрузки Java и отмена клавишей Enter.
+
 ## Что проверено
 
 - Лаунчер запущен с временным `userData` и игровой папкой внутри него. Путь проверен через Electron main process. Отдельный проход главной использовал живой список MC World.
