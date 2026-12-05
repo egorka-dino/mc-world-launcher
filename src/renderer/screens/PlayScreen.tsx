@@ -27,6 +27,7 @@ import { Navigation } from '../components/Navigation'
 import type { Destination } from '../components/Navigation'
 import { UpdateBanner, updateBannerState } from '../components/UpdateBanner'
 import { usePlayerNames } from '../hooks/useLauncher'
+import { useAccountHead } from '../hooks/useAccountHead'
 import { t } from '../i18n/t'
 
 interface PlayScreenProps {
@@ -101,6 +102,7 @@ export default function PlayScreen({
   refreshServers,
 }: PlayScreenProps) {
   const activeAccount = session?.accounts?.find((account) => account.id === session.activeAccountId)
+  const accountHead = useAccountHead(activeAccount)
   const draft = session?.nickname ?? ''
   const valid = usernameSchema.safeParse(draft).success
   const [localError, setLocalError] = useState<PublicError>()
@@ -239,7 +241,7 @@ export default function PlayScreen({
           ) : destination === 'settings' ? (
             settingsScreen
           ) : destination === 'wardrobe' ? (
-            <WardrobeScreen session={session} selected={selected} />
+            <WardrobeScreen session={session} selected={selected} accountHead={accountHead} />
           ) : destination === 'catalog' ? (
             <CatalogScreen />
           ) : (
@@ -325,6 +327,7 @@ export default function PlayScreen({
           <PlayerPicker
             bridge={bridge}
             session={session}
+            accountHead={accountHead}
             disabled={launchLocked}
             onEdit={() => onEditNickname?.()}
           />

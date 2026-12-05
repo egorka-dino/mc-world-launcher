@@ -5,7 +5,7 @@ import type { SessionSummary, WorldAccount } from '@shared/session'
 import logo from '../assets/logo.png'
 import { invoke } from '../bridge'
 import { McWorldSignInDialog } from './McWorldSignInDialog'
-import { DefaultHead, PlayerHead } from './PlayerHead'
+import { DefaultHead, HeadImage, PlayerHead } from './PlayerHead'
 import { errorCopy, t } from '../i18n/t'
 import { Button, IconButton } from './ui/Button'
 import { AnchoredPopover } from './ui/AnchoredPopover'
@@ -24,11 +24,13 @@ export function hasMcWorldSession(session: SessionSummary | undefined): boolean 
 export function PlayerPicker({
   bridge,
   session,
+  accountHead = null,
   disabled,
   onEdit,
 }: {
   bridge: LauncherBridge
   session: SessionSummary | undefined
+  accountHead?: string | null
   disabled: boolean
   onEdit(): void
 }) {
@@ -79,7 +81,7 @@ export function PlayerPicker({
           }
         }}
       >
-        {active ? <PlayerHead nickname={active.nickname} size={34} /> : <DefaultHead size={34} />}
+        <HeadImage src={accountHead} size={34} />
         <span className="bottom-label">
           <strong>{nickname}</strong>
           <small>
@@ -132,7 +134,9 @@ export function PlayerPicker({
                   disabled={Boolean(busy) || disabled}
                   onClick={() => void run(() => bridge.session.selectAccount(account.id), 'change')}
                 >
-                  <PlayerHead nickname={account.nickname} size={30} />
+                  {account.id === active?.id
+                    ? <HeadImage src={accountHead} size={30} />
+                    : <PlayerHead nickname={account.nickname} size={30} />}
                   <span className="bottom-label flex-1">
                     <strong>{account.nickname ?? account.displayName}</strong>
                     <small className={account.needsLogin || account.nickname === null ? 'text-accent-2!' : undefined}>

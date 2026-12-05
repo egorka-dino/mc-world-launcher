@@ -1,15 +1,17 @@
 import { Shirt } from 'lucide-react'
 import type { SessionSummary } from '@shared/session'
 import { skinsSupported } from '@shared/skins'
-import { DefaultHead, PlayerHead } from '../components/PlayerHead'
+import { HeadImage } from '../components/PlayerHead'
 import { t } from '../i18n/t'
 
 export function WardrobeScreen({
   session,
   selected,
+  accountHead,
 }: {
   session: SessionSummary | undefined
   selected: string
+  accountHead: string | null
 }) {
   const account = session?.accounts?.find((item) => item.id === session.activeAccountId)
   return (
@@ -18,11 +20,11 @@ export function WardrobeScreen({
       <div className="wardrobe-grid">
         <section className="workspace-panel wardrobe-preview" aria-label={t('wardrobe.avatar')}>
           <div className="flex items-center gap-2 min-w-0">
-            {account ? <PlayerHead nickname={account.nickname} size={28} /> : <DefaultHead size={28} />}
+            <HeadImage src={accountHead} size={28} />
             <strong className="truncate">{session?.nickname ?? t('profile.local')}</strong>
           </div>
           <div className="wardrobe-head">
-            {account ? <PlayerHead nickname={account.nickname} size={112} /> : <DefaultHead size={112} />}
+            <HeadImage src={accountHead} size={112} />
           </div>
         </section>
         <section className="wardrobe-details" aria-label={t('wardrobe.skins')}>

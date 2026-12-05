@@ -156,6 +156,7 @@ it('explains why Play is unavailable for an account without a nickname and offer
 })
 
 it('asks to sign in again from the notice when the session expired', async () => {
+  const fetch = vi.spyOn(window, 'fetch').mockResolvedValue(new Response(null, { status: 404 }))
   const { bridge } = createFakeBridge()
   const signIn = vi.spyOn(bridge.session, 'signIn')
   const active = { id: 'alex', displayName: 'Алекс', nickname: 'Alex', avatarUrl: null, needsLogin: true }
@@ -163,6 +164,7 @@ it('asks to sign in again from the notice when the session expired', async () =>
   const notice = screen.getByRole('region', { name: /Войди снова/ })
   await userEvent.click(within(notice).getByRole('button', { name: 'Войти снова' }))
   expect(signIn).toHaveBeenCalledExactlyOnceWith('alex')
+  fetch.mockRestore()
 })
 
 it('explains the offline profile only in the local option tooltip, not inline', async () => {

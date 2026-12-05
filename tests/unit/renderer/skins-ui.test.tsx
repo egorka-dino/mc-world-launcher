@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { WorldAccount } from '@shared/session'
+import type { SessionSummary, WorldAccount } from '@shared/session'
+import { App } from '@renderer/App'
 import { PlayBar } from '@renderer/components/PlayBar'
 import { PlayerHead } from '@renderer/components/PlayerHead'
 import { PlayerPicker } from '@renderer/components/PlayerPicker'
@@ -14,10 +15,18 @@ beforeAll(() => {
     close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
   })
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 const heads = (root: ParentNode = document) => [...root.querySelectorAll('img')].map((i) => i.getAttribute('src'))
 const account = (over: Partial<WorldAccount> = {}): WorldAccount => ({ id: 'a1', displayName: 'Алекс', nickname: 'Alex_99', avatarUrl: null, needsLogin: false, ...over })
+const red = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+const blue = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC'
+const imageUrl = (png: string) => `data:image/png;base64,${png}`
+const headEndpoint = 'https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64'
 
 describe('PlayerHead', () => {
   it('shows the head from the site for a nickname', () => {
@@ -50,12 +59,6 @@ describe('PlayerHead', () => {
 describe('heads next to the nickname', () => {
   const { bridge } = createFakeBridge()
 
-  it('signed in: the account\'s head', () => {
-    const { container } = render(<PlayerPicker bridge={bridge} disabled={false} onEdit={vi.fn()}
-      session={{ nickname: 'Alex_99', uuid: null, activeAccountId: 'a1', accounts: [account()] }} />)
-    expect(heads(container)).toEqual(['https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64'])
-  })
-
   it('nickname only: the default head, the site is not asked', () => {
     const { container } = render(<PlayerPicker bridge={bridge} disabled={false} onEdit={vi.fn()}
       session={{ nickname: 'Steve', uuid: null }} />)
@@ -76,13 +79,70 @@ describe('heads next to the nickname', () => {
 describe('«Кто играет» picker', () => {
   it('shows each account\'s head and the default head for playing with just a nickname', async () => {
     const { bridge } = createFakeBridge()
-    const session = { nickname: 'Alex_99', uuid: null, activeAccountId: 'a1', accounts: [account(), account({ id: 'a2', displayName: 'Саша', nickname: null })] }
-    render(<PlayerPicker bridge={bridge} session={session} disabled={false} onEdit={vi.fn()} />)
+    const accountsList = [account(), account({ id: 'a2', nickname: 'RedstoneCat' }), account({ id: 'a3', nickname: null })]
+    const session = { nickname: 'Alex_99', uuid: null, activeAccountId: 'a1', accounts: accountsList }
+    render(<PlayerPicker bridge={bridge} session={session} accountHead={imageUrl(red)} disabled={false} onEdit={vi.fn()} />)
     await userEvent.click(screen.getByRole('button', { name: /Кто играет/ }))
     const accounts = within(screen.getByRole('dialog')).getByRole('list')
-    expect(heads(accounts)).toEqual(['https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64'])
+    expect(heads(accounts)).toEqual([imageUrl(red), 'https://mc-world.egorka.fun/api/skins/head/RedstoneCat.png?size=64'])
     expect(accounts.querySelectorAll('[data-testid="default-head"]')).toHaveLength(2) // no nickname yet + nickname only
   })
+})
+
+it('refreshes the same head URL in the picker and wardrobe after sign-in and on focus', async () => {
+  const { bridge } = createFakeBridge()
+  const signedIn = (id: string): SessionSummary =>
+    ({ nickname: 'Alex_99', uuid: null, activeAccountId: id, accounts: [account({ id })] })
+  const offline: SessionSummary = { nickname: 'Steve', uuid: null, activeAccountId: null, accounts: [] }
+  vi.spyOn(bridge.session, 'get').mockResolvedValue({ ok: true, value: signedIn('a1') })
+  let pushSession!: (session: SessionSummary) => void
+  vi.spyOn(bridge.on, 'sessionChanged').mockImplementation((receive) => {
+    pushSession = receive
+    return () => undefined
+  })
+  vi.spyOn(bridge.session, 'signOut').mockImplementation(async () => {
+    pushSession(offline)
+    return { ok: true, value: undefined }
+  })
+  vi.spyOn(bridge.session, 'signIn').mockImplementation(async () => {
+    pushSession(signedIn('a2'))
+    return { ok: true, value: undefined }
+  })
+  let currentPng = red
+  const fetchHead = vi.fn(async () => ({
+    ok: true,
+    headers: new Headers({ 'Content-Type': 'image/png' }),
+    blob: async () => new Blob([Uint8Array.from(atob(currentPng), (byte) => byte.charCodeAt(0))], { type: 'image/png' }),
+  }))
+  vi.stubGlobal('launcher', bridge)
+  vi.stubGlobal('fetch', fetchHead)
+
+  const ui = userEvent.setup()
+  render(<App />)
+  await ui.click(await screen.findByRole('button', { name: 'Гардероб' }))
+  const preview = screen.getByRole('region', { name: 'Аватар игрока' })
+  const picker = () => screen.getByRole('button', { name: /Кто играет: Alex_99/ })
+  const expectHead = async (png: string) => waitFor(() => {
+    expect(heads(preview)).toEqual([imageUrl(png), imageUrl(png)])
+    expect(heads(picker())).toEqual([imageUrl(png)])
+  })
+  await expectHead(red)
+  expect(fetchHead).toHaveBeenCalledTimes(1)
+
+  await ui.click(picker())
+  await ui.click(screen.getByRole('button', { name: 'Выйти' }))
+  expect(heads(preview)).toEqual([])
+  currentPng = blue
+  await ui.click(screen.getByRole('button', { name: 'Войти через MC World' }))
+  await ui.click(screen.getByRole('button', { name: 'Продолжить' }))
+  await expectHead(blue)
+
+  currentPng = red
+  fireEvent.focus(window)
+  await expectHead(red)
+  expect(fetchHead.mock.calls).toEqual(Array.from({ length: 3 }, () =>
+    [headEndpoint, expect.objectContaining({ cache: 'no-store', credentials: 'omit' })],
+  ))
 })
 
 describe('versions without skins', () => {
