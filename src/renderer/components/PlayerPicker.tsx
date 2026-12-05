@@ -2,9 +2,9 @@ import { useId, useRef, useState } from 'react'
 import { Check, ChevronUp, Pencil, X } from 'lucide-react'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { SessionSummary, WorldAccount } from '@shared/session'
-import googleIcon from '../../../design/assets/google.svg'
+import logo from '../assets/logo.png'
 import { invoke } from '../bridge'
-import { GoogleSignInDialog } from './GoogleSignInDialog'
+import { McWorldSignInDialog } from './McWorldSignInDialog'
 import { DefaultHead, PlayerHead } from './PlayerHead'
 import { errorCopy, t } from '../i18n/t'
 import { Button, IconButton } from './ui/Button'
@@ -14,6 +14,11 @@ function accountStatus(account: WorldAccount) {
   if (account.needsLogin) return t('accounts.needsLogin')
   if (account.nickname === null) return t('accounts.noNickname')
   return account.displayName
+}
+
+/** A saved account still holds a session (a network hiccup keeps it usable offline); only signing out or expiry ends it. */
+export function hasMcWorldSession(session: SessionSummary | undefined): boolean {
+  return session?.accounts?.some((account) => !account.needsLogin || account.offlineFallback === true) ?? false
 }
 
 export function PlayerPicker({
@@ -97,6 +102,7 @@ export function PlayerPicker({
                 <button
                   type="button"
                   className="workspace-option"
+                  title={t('session.offlineHint')}
                   disabled={Boolean(busy) || disabled}
                   onClick={() => void run(() => bridge.session.selectAccount(null), 'change')}
                 >
@@ -107,7 +113,7 @@ export function PlayerPicker({
                   </span>
                 </button>
               ) : (
-                <div className="workspace-option selected">
+                <div className="workspace-option selected" title={t('session.offlineHint')}>
                   <DefaultHead size={30} />
                   <span className="bottom-label flex-1">
                     <strong>{nickname}</strong>
@@ -116,7 +122,6 @@ export function PlayerPicker({
                   <Check size={18} aria-hidden />
                 </div>
               )}
-              <p className="local-hint">{t('session.offlineHint')}</p>
             </li>
             {session?.accounts?.map((account) => (
               <li key={account.id}>
@@ -190,7 +195,7 @@ export function PlayerPicker({
               </Button>
             </div>
           )}
-          {busy !== 'login' && (
+          {busy !== 'login' && !hasMcWorldSession(session) && (
             <button
               type="button"
               className="workspace-option"
@@ -201,7 +206,7 @@ export function PlayerPicker({
                 setAddingAccount(true)
               }}
             >
-              <img src={googleIcon} alt="" width={18} height={18} />
+              <img src={logo} alt="" width={18} height={18} />
               {t('accounts.add')}
             </button>
           )}
@@ -214,7 +219,7 @@ export function PlayerPicker({
         </AnchoredPopover>
       )}
       {addingAccount && (
-        <GoogleSignInDialog bridge={bridge} disabled={disabled} onDismiss={() => setAddingAccount(false)} />
+        <McWorldSignInDialog bridge={bridge} disabled={disabled} onDismiss={() => setAddingAccount(false)} />
       )}
     </div>
   )

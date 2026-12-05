@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { publicError } from '@shared/errors'
 import type { IpcResult } from '@shared/ipc'
+import type { SessionSummary, WorldAccount } from '@shared/session'
 import { PlayerPicker } from '@renderer/components/PlayerPicker'
 import { createFakeBridge } from '@renderer/dev/fakeBridge'
 
@@ -24,21 +25,19 @@ beforeAll(() => {
 })
 afterEach(cleanup)
 
-async function open() {
+function picker(session: SessionSummary = { nickname: 'Alex', uuid: 'local', accounts: [] }) {
   const { bridge } = createFakeBridge()
-  render(
-    <PlayerPicker
-      bridge={bridge}
-      disabled={false}
-      session={{ nickname: 'Alex', uuid: 'local', accounts: [] }}
-      onEdit={vi.fn()}
-    />,
-  )
+  render(<PlayerPicker bridge={bridge} disabled={false} session={session} onEdit={vi.fn()} />)
+  return bridge
+}
+
+async function open() {
+  const bridge = picker()
   const user = userEvent.setup()
   const opener = screen.getByRole('button', { name: 'Кто играет: Alex' })
   await user.click(opener)
-  await user.click(screen.getByRole('button', { name: 'Войти через Google' }))
-  const dialog = within(screen.getByRole('dialog', { name: 'Вход через Google' }))
+  await user.click(screen.getByRole('button', { name: 'Войти через MC World' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Вход в аккаунт MC World' }))
   return { bridge, dialog, opener, user }
 }
 
@@ -84,4 +83,40 @@ it('shows existing errors and allows retry without leaving the dialog', async ()
   expect(signIn.mock.calls).toEqual([[null], [null]])
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(document.activeElement).toBe(opener)
+})
+
+const account = (over: Partial<WorldAccount> = {}): WorldAccount => ({
+  id: 'alex', displayName: 'Алекс', nickname: 'Alex_99', avatarUrl: null, needsLogin: false, ...over,
+})
+
+async function menu(session: SessionSummary) {
+  picker(session)
+  await userEvent.click(screen.getByRole('button', { name: /Кто играет/ }))
+  return within(screen.getByRole('dialog', { name: 'Кто играет' }))
+}
+
+it('names MC World on the sign-in button instead of Google', async () => {
+  const signIn = (await menu({ nickname: 'Alex', uuid: 'local', accounts: [] })).getByRole('button', { name: 'Войти через MC World' })
+  expect(signIn.textContent).not.toMatch(/google/i)
+})
+
+it.each([
+  ['the signed-in account is active', { activeAccountId: 'alex', accounts: [account()] }],
+  ['the player switched to a plain nickname', { activeAccountId: null, accounts: [account()] }],
+  ['the site is unreachable but the session is kept', { activeAccountId: 'alex', accounts: [account({ needsLogin: true, offlineFallback: true })] }],
+])('hides «Войти через MC World» while signed in: %s', async (_, over) => {
+  const ui = await menu({ nickname: 'Alex_99', uuid: 'u', ...over })
+  expect(ui.queryByRole('button', { name: 'Войти через MC World' })).toBeNull()
+})
+
+it('shows «Войти через MC World» again once the session has expired', async () => {
+  const ui = await menu({ nickname: 'Alex_99', uuid: 'u', activeAccountId: null, accounts: [account({ needsLogin: true })] })
+  expect(ui.getByRole('button', { name: 'Войти через MC World' })).toBeTruthy()
+})
+
+it('explains the browser step only as a tooltip on «Продолжить»', async () => {
+  const { dialog } = await open()
+  const intro = 'Сайт MC World откроется в браузере. Войди там, и аккаунт появится в лаунчере.'
+  expect(dialog.queryByText(intro)).toBeNull()
+  expect(dialog.getByRole('button', { name: 'Продолжить' }).title).toBe(intro)
 })

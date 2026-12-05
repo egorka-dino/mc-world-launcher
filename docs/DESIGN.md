@@ -308,10 +308,10 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 ```
 
 - Sections are separated by 1 px `border` lines, not cards (Playbook anti-pattern: card per section).
-- **Memory slider:** min 1 ГБ, max = `floor(totalMemoryMb * 0.75 / 512) * 512` capped at 16 ГБ, step 0.5 ГБ; default `clamp(totalMemoryMb / 4, 2 ГБ, 4 ГБ)` rounded to 0.5 ГБ. Value label right of the slider. Arrow keys move one step; PageUp/PageDown 1 ГБ. Above 50 % of RAM the hint becomes `warn`: "Много памяти: компьютер может тормозить."
+- **Memory slider:** min 1 ГБ, max = `floor(totalMemoryMb * 0.75 / 512) * 512` capped at 16 ГБ, step 0.5 ГБ; default `clamp(totalMemoryMb / 4, 2 ГБ, 4 ГБ)` rounded to 0.5 ГБ. Value label right of the slider. Arrow keys move one step; PageUp/PageDown 1 ГБ. The RAM/recommendation line (`settings.memoryHint`) is the slider's tooltip; above 50 % of RAM a `warn` line appears under it: "Много памяти: компьютер может тормозить."
 - **Java:** radio group. Auto shows the resolved Java (or "Скачаем при первом запуске"). Custom: readonly path input + "Выбрать…" (native file dialog). After choosing, the path is validated; result inline: `ok` "Java 21 · arm64 подходит" or the error copy for `JAVA_*` codes, and the setting is **not** saved while invalid.
 - **Game directory:** readonly mono path, "Изменить…" (native folder dialog; rejects forbidden dirs with the `GAME_DIR_FORBIDDEN` message), "Открыть папку".
-- **Unverified versions:** switch; hint "Эти версии могут не запуститься."
+- **Unverified versions:** switch; tooltip "Эти версии могут не запуститься." (`settings.unverifiedHint`). The game folder explanation (`settings.gameDirHint`) is the tooltip of its label.
 - **Nickname:** current nickname (or "—") + "Изменить…" (ghost) that opens the nickname dialog (§5.4).
 - **Launcher version** from `app:info`.
 - Changes save immediately when valid; a toast "Сохранено" appears only for game dir and Java changes (slider saves silently on release).
@@ -373,6 +373,7 @@ Skins are chosen on the MC-World site; the launcher only shows them. No setting,
 - Enter on the focused primary button triggers it; no global Enter shortcut.
 - One `aria-live="polite"` region in the play bar announces state changes ("Скачиваем игру, 25 процентов", "Игра запущена"). Errors use `role="alert"`.
 - Every icon-only button has a Russian `aria-label` and a tooltip with the same text.
+- No inline explanatory hints or helper captions (v0.5.1, owner): screens show controls, labels, state, warnings and errors only. A useful explanation lives in the control's hover tooltip (`title`): `session.offlineHint`, `accounts.signInIntro`, `nick.intro`, `settings.memoryHint`, `settings.gameDirHint`, `settings.unverifiedHint`. The nickname rule `profile.error` shows only when the name is invalid.
 - Dialogs trap focus and return it to the opener.
 
 ## 6. Copy

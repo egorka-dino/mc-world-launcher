@@ -228,6 +228,8 @@ describe('saved MC World accounts', () => {
     expect(stored).not.toContain(Buffer.from('refresh-alex').toString('base64'))
     const restarted = f.service()
     expect(restarted.session.get()).toMatchObject({ nickname: 'Alex_99', activeAccountId: id })
+    // The launcher hides «Войти через MC World» while a restored account is still signed in.
+    expect(restarted.accounts.summaries()).toEqual([expect.objectContaining({ id, needsLogin: false })])
     f.request.mockResolvedValueOnce(json(grant('new'))).mockResolvedValueOnce(json(alex))
     await restarted.session.launchSession()
     expect(f.decrypt).toHaveBeenCalledOnce()

@@ -116,14 +116,14 @@ it('opens nickname entry on a single Enter press when there is no profile', asyn
   expect(onNeedNickname).toHaveBeenCalledExactlyOnceWith('')
 })
 
-it('offers nickname entry and Google sign-in on a fresh install and restores focus on Escape', async () => {
+it('offers nickname entry and MC World sign-in on a fresh install and restores focus on Escape', async () => {
   const onEditNickname = vi.fn()
   playScreen({ onEditNickname, session: { nickname: null, uuid: null, accounts: [] } })
   const trigger = screen.getByRole('button', { name: /Кто играет: Ввести ник/ })
   trigger.focus()
   await userEvent.keyboard('{Enter}')
   expect(screen.getByRole('dialog', { name: 'Кто играет' })).toBeTruthy()
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Войти через Google' }).disabled).toBe(false)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Войти через MC World' }).disabled).toBe(false)
   await userEvent.keyboard('{Escape}')
   expect(document.activeElement).toBe(trigger)
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -150,7 +150,7 @@ it('explains why Play is unavailable for an account without a nickname and offer
 
   await userEvent.click(screen.getByRole('button', { name: /Кто играет/ }))
   const menu = within(screen.getByRole('dialog', { name: 'Кто играет' }))
-  expect(menu.getByRole<HTMLButtonElement>('button', { name: 'Войти через Google' }).disabled).toBe(false)
+  expect(menu.queryByRole('button', { name: 'Войти через MC World' })).toBeNull()
   expect(menu.getByRole('button', { name: /Алекс\s*нет ника/ })).toBeTruthy()
   expect(menu.getByRole('button', { name: 'Выбрать ник на сайте' })).toBeTruthy()
 })
@@ -165,12 +165,13 @@ it('asks to sign in again from the notice when the session expired', async () =>
   expect(signIn).toHaveBeenCalledExactlyOnceWith('alex')
 })
 
-it('shows the offline profile explanation next to the local option', async () => {
+it('explains the offline profile only in the local option tooltip, not inline', async () => {
   playScreen({ session: { nickname: 'Steve', uuid: 'u', accounts: [] } })
   await userEvent.click(screen.getByRole('button', { name: /Кто играет/ }))
   const menu = within(screen.getByRole('dialog', { name: 'Кто играет' }))
   expect(menu.getByText('Без входа в аккаунт')).toBeTruthy()
-  expect(menu.getByText('Подходит для одиночной игры и серверов без проверки лицензии.')).toBeTruthy()
+  expect(menu.queryByText('Подходит для одиночной игры и серверов без проверки лицензии.')).toBeNull()
+  expect(menu.getByTitle('Подходит для одиночной игры и серверов без проверки лицензии.')).toBeTruthy()
 })
 
 it('shows keyboard shortcuts in the journal and settings tooltips', () => {

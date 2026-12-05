@@ -33,9 +33,7 @@ export function MemorySetting({
   const saveSequence = useRef(0)
   const value = clampMemory(draft ?? memory, limits)
   const high = value > limits.warnAboveMb
-  const hint = high
-    ? t('settings.memoryHigh')
-    : t('settings.memoryHint', { total: gb(total), rec: gb(limits.recommendedMb) })
+  const hint = t('settings.memoryHint', { total: gb(total), rec: gb(limits.recommendedMb) })
   const fill =
     limits.maxMb === limits.minMb ? 0 : ((value - limits.minMb) / (limits.maxMb - limits.minMb)) * 100
 
@@ -59,7 +57,8 @@ export function MemorySetting({
           max={limits.maxMb}
           step={limits.stepMb}
           value={value}
-          aria-describedby={`${id}-hint`}
+          aria-describedby={high ? `${id}-warning` : undefined}
+          title={hint}
           aria-valuetext={t('settings.gb', { value: gb(value) })}
           disabled={disabled}
           style={{
@@ -102,9 +101,11 @@ export function MemorySetting({
           {t('settings.gb', { value: gb(value) })}
         </output>
       </div>
-      <p id={`${id}-hint`} className={`text-[13px] ${high ? 'text-accent-2' : 'text-text-soft'}`}>
-        {hint}
-      </p>
+      {high && (
+        <p id={`${id}-warning`} className="text-[13px] text-accent-2">
+          {t('settings.memoryHigh')}
+        </p>
+      )}
     </section>
   )
 }
