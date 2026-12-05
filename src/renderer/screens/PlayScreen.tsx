@@ -15,8 +15,12 @@ import { ErrorBanner } from '../components/ErrorBanner'
 import { Hero } from '../components/Hero'
 import { OfflineBanner } from '../components/OfflineBanner'
 import { PlayBar } from '../components/PlayBar'
+import { PlayerPicker } from '../components/PlayerPicker'
 import { ServersPanel } from '../components/ServersPanel'
+import { Button } from '../components/ui/Button'
 import { UpdateBanner, updateBannerState } from '../components/UpdateBanner'
+import { usePlayerNames } from '../hooks/useLauncher'
+import { t } from '../i18n/t'
 
 interface PlayScreenProps {
   bridge: LauncherBridge
@@ -74,11 +78,12 @@ export default function PlayScreen({
   servers,
   refreshServers,
 }: PlayScreenProps) {
+  const activeAccount = session?.accounts?.find((account) => account.id === session.activeAccountId)
   const savedName = session?.nickname ?? ''
   const [edit, setEdit] = useState({ from: savedName, value: savedName, touched: false })
-  const draft = edit.from === savedName ? edit.value : savedName
+  const draft = !activeAccount && edit.from === savedName ? edit.value : savedName
   const valid = usernameSchema.safeParse(draft).success
-  const invalid = edit.from === savedName && edit.touched && !valid
+  const invalid = !activeAccount && edit.from === savedName && edit.touched && !valid
   const [localError, setLocalError] = useState<PublicError>()
   const [pending, setPending] = useState(false)
   const operation = useRef(false)
@@ -101,6 +106,8 @@ export default function PlayScreen({
   const cached = versions?.source === 'cache'
   const canCheck = game?.kind === 'idle' || lifecycleError?.code === 'MANIFEST_UNAVAILABLE'
   const waking = servers?.join?.kind === 'waking'
+  const accountBlocked = Boolean(activeAccount && ((activeAccount.needsLogin && !activeAccount.offlineFallback) || activeAccount.nickname === null))
+  const playerNames = usePlayerNames(bridge, servers, activeAccount?.needsLogin ? undefined : activeAccount?.id)
 
   useEffect(() => {
     function refreshOnFocus() {
@@ -119,7 +126,7 @@ export default function PlayScreen({
   }, [bridge, cached, canCheck, emptyManifest, refreshVersions])
 
   async function persistNickname() {
-    if (draft === savedName) return { ok: true as const, value: undefined }
+    if (activeAccount || draft === savedName) return { ok: true as const, value: undefined }
     if (saving.current?.name !== draft) {
       const previous = saving.current?.promise
       const promise = previous ? previous.then(() => saveNickname(draft)) : saveNickname(draft)
@@ -163,6 +170,7 @@ export default function PlayScreen({
       return perform(bridge.game.refresh)
     }
     if (state?.kind === 'error' && state.retry === 'install') return perform(bridge.game.retry)
+    if (accountBlocked) return
     if (!valid) {
       setEdit({ from: savedName, value: draft, touched: true })
       onNeedNickname(draft)
@@ -176,6 +184,7 @@ export default function PlayScreen({
   }
 
   function playServer(server: LauncherServer) {
+    if (accountBlocked) return
     if (!valid) {
       setEdit({ from: savedName, value: draft, touched: true })
       onNeedNickname(draft, server.id)
@@ -228,9 +237,10 @@ export default function PlayScreen({
       <Hero>
         <ServersPanel
           state={servers}
+          playerNames={playerNames}
           gameVersion={selected}
           versions={emptyManifest ? [] : (versions?.items.map((item) => item.id) ?? [])}
-          disabled={pending || !(state?.kind === 'idle' || state?.kind === 'error')}
+          disabled={accountBlocked || pending || !(state?.kind === 'idle' || state?.kind === 'error')}
           onRefresh={() => refreshServers?.()}
           onPlay={(server) => void playServer(server)}
           onVersion={changeVersion}
@@ -244,11 +254,30 @@ export default function PlayScreen({
         selected={selected}
         draft={draft}
         invalid={invalid}
+        activeAccount={activeAccount}
+        accountBlocked={accountBlocked}
+        picker={session?.accounts && (
+          <PlayerPicker bridge={bridge} session={session}
+            disabled={pending || waking || !(state?.kind === 'idle' || state?.kind === 'error')} />
+        )}
+        nicknameActions={activeAccount && !activeAccount.needsLogin && activeAccount.nickname === null && (
+          <div className="flex flex-wrap gap-x-2">
+            <Button variant="ghost" className="h-7! min-h-0! px-1! text-[13px]!" disabled={pending}
+              onClick={() => void perform(bridge.session.openProfile)}>
+              {t('accounts.chooseNickname')}
+            </Button>
+            <Button variant="ghost" className="h-7! min-h-0! px-1! text-[13px]!" disabled={pending}
+              onClick={() => void perform(bridge.session.recheck)}>
+              {t('accounts.recheck')}
+            </Button>
+          </div>
+        )}
         pending={(pending || waking) && state?.kind !== 'installing' && state?.kind !== 'running'}
         onDraft={(value) =>
           setEdit({ from: savedName, value, touched: edit.from === savedName && edit.touched })
         }
         onBlur={() => {
+          if (activeAccount) return
           setEdit({ from: savedName, value: draft, touched: true })
           if (valid) void persistNickname()
         }}

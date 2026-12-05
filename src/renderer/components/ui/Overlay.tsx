@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef } from 'react'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, RefObject } from 'react'
 import { clsx } from 'clsx'
 
 interface OverlayProps extends ComponentProps<'dialog'> {
   onDismiss(): void
+  initialFocus?: RefObject<HTMLElement | null>
 }
 
-export function Overlay({ className, onDismiss, ...props }: OverlayProps) {
+export function Overlay({ className, onDismiss, initialFocus, ...props }: OverlayProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const pressedBackdrop = useRef(false)
   useLayoutEffect(() => {
@@ -14,11 +15,12 @@ export function Overlay({ className, onDismiss, ...props }: OverlayProps) {
     if (!element) return
     const opener = document.activeElement
     element.showModal()
+    initialFocus?.current?.focus()
     return () => {
       element.close()
       if (opener instanceof HTMLElement) opener.focus()
     }
-  }, [])
+  }, [initialFocus])
 
   return (
     <dialog

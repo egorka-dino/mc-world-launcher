@@ -4,33 +4,50 @@ import type { LaunchSession, SessionSummary } from '@shared/session'
 import { usernameSchema } from '@shared/settings'
 import { offlineUuid } from '../offlineUuid'
 import type { ProfileService, SessionService } from './types'
+import type { McWorldAccounts } from './McWorldAccounts'
 
 /** Offline servers and single player do not validate the token. It is a fixed placeholder, not a secret, and is never stored. */
 export const OFFLINE_ACCESS_TOKEN = 'offline-placeholder-token'
 
-/** Offline-only session derived from the saved nickname (ARCHITECTURE §6.1). No network, no sign-in, no secrets. */
+/** Minecraft identity always follows the current nickname (ARCHITECTURE §6.1). */
 export class SessionServiceImpl implements SessionService {
   private readonly listeners = new Set<(s: SessionSummary) => void>()
 
-  constructor(private readonly profile: ProfileService) {}
+  constructor(private readonly profile: ProfileService, readonly accounts?: McWorldAccounts) {}
 
   get(): SessionSummary {
-    const name = this.profile.get().username
-    return usernameSchema.safeParse(name).success ? { nickname: name, uuid: offlineUuid(name) } : { nickname: null, uuid: null }
+    const accounts = this.accounts?.summaries()
+    const activeAccountId = this.accounts?.selected ?? null
+    const selected = accounts?.find(({ id }) => id === activeAccountId)
+    const name = selected ? selected.nickname : this.profile.get().username
+    const valid = usernameSchema.safeParse(name)
+    const nickname = valid.success ? valid.data : null
+    return {
+      nickname, uuid: nickname === null ? null : offlineUuid(nickname),
+      ...(accounts ? { accounts, activeAccountId } : {}),
+    }
   }
 
   setNickname(name: string): SessionSummary {
+    if (this.accounts?.selected) throw new LauncherError('ACCOUNT_NICKNAME_REQUIRED')
     if (!usernameSchema.safeParse(name).success) throw new LauncherError('NICKNAME_INVALID')
     this.profile.setUsername(name)
+    return this.publish()
+  }
+
+  async launchSession(): Promise<LaunchSession> {
+    const selected = this.accounts?.selected
+    const nickname = selected
+      ? (await this.accounts?.recheck(selected, true))?.profile.nickname
+      : this.get().nickname
+    if (!nickname) throw new LauncherError(selected ? 'ACCOUNT_NICKNAME_REQUIRED' : 'NICKNAME_REQUIRED')
+    return { name: nickname, uuid: offlineUuid(nickname), accessToken: OFFLINE_ACCESS_TOKEN, userType: 'legacy' }
+  }
+
+  publish(): SessionSummary {
     const session = this.get()
     for (const cb of [...this.listeners]) cb(session)
     return session
-  }
-
-  launchSession(): LaunchSession {
-    const { nickname, uuid } = this.get()
-    if (nickname === null || uuid === null) throw new LauncherError('NICKNAME_REQUIRED')
-    return { name: nickname, uuid, accessToken: OFFLINE_ACCESS_TOKEN, userType: 'legacy' }
   }
 
   onChange(cb: (session: SessionSummary) => void): Unsubscribe {

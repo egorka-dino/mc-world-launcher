@@ -118,7 +118,9 @@ export class GameControllerImpl implements GameController {
     if (!server) throw new LauncherError('INVALID_INPUT', { details: `unknown server ${serverId}` })
     if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
     const target = { host: server.address, port: server.port ?? DEFAULT_MINECRAFT_PORT }
-    if (!servers?.prepareJoin || this.d.session.get().nickname === null || this.fakeError) {
+    const session = this.d.session.get()
+    const needsLogin = session.accounts?.some((account) => account.id === session.activeAccountId && account.needsLogin && !account.offlineFallback)
+    if (!servers?.prepareJoin || session.nickname === null || needsLogin || this.fakeError) {
       this.play(target)
       return
     }
@@ -147,8 +149,11 @@ export class GameControllerImpl implements GameController {
       return
     }
     // Ask for the name before downloading a gigabyte: without a nickname there is nothing to play as.
-    if (this.d.session.get().nickname === null) {
-      this.dispatch({ type: 'FAIL', error: publicError('NICKNAME_REQUIRED'), retry: 'play' })
+    const session = this.d.session.get()
+    const needsLogin = session.accounts?.some((account) => account.id === session.activeAccountId && account.needsLogin && !account.offlineFallback)
+    if (needsLogin || session.nickname === null) {
+      const code = needsLogin ? 'ACCOUNT_REAUTH_REQUIRED' : session.activeAccountId ? 'ACCOUNT_NICKNAME_REQUIRED' : 'NICKNAME_REQUIRED'
+      this.dispatch({ type: 'FAIL', error: publicError(code), retry: 'play' })
       return
     }
     this.accept('PLAY')
@@ -293,11 +298,11 @@ export class GameControllerImpl implements GameController {
   private async doLaunch(): Promise<void> {
     const id = this.d.settings.get().selectedVersion
     try {
-      const session = this.d.session.launchSession()
       // The state may be minutes old (files moved or deleted since the last check): verify right before starting.
       if ((await this.d.installation.status(id)) !== 'installed') throw new LauncherError('INSTALL_INCOMPLETE')
       const java = await this.d.java.ensure(id, () => undefined, new AbortController().signal)
       if (this.d.servers) await this.d.servers.syncGameDir().catch((e: unknown) => this.d.logger.warn('could not update servers.dat', { error: e instanceof Error ? e.message : String(e) }))
+      const session = await this.d.session.launchSession()
       this.d.diagnostics.startGameLog(id)
       const server = this.join
       const handle = await this.d.launch.start({ versionId: id, java, session, server })

@@ -5,7 +5,7 @@ import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { GameEvent, GameState } from '@shared/lifecycle'
 import { EMPTY_SERVER_LIST_STATE } from '@shared/servers'
 import type { ServerListState } from '@shared/servers'
-import type { SessionSummary } from '@shared/session'
+import type { SessionSummary, WorldAccount } from '@shared/session'
 import { applySettingsPatch, defaultSettings, settingsLimits, settingsSchemaFor } from '@shared/settings'
 import type { UpdateState } from '@shared/update'
 import type { VersionList } from '@shared/versions'
@@ -82,7 +82,8 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
   let missingJava = false
   const machineSchema = settingsSchemaFor(settingsLimits(totalMemoryMb))
   let settings = { ...defaultSettings({ totalMemoryMb, gameDir }), profile: { username: 'Steve' } }
-  let session: SessionSummary = { nickname: 'Steve', uuid: '336edf2f-5440-3042-a4c9-f112227e3de9' }
+  const previewUuid = '336edf2f-5440-3042-a4c9-f112227e3de9'
+  let session: SessionSummary = { nickname: 'Steve', uuid: previewUuid }
   let manifest: 'network' | 'cache' | 'unavailable' = 'network'
   let timer: ReturnType<typeof setTimeout> | undefined
   let gameLog: string[] = []
@@ -204,7 +205,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
   async function setNickname(nickname: string) {
     if (!ipcPayloadSchemas['session:setNickname'].safeParse({ nickname }).success)
       return fail('INVALID_INPUT')
-    session = { nickname, uuid: '336edf2f-5440-3042-a4c9-f112227e3de9' }
+    session = { ...session, nickname, uuid: previewUuid }
     settings = applySettingsPatch(settings, { profile: { username: nickname } })
     sessions.emit(session)
     return ok(session)
@@ -237,7 +238,23 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         return ok(settings)
       },
     },
-    session: { get: async () => ok(session), setNickname },
+    session: {
+      get: async () => ok(session),
+      setNickname,
+      selectAccount: async (id) => {
+        selectAccount(id)
+        return ok(undefined)
+      },
+      signIn: async () => fail('ACCOUNT_LOGIN_FAILED'),
+      cancelSignIn: async () => ok(undefined),
+      signOut: async (id) => {
+        session = { ...session, accounts: session.accounts?.filter((item) => item.id !== id) ?? [] }
+        selectAccount(null)
+        return ok(undefined)
+      },
+      recheck: async () => ok(session),
+      openProfile: async () => ok(undefined),
+    },
     versions: {
       list: async (options): Promise<IpcResult<VersionList>> => {
         const payload = ipcPayloadSchemas['versions:list'].safeParse(options)
@@ -248,6 +265,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         }
         return ok({
           items: [
+            { id: '26.3', supported: true, releaseTime: '2026-12-01', install: status('26.3') },
             { id: '1.21.1', supported: true, releaseTime: '2024-08-08', install: status('1.21.1') },
             ...(payload.data.includeUnverified
               ? [{ id: '1.21.2', supported: false, releaseTime: '2024-10-22', install: status('1.21.2') }]
@@ -290,6 +308,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         return ok(serverState)
       },
       refreshStatuses: async () => ok(undefined),
+      players: async () => ok({ survival: ['Alex_99', 'Steve', 'RedstoneCat'] }),
     },
     java: {
       detect: async () => ok(missingJava ? [] : [java]),
@@ -400,7 +419,19 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     }
   }
 
-  return { bridge, scenario, toggleNickname, setUpdate, setServers }
+  function selectAccount(id: string | null) {
+    const active = session.accounts?.find((item) => item.id === id)
+    const nickname = active ? active.nickname : settings.profile.username || null
+    session = { ...session, activeAccountId: id, nickname, uuid: nickname ? previewUuid : null }
+    sessions.emit(session)
+  }
+
+  function setAccounts(accounts: WorldAccount[], selected: string | null) {
+    session = { ...session, accounts }
+    selectAccount(selected)
+  }
+
+  return { bridge, scenario, toggleNickname, setUpdate, setServers, setAccounts }
 }
 
 export function startPreview(refreshVersions: () => void) {
@@ -408,6 +439,13 @@ export function startPreview(refreshVersions: () => void) {
   const query = new URLSearchParams(location.search)
   fake.scenario(query.get('state') ?? __MCWL_FAKE_ERROR__)
   if (query.get('nickname') === 'empty') fake.toggleNickname()
+  const accounts = query.get('accounts')
+  if (accounts !== null) {
+    fake.setAccounts([
+      { id: 'preview-alex', displayName: 'Алекс', nickname: accounts === 'no-nick' ? null : 'Alex_99', avatarUrl: null, needsLogin: false },
+      { id: 'preview-cat', displayName: 'Саша', nickname: 'RedstoneCat', avatarUrl: null, needsLogin: accounts === 'reauth' },
+    ], accounts === 'offline' ? null : accounts === 'reauth' ? 'preview-cat' : 'preview-alex')
+  }
   // Hold naturally brief states only when visual review asks for them.
   if (query.get('state') === 'boot') {
     const read = fake.bridge.game.state

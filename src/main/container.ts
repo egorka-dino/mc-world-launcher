@@ -1,6 +1,9 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { FileLogger } from '@adapters/log/fileLogger'
+import { AccountStore } from '@adapters/accounts/accountStore'
+import type { SecretStorage } from '@adapters/accounts/accountStore'
+import { McWorldApi } from '@adapters/accounts/mcWorld'
 import { assertAllowedGameDir, assertSafeGameTree, resolvePaths } from '@adapters/paths'
 import type { LauncherPaths } from '@adapters/paths'
 import { XmclInstaller } from '@adapters/xmcl/installer'
@@ -19,12 +22,13 @@ import { DiagnosticsServiceImpl } from '@core/services/DiagnosticsService'
 import { InstallationServiceImpl } from '@core/services/InstallationService'
 import { JavaServiceImpl } from '@core/services/JavaService'
 import { LaunchServiceImpl } from '@core/services/LaunchService'
+import { McWorldAccounts } from '@core/services/McWorldAccounts'
 import { ProfileServiceImpl } from '@core/services/ProfileService'
 import { SessionServiceImpl } from '@core/services/SessionService'
 import { ServerServiceImpl } from '@core/services/ServerService'
 import { SettingsServiceImpl } from '@core/services/SettingsService'
 import { VersionServiceImpl } from '@core/services/VersionService'
-import type { DiagnosticsService, ServerService, SessionService, SettingsService, VersionService, JavaService } from '@core/services/types'
+import type { DiagnosticsService, ServerService, SettingsService, VersionService, JavaService } from '@core/services/types'
 import { LauncherError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo } from '@shared/ipc'
@@ -45,6 +49,7 @@ export interface ContainerInput {
   updateState?: (() => UpdateState) | undefined
   /** Where the MC-World server list comes from (the site's API unless a local test build overrides it). */
   serversUrl?: string | undefined
+  accountPlatform?: { secrets: SecretStorage; openExternal(url: string): Promise<void> }
 }
 
 export interface Container {
@@ -53,7 +58,7 @@ export interface Container {
   redact: (text: string) => string
   appInfo: AppInfo
   settings: SettingsService
-  session: SessionService
+  session: SessionServiceImpl
   versions: VersionService
   java: JavaService
   servers: ServerService
@@ -96,7 +101,13 @@ export function createContainer(input: ContainerInput): Container {
     limits: () => settings.limits(),
     onChange: (cb) => settings.onChange(cb),
   }
-  const session = new SessionServiceImpl(new ProfileServiceImpl(settings))
+  const accountPlatform = input.accountPlatform
+  const accounts = accountPlatform && new McWorldAccounts(
+    new AccountStore(join(input.userDataDir, 'accounts.json'), accountPlatform.secrets),
+    new McWorldApi(accountPlatform.openExternal),
+    () => { session.publish() },
+  )
+  const session: SessionServiceImpl = new SessionServiceImpl(new ProfileServiceImpl(settings), accounts)
 
   const versions = new VersionServiceImpl({
     source: new HttpVersionManifestSource(),

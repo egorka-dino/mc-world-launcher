@@ -1,5 +1,6 @@
-/** How often the Servers panel asks for live player counts while the window is on screen. */
-export const SERVER_STATUS_INTERVAL_MS = 30_000
+import { SERVER_STATUS_INTERVAL_MS } from '@shared/servers'
+
+export { SERVER_STATUS_INTERVAL_MS }
 
 export interface PollerEnv {
   /** The window is on screen (not minimized, not hidden). */

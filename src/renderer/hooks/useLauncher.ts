@@ -64,6 +64,20 @@ export function useGameState(bridge: LauncherBridge) {
 
 export function useSession(bridge: LauncherBridge) {
   const { value, setValue } = useBridgeValue<SessionSummary>(bridge.session.get, bridge.on.sessionChanged)
+  const active = value?.accounts?.find((account) => account.id === value.activeAccountId)
+  const activeId = active?.needsLogin ? undefined : active?.id
+  useEffect(() => {
+    if (!activeId) return
+    let lastAttempt = -Infinity
+    function recheck() {
+      if (Date.now() - lastAttempt < 30_000) return
+      lastAttempt = Date.now()
+      void invoke(bridge.session.recheck)
+    }
+    recheck()
+    window.addEventListener('focus', recheck)
+    return () => window.removeEventListener('focus', recheck)
+  }, [bridge, activeId])
   const saveNickname = useCallback(
     async (nickname: string) => {
       const result = await invoke(() => bridge.session.setNickname(nickname))
@@ -73,6 +87,21 @@ export function useSession(bridge: LauncherBridge) {
     [bridge, setValue],
   )
   return { session: value, saveNickname }
+}
+
+export function usePlayerNames(bridge: LauncherBridge, state: ServerListState | undefined, accountId: string | undefined) {
+  const online = JSON.stringify(state?.servers.filter((server) => server.status === 'online').map((server) => server.id) ?? [])
+  const [names, setNames] = useState<{ accountId: string; online: string; players: Record<string, string[]> }>()
+  useEffect(() => {
+    if (!accountId || online === '[]') return
+    let active = true
+    const stop = startPolling(async () => {
+      const result = await invoke(() => bridge.servers.players(accountId))
+      if (active) setNames({ accountId, online, players: result.ok ? result.value : {} })
+    }, documentPollerEnv())
+    return () => { active = false; stop() }
+  }, [bridge, accountId, online])
+  return accountId && names?.accountId === accountId && names.online === online ? names.players : undefined
 }
 
 export function useSettings(bridge: LauncherBridge) {

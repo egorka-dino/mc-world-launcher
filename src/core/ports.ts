@@ -11,6 +11,48 @@ export interface KeyValueStore {
   set<T>(key: string, value: T): void
 }
 
+export interface AccountProfile {
+  nickname: string | null
+  displayName: string
+  avatarUrl: string | null
+}
+
+export interface AccountTokens {
+  access_token: string
+  refresh_token: string
+  expires_in: number
+}
+
+export interface McWorldAccountApi {
+  authorize(signal: AbortSignal): Promise<AccountTokens>
+  refresh(refreshToken: string): Promise<AccountTokens>
+  revoke(refreshToken: string): Promise<void>
+  openProfile(): Promise<void>
+  me(token: string): Promise<AccountProfile>
+  players(token: string, id: string): Promise<{ players: string[] } | { retryAfterMs: number }>
+}
+
+export interface StoredAccount {
+  id: string
+  profile: AccountProfile
+  encryptedRefreshToken: string | null
+  refreshExpiresAt: number
+  refreshUncertain: boolean
+}
+
+export interface SavedAccounts {
+  selected: string | null
+  accounts: StoredAccount[]
+}
+
+export interface McWorldAccountStore {
+  read(): SavedAccounts
+  save(state: SavedAccounts): void
+  checkAvailable(): Promise<void>
+  encrypt(token: string): Promise<string>
+  decrypt(account: StoredAccount): Promise<string>
+}
+
 export interface Logger {
   info(msg: string, data?: object): void
   warn(msg: string, data?: object): void

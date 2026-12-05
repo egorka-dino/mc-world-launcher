@@ -18,7 +18,7 @@ The launcher is the desktop app behind the **MC-Launcher** button on the MC Worl
 | Minecraft install | `@xmcl/installer` 6.x install manifests (`executeInstallManifest`) | Spec FR-03. 6.x replaced the old `installTask` API with resumable manifests that validate checksums and skip valid files, which is exactly FR-03. |
 | Launch | `@xmcl/core` 2.16 `launch()` + `createMinecraftProcessWatcher()` | Spec FR-05. |
 | Java | Mojang's official Java runtime manifest via `fetchJavaRuntimeManifest` + `createJavaRuntimeInstallWorkflow` | "Trusted source" in FR-04. It is what the official launcher uses; the 1.21.1 runtime (`java-runtime-delta`, Java 21.0.13) is published for `mac-os-arm64` and `mac-os` (also `windows-x64` and `linux`, for later) (checked 2026-12-04). |
-| Session | **Nickname login (offline session), the intended product behaviour:** the player enters a nickname, the launcher builds an offline profile (UUID derived from the name, as vanilla does). No Microsoft sign-in, no ownership check, no tokens. Ships in release builds. | The launcher is for people without Microsoft accounts (the owner). A later MC World account login replaces the session behind the same seam (§6.1). |
+| Session | The player chooses a saved MC World account or enters a nickname. Minecraft uses the offline UUID derived from the current nickname in either mode. | MC World login is optional and enables the site's profile and server player names (§6.1). |
 | Settings | `electron-store` 12 behind a `KeyValueStore` port, validated with Zod | Spec FR-06. |
 | Tests | Vitest (unit + integration in Node), manual acceptance for real launches | Spec §10. |
 | Packaging | electron-builder: macOS `dmg` + `zip`, separate `arm64` and `x64` builds | Spec §3/§11, narrowed to macOS by the owner's decision. |
@@ -177,9 +177,9 @@ InstallationService status(versionId): Promise<'installed' | 'missing' | 'partia
                   install(versionId, onProgress, signal): Promise<void>
 LaunchService     start(req: { versionId; java: ResolvedJava; session: LaunchSession }): Promise<GameProcessHandle>
                   stop(): Promise<void>; isRunning(): boolean
-SessionService    get(): SessionSummary                       // { nickname: string | null; uuid: string | null }, offline UUID derived from nickname
+SessionService    get(): SessionSummary                       // current nickname, offline UUID, and public account summaries
                   setNickname(name: string): SessionSummary   // validates (NICKNAME_INVALID), persists via ProfileService
-                  launchSession(): LaunchSession              // { name, uuid, accessToken: placeholder, userType }; throws NICKNAME_REQUIRED
+                  launchSession(): Promise<LaunchSession>     // { name, uuid, accessToken: placeholder, userType }
 DiagnosticsService log paths; recentGameLog(lines); collect(): Promise<string> /* redacted report for "Copy" */
 GameController    state(): GameState; subscribe(cb); primary(): Promise<void> /* install-if-needed then play */
                   install(); cancel(); stop(); retry(); refresh()   // the only place lifecycle transitions happen
@@ -232,7 +232,7 @@ main GameController.primary()
   1 state=checking   VersionService.getMeta(selected)   (cache if offline)
                      InstallationService.status(id) → diagnose
                      JavaService.resolve(id)
-                     SessionService.launchSession() → if no valid nickname: error NICKNAME_REQUIRED (UI opens the nickname dialog)
+                     await SessionService.launchSession() for the local or MC World nickname
   2 state=installing (only if Java missing or game not 'installed')
                      JavaService.ensure(...)            step:'java'
                      InstallationService.install(...)   step:'game'
@@ -272,18 +272,13 @@ The preload exposes exactly the object typed as `LauncherBridge` in `shared/ipc.
 
 ## 6. Authentication, download and launch
 
-### 6.1 Nickname login (offline session)
+### 6.1 Player selection and Minecraft session
 
-**Nickname login is the product, not a stop-gap (owner, 2026-12-04):** the launcher exists for people who do not have a Microsoft account. There is no Microsoft sign-in, no Azure/Mojang client ID, no ownership check and no secret store. Every session is offline:
-
-- **Profile** (`ProfileService`): the nickname, stored in settings, editable any time, validated with `/^[A-Za-z0-9_]{3,16}$/`.
-- **Session** (`SessionService`): derives an offline `LaunchSession` from the nickname. UUID = UUID v3 (MD5) of the bytes `OfflinePlayer:<name>` with version/variant bits set, exactly as vanilla and `@xmcl/user` `offline()` do; unit-tested against known vectors. The access token is a fixed placeholder (offline servers and single player do not validate it); it is not a secret and is not stored.
-- Pressing Play with no valid nickname opens the nickname dialog instead of launching (`NICKNAME_REQUIRED`).
-- Consequences, stated in the UI and README: online-mode servers reject offline sessions, so single player and offline-mode servers work; skins are not loaded; the UUID follows the nickname.
-- The launcher downloads only from Mojang's official hosts and never alters the game files. The original brief (`spec.md`) asked for Microsoft-authorized sessions; that requirement was replaced by this product decision and is not an open gap.
-- **Future:** login with an MC World account (not in v0.2) replaces `SessionService.launchSession()` behind the same interface.
-
-Launch options for the offline session: `gameProfile: { name, id: uuid }`, `accessToken: <placeholder>`, `userType` as determined in the spike (docs/SPIKE.md). Extension point: a future MC World account provider replaces `SessionService.launchSession()` behind the same interface.
+- **Nickname-only play.** `ProfileService` stores the editable local nickname in settings and validates it with `/^[A-Za-z0-9_]{3,16}$/`. A missing nickname opens the nickname dialog before downloading the game.
+- **MC World sign-in.** `McWorldApi` opens the site in the system browser with public client `mc-world-launcher` and scope `launcher:profile`. The client uses S256 PKCE and a separate random state. The ephemeral listener accepts HTTP only at `127.0.0.1:<port>/callback` with a port from 1024 through 65535. It verifies the returned state and, when present, the exact issuer `https://mc-world.egorka.fun`. It closes after a matching response, cancellation or three minutes. The token exchange uses the original redirect URI and verifier. See [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html).
+- **Account data.** `McWorldAccounts` gives each saved profile a local ID. The site returns the nickname, display name and avatar. `AccountStore` saves the current selection, profiles and refresh tokens in `accounts.json`, with Electron `safeStorage` encrypting the tokens. A 15-minute access token lives in memory. The Electron single-instance lock protects the store before the main process opens it. Refresh calls share one request per account. Before sending a one-time refresh token, the launcher marks it as potentially spent using a flushed temporary file and an atomic rename. It saves the rotated token with a second atomic rename before using the new access token. A missing response leaves the prior token marked as potentially spent across restarts. The account prompts for sign-in and can still launch with its cached nickname. Expiry is fixed at 30 days from sign-in. An expired or rejected grant needs a new sign-in. On logout the launcher removes the local record and posts the latest refresh token and `token_type_hint=refresh_token` to `/oauth/token` with the client ID.
+- **Launch.** `SessionService.launchSession()` fetches `GET /api/launcher/me` for the selected account right before launch. The last saved nickname is used during connectivity or site failures. A null nickname prompts the player to choose it at `/player` and recheck. Both modes pass Minecraft `gameProfile: { name, id: uuid }`, `userType: 'legacy'` and a fixed placeholder access token. The UUID is the vanilla UUID v3 of `OfflinePlayer:<name>`. Only single player and servers with `online-mode=false` accept this session.
+- **Renderer.** Session IPC exposes the nickname, UUID, account labels, selection and sign-in state. The preload bridge offers fixed account actions. The renderer and Minecraft receive no OAuth tokens.
 
 ### 6.2 Version metadata (FR-02)
 
@@ -421,7 +416,7 @@ No auto-update in v0.1 (spec §12). v0.2 adds a purpose-built updater: §14.3.
 
 Each has a recommended default; the plan is written with the default.
 
-1. **How does a player get a session?** Resolved by the owner on 2026-12-04: **nickname login** (offline session with a derived UUID) is the intended product behaviour, because the launcher is for people without Microsoft accounts. No Microsoft sign-in, no ownership check, no token store. Future: an MC World account login. See §6.1.
+1. **How does a player get a session?** Enter a nickname or select a saved MC World account. The launcher derives the Minecraft offline UUID from the current name. See §6.1.
 2. **UI language.** The spec is in English; MC World's AGENTS.md says the interface is Russian and the site is Russian. **The owner confirmed (2026-12-04): Russian UI only**, with all strings in `i18n/ru.ts` so English can be added later. DESIGN.md lists English equivalents for reference.
 3. **Code signing.** Unsigned macOS apps are blocked by Gatekeeper (on macOS 15+ the user must go to System Settings → Privacy & Security → "Open Anyway"), which kids cannot get past alone. **The owner confirmed: unsigned builds first** with README instructions for a parent; signing and notarization (Apple Developer ID, $99/year) are wired in CI behind secrets so it can be switched on later.
 4. **Hero art.** The spec asks for a "Minecraft landscape hero". Mojang screenshots and textures carry licensing questions. **The owner confirmed: an original pixel landscape drawn in CSS/SVG** in the style of the MC-Launcher button on the site (grass, dirt, sky), shipped as `renderer/assets/hero.svg`, swappable for art the owner provides (e.g. a wide version of the MC World logo background).
@@ -445,7 +440,6 @@ Each has a recommended default; the plan is written with the default.
 
 ## 13. Extension points (spec §9), deliberately not built
 
-- `SessionService.launchSession()` is the single seam where a future MC World account session replaces the offline one.
 - `MinecraftInstaller` adapter: Fabric/Forge/NeoForge use XMCL's `createFabricInstallWorkflow` etc. behind the same interface.
 - `SUPPORTED_VERSIONS` + `gameDir` per profile: multiple instances later turn the single profile into a list.
 - `GameController` methods are plain async functions: CLI/MCP/AI control can call them without the UI.
@@ -484,11 +478,12 @@ No code for these exists in v0.1.
 
 ## 15. MC-World servers (item #61)
 
-The launcher lists the servers marked on MC-World and joins one in one click. Login stays nickname-only; the servers run with `online-mode=false`. Platform-free (macOS and Windows): only `path.join` and the game's own file format.
+The launcher lists the servers marked on MC-World and joins one in one click. Minecraft uses its offline session on these servers (`online-mode=false`).
 
 - **Source.** `GET https://mc-world.egorka.fun/api/launcher/servers` (`SERVERS_URL` in `src/shared/servers.ts`) → `{ servers: [{ id, name, address, port|null, version|null, status: online|offline|starting|unknown, players: {online,max}|null }] }`. `HttpServerListSource` (10 s timeout, JSON content type required, 256 KiB cap) and `parseServerList`: an entry that fails validation is skipped, not the whole list. `address` must be a host name (underscores allowed, as in `Geyser_craft.exaroton.me`) or IPv4 and never start with `-`, because it reaches the game's command line; it is lower-cased. Unknown statuses read as `unknown`. Names lose control characters and are cut to 64 characters. `version` is free text (`26.3 (0.20.1)`); `minecraftVersionOf` extracts the game version for the mismatch warning.
 - **`ServerServiceImpl`** (`src/core/services/ServerService.ts`): `refresh()` (single flight; on failure the saved list stays, `failed: true`), `state()`/`onChange` (`ServerListState`: servers, `source: network|cache|null`, `fetchedAt`, `loading`, `failed`), `find(id)`, `syncGameDir(gameDir)`. The last good list is `cache/servers.json`, read once at start so the section fills immediately. Main refreshes at start, the renderer on window focus (list older than 60 s) and from the refresh button.
 - **servers.dat.** Before **every** launch (`GameController.doLaunch`, before the process starts; a failure is logged, never fatal), `syncGameDir` merges the list into `<gameDir>/servers.dat` (`src/adapters/minecraft/serversDat.ts`, codec `nbt.ts`: uncompressed NBT, Java modified UTF-8, all tag types, byte-exact round trip). Identity is the normalized address (case-insensitive, `:25565` = no port), because the game rewrites the file with only its known keys. The launcher remembers per game folder which addresses it wrote (`managedServers` in the settings store). Merge: MC-World entries first in site order, an existing entry updated in place (name, address, `hidden` → 0, other keys such as `icon` and `acceptTextures` kept), duplicates collapsed; entries the launcher wrote earlier that the site no longer lists are removed; everything else (the player's servers) is kept in order. No list at all (never fetched, no cache) → the file is not touched. A file that does not parse is left as it is. Writes go through a temp file and `rename`, with the previous file copied to `servers.dat_old` (as the game does); an unchanged result is not written.
 - **Join.** `game:playServer {serverId}` → `GameController.playOnServer` → the normal Play flow (check, install, launch) with a join target `{host, port}` kept until the next play request (so "Повторить" after a failure joins again). `XmclGameLauncher` resolves the version JSON and passes `--quickPlayMultiplayer host:port` when it declares the `is_quick_play_multiplayer` feature (1.20+, incl. 26.3 and 1.21.1), else `--server`/`--port`. The address is logged (`--quickPlayMultiplayer` is on the log allow-list).
 - **IPC.** Invoke `servers:state`, `servers:refresh`, `game:playServer` (payload `{ serverId: string(1..128) }`, strict); push `servers:state`. The renderer still makes no network requests.
+- **Player names.** When the current player is signed in, the main process fetches `GET /api/launcher/servers/{id}/players` with that account's bearer token for each online server. The renderer requests names every 30 seconds while visible. The main process enforces the same minimum interval across account switches and honors the site's `Retry-After` on HTTP 429. Results for a previous selection are excluded. Counts work independently, including in nickname-only mode. Player name lists stay in memory.
 - **Local test.** In `--mode e2e` builds only, `MCWL_SERVERS_URL` replaces the site URL (`resolveServersUrl` in `src/main/update/feedUrl.ts`); release bundles contain neither the name nor the switch (`production-bundle.test.ts`).

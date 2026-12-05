@@ -146,6 +146,24 @@ it('an empty nickname shows no hint under the field (the line stays reserved)', 
   expect(document.querySelector('[id$="-hint"]')?.className).toContain('h-[18px]')
 })
 
+it('keeps the signed-in nickname read-only and lets the player choose and recheck it on the site', async () => {
+  const { bridge } = createFakeBridge()
+  const openProfile = vi.spyOn(bridge.session, 'openProfile')
+  const recheck = vi.spyOn(bridge.session, 'recheck')
+  const onNeedNickname = vi.fn()
+  const active = { id: 'alex', displayName: 'Алекс', nickname: null, avatarUrl: null, needsLogin: false }
+  playScreen({
+    bridge, onNeedNickname, session: { nickname: null, uuid: null, activeAccountId: active.id, accounts: [active] },
+  })
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Имя игрока' }).readOnly).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Играть' }).disabled).toBe(true)
+  await userEvent.click(screen.getByRole('button', { name: 'Выбрать ник на сайте' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Проверить ник' }))
+  expect(openProfile).toHaveBeenCalledOnce()
+  expect(recheck).toHaveBeenCalledOnce()
+  expect(onNeedNickname).not.toHaveBeenCalled()
+})
+
 it('an invalid name shows a one-line error in the same reserved line', async () => {
   playScreen({})
   const input = screen.getByRole('textbox')
