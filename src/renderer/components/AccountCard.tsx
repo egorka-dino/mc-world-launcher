@@ -1,5 +1,7 @@
 import { useId } from 'react'
+import type { ReactNode } from 'react'
 import { User } from 'lucide-react'
+import type { WorldAccount } from '@shared/session'
 import { Input } from './ui/Input'
 import { t } from '../i18n/t'
 
@@ -9,28 +11,36 @@ export function AccountCard({
   invalid,
   onChange,
   onBlur,
+  active,
+  picker,
+  nicknameActions,
 }: {
   draft: string
   disabled: boolean
   invalid: boolean
   onChange(next: string): void
   onBlur(): void
+  active?: WorldAccount | undefined
+  picker?: ReactNode
+  nicknameActions?: ReactNode
 }) {
   const id = useId()
   const hint = `${id}-hint`
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <label className="text-sm leading-[1.3] font-medium" htmlFor={id}>
-        {t('profile.label')}
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-sm leading-[1.3] font-medium" htmlFor={id}>{t('profile.label')}</label>
+        {picker}
+      </div>
       <Input
         id={id}
         value={draft}
         disabled={disabled}
+        readOnly={Boolean(active)}
         aria-invalid={invalid}
         aria-describedby={hint}
-        placeholder={t('profile.placeholder')}
-        title={t('session.offlineHint')}
+        placeholder={active ? t('common.empty') : t('profile.placeholder')}
+        title={active ? undefined : t('session.offlineHint')}
         autoComplete="off"
         spellCheck={false}
         onChange={(event) => onChange(event.target.value)}
@@ -41,7 +51,11 @@ export function AccountCard({
         id={hint}
         className={`h-[18px] overflow-hidden text-[13px] leading-[18px] whitespace-nowrap ${invalid ? 'text-danger-text' : 'text-text-soft'}`}
       >
-        {invalid ? (
+        {active ? (
+          <span role="status" className="block truncate">
+            {active.needsLogin ? t('accounts.needsLogin') : active.nickname === null ? t('accounts.nicknameMissing') : active.displayName}
+          </span>
+        ) : invalid ? (
           t('profile.short')
         ) : draft === '' ? null : (
           <span className="flex items-center gap-1.5">
@@ -50,6 +64,7 @@ export function AccountCard({
           </span>
         )}
       </div>
+      {nicknameActions}
     </div>
   )
 }

@@ -60,13 +60,13 @@ export interface LaunchService {
   isRunning(): boolean
 }
 
-/** Offline session derived from the nickname (ARCHITECTURE §6.1). No sign-in, no secrets. */
+/** Minecraft session derived from the current player's nickname (ARCHITECTURE §6.1). */
 export interface SessionService {
   get(): SessionSummary
   /** Validates (NICKNAME_INVALID), persists via ProfileService, notifies `onChange`. */
   setNickname(name: string): SessionSummary
   /** Throws NICKNAME_REQUIRED when there is no valid nickname. */
-  launchSession(): LaunchSession
+  launchSession(): Promise<LaunchSession>
   onChange(cb: (session: SessionSummary) => void): Unsubscribe
 }
 

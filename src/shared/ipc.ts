@@ -27,6 +27,12 @@ export const INVOKE_CHANNELS = [
   'settings:update',
   'session:get',
   'session:setNickname',
+  'session:selectAccount',
+  'session:signIn',
+  'session:cancelSignIn',
+  'session:signOut',
+  'session:recheck',
+  'session:openProfile',
   'versions:list',
   'game:state',
   'game:primary',
@@ -39,6 +45,7 @@ export const INVOKE_CHANNELS = [
   'servers:state',
   'servers:refresh',
   'servers:refreshStatuses',
+  'servers:players',
   'servers:cancelWake',
   'java:detect',
   'java:validate',
@@ -64,6 +71,10 @@ export const MAX_LOG_LINES = 2000
 export const ipcPayloadSchemas = {
   'settings:update': settingsPatchSchema,
   'session:setNickname': z.object({ nickname: usernameSchema }).strict(),
+  'session:selectAccount': z.object({ id: z.uuid().nullable() }).strict(),
+  'session:signIn': z.object({ id: z.uuid().nullable() }).strict(),
+  'session:signOut': z.object({ id: z.uuid() }).strict(),
+  'servers:players': z.object({ id: z.uuid() }).strict(),
   'versions:list': z.object({ includeUnverified: z.boolean() }).strict(),
   'game:playServer': z.object({ serverId: z.string().min(1).max(128) }).strict(),
   'java:validate': z.object({ path: absolutePathSchema }).strict(),
@@ -98,6 +109,12 @@ export interface LauncherBridge {
     get(): Promise<IpcResult<SessionSummary>>
     /** Validates `/^[A-Za-z0-9_]{3,16}$/`, persists, and returns the new offline session. */
     setNickname(nickname: string): Promise<IpcResult<SessionSummary>>
+    selectAccount(id: string | null): Promise<IpcResult<void>>
+    signIn(id: string | null): Promise<IpcResult<void>>
+    cancelSignIn(): Promise<IpcResult<void>>
+    signOut(id: string): Promise<IpcResult<void>>
+    recheck(): Promise<IpcResult<SessionSummary>>
+    openProfile(): Promise<IpcResult<void>>
   }
   versions: { list(opts: { includeUnverified: boolean }): Promise<IpcResult<VersionList>> }
   game: {
@@ -119,6 +136,7 @@ export interface LauncherBridge {
     refresh(): Promise<IpcResult<ServerListState>>
     /** Live status and player count of every listed server; the new values arrive as `servers:state` pushes. */
     refreshStatuses(): Promise<IpcResult<void>>
+    players(accountId: string): Promise<IpcResult<Record<string, string[]>>>
     cancelWake(): Promise<IpcResult<void>>
   }
   java: {

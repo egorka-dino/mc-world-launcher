@@ -5,7 +5,7 @@ import { z } from 'zod'
  * title / hint / action (DESIGN §6.3); `PublicError.message` is a short English fallback for logs and diagnostics.
  *
  * Additions to ARCHITECTURE §9, decided in S02: `CANCELLED` (install aborted by the user), `INVALID_INPUT`
- * (an IPC payload failed validation). `AUTH_*` codes do not exist: sessions are offline only (A§6.1).
+ * (an IPC payload failed validation).
  */
 export const ERROR_CODES = [
   'NETWORK_OFFLINE',
@@ -23,6 +23,13 @@ export const ERROR_CODES = [
   'JAVA_DOWNLOAD_FAILED',
   'NICKNAME_REQUIRED',
   'NICKNAME_INVALID',
+  'ACCOUNT_NICKNAME_REQUIRED',
+  'ACCOUNT_REAUTH_REQUIRED',
+  'ACCOUNT_UNAVAILABLE',
+  'ACCOUNT_STORAGE_FAILED',
+  'ACCOUNT_LOGIN_FAILED',
+  'ACCOUNT_WRONG_USER',
+  'ACCOUNT_LOGOUT_FAILED',
   'ALREADY_RUNNING',
   'LAUNCH_FAILED',
   'GAME_CRASHED',
@@ -73,6 +80,13 @@ export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   JAVA_DOWNLOAD_FAILED: 'The Java runtime could not be downloaded',
   NICKNAME_REQUIRED: 'A nickname is required to play',
   NICKNAME_INVALID: 'The nickname must be 3-16 Latin letters, digits or _',
+  ACCOUNT_NICKNAME_REQUIRED: 'Choose or change this nickname on MC World',
+  ACCOUNT_REAUTH_REQUIRED: 'Sign in to MC World again',
+  ACCOUNT_UNAVAILABLE: 'MC World is unavailable',
+  ACCOUNT_STORAGE_FAILED: 'Secure account storage is unavailable',
+  ACCOUNT_LOGIN_FAILED: 'Could not sign in to MC World',
+  ACCOUNT_WRONG_USER: 'A different MC World account was selected',
+  ACCOUNT_LOGOUT_FAILED: 'The launcher removed the account but could not revoke it on MC World',
   ALREADY_RUNNING: 'The game is already running or busy',
   LAUNCH_FAILED: 'The game process could not be started',
   GAME_CRASHED: 'The game exited with an error',

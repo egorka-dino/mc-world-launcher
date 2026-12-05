@@ -30,7 +30,7 @@ export class FakeSession implements SessionService {
   nickname: string | null = 'Steve'
   get(): SessionSummary { return { nickname: this.nickname, uuid: this.nickname ? 'uuid' : null } }
   setNickname(n: string) { this.nickname = n; return this.get() }
-  launchSession(): LaunchSession {
+  async launchSession(): Promise<LaunchSession> {
     if (!this.nickname) throw new LauncherError('NICKNAME_REQUIRED')
     return { name: this.nickname, uuid: 'uuid', accessToken: 't', userType: 'legacy' }
   }

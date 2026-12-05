@@ -6,6 +6,10 @@ const channels = Object.keys(ipcPayloadSchemas) as IpcPayloadChannel[]
 const valid: Record<IpcPayloadChannel, unknown> = {
   'settings:update': { memoryMb: 4096 },
   'session:setNickname': { nickname: 'Steve' },
+  'session:selectAccount': { id: null },
+  'session:signIn': { id: null },
+  'session:signOut': { id: '336edf2f-5440-3042-a4c9-f112227e3de9' },
+  'servers:players': { id: '336edf2f-5440-3042-a4c9-f112227e3de9' },
   'versions:list': { includeUnverified: false },
   'game:playServer': { serverId: 'srv-1' },
   'java:validate': { path: '/Library/Java/bin/java' },
@@ -18,10 +22,10 @@ describe('IPC payload schemas', () => {
     for (const c of channels) expect(INVOKE_CHANNELS).toContain(c)
   })
 
-  it('has unique, namespaced channel names and no auth channels', () => {
+  it('has unique, namespaced channel names and no token channels', () => {
     expect(new Set(INVOKE_CHANNELS).size).toBe(INVOKE_CHANNELS.length)
     for (const c of [...INVOKE_CHANNELS, ...PUSH_CHANNELS]) expect(c).toMatch(/^[a-z]+:[A-Za-z]+$/)
-    expect([...INVOKE_CHANNELS, ...PUSH_CHANNELS].some((c) => /signIn|signOut|deviceCode|profile:/.test(c))).toBe(false)
+    expect([...INVOKE_CHANNELS, ...PUSH_CHANNELS].some((c) => /token|deviceCode/i.test(c))).toBe(false)
   })
 
   it.each(channels)('%s accepts its valid payload', (c) => {

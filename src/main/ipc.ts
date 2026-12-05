@@ -7,6 +7,7 @@ import type { AppInfo, InvokeChannel, IpcPayloadChannel, IpcResult } from '@shar
 import type { SettingsPatch } from '@shared/settings'
 import type { UpdateController } from '@shared/update'
 import type { GameController, DiagnosticsService, JavaService, ServerService, SessionService, SettingsService, VersionService } from '@core/services/types'
+import type { McWorldAccounts } from '@core/services/McWorldAccounts'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
 export interface PlatformApi {
@@ -19,6 +20,8 @@ export interface IpcDeps {
   appInfo: AppInfo
   settings: SettingsService
   session: SessionService
+  accounts?: McWorldAccounts | undefined
+  focusAfterLogin?(): void
   versions: VersionService
   java: JavaService
   servers: ServerService
@@ -75,6 +78,16 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     return fn()
   }
   const plain = (fn: () => Promise<unknown> | unknown): IpcHandler => () => call(fn)
+  const accounts = () => {
+    if (!d.accounts) throw new LauncherError('ACCOUNT_STORAGE_FAILED')
+    return d.accounts
+  }
+  const ensureAccountEditable = () => notWhileUpdating(() => {
+    if (d.servers.state().join?.kind === 'waking' ||
+      ['installing', 'launching', 'running', 'stopping'].includes(d.controller.state().kind)) {
+      throw new LauncherError('ALREADY_RUNNING')
+    }
+  })
 
   const handlers: IpcHandlers = {
     'app:info': plain(() => d.appInfo),
@@ -89,6 +102,26 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     }),
     'session:get': plain(() => d.session.get()),
     'session:setNickname': guarded('session:setNickname', (p: { nickname: string }) => d.session.setNickname(p.nickname)),
+    'session:selectAccount': guarded('session:selectAccount', (p: { id: string | null }) => {
+      ensureAccountEditable()
+      accounts().select(p.id)
+    }),
+    'session:signIn': guarded('session:signIn', async (p: { id: string | null }) => {
+      ensureAccountEditable()
+      await accounts().signIn(p.id, ensureAccountEditable)
+      d.focusAfterLogin?.()
+    }),
+    'session:cancelSignIn': plain(() => accounts().cancelSignIn()),
+    'session:signOut': guarded('session:signOut', (p: { id: string }) => {
+      ensureAccountEditable()
+      return accounts().signOut(p.id)
+    }),
+    'session:recheck': plain(async () => {
+      const active = accounts().selected
+      if (active) await accounts().recheck(active)
+      return d.session.get()
+    }),
+    'session:openProfile': plain(() => accounts().openProfile()),
     'versions:list': guarded('versions:list', async (p: { includeUnverified: boolean }) => {
       const list = await d.versions.list(p)
       const state = d.controller.state()
@@ -107,6 +140,8 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'servers:state': plain(() => d.servers.state()),
     'servers:refresh': plain(() => d.servers.refresh()),
     'servers:refreshStatuses': plain(() => d.servers.refreshStatuses()),
+    'servers:players': guarded('servers:players', (p: { id: string }) =>
+      accounts().players(p.id, d.servers.state().servers.filter((server) => server.status === 'online').map((server) => server.id))),
     'servers:cancelWake': plain(() => d.controller.cancelWake()),
     'java:detect': plain(() => d.java.detect()),
     'java:validate': guarded('java:validate', (p: { path: string }) => d.java.validateCustom(p.path)),

@@ -160,9 +160,11 @@ export default function SettingsScreen({
           <dt className="font-semibold">{t('settings.nickname')}</dt>
           <dd className="flex flex-wrap items-center gap-3">
             <span>{session?.nickname ?? t('common.empty')}</span>
-            <Button variant="ghost" aria-label={t('error.editNickname')} onClick={onEditNickname}>
-              {t('settings.change')}
-            </Button>
+            {!session?.activeAccountId && (
+              <Button variant="ghost" aria-label={t('error.editNickname')} onClick={onEditNickname}>
+                {t('settings.change')}
+              </Button>
+            )}
           </dd>
           <dt className="font-semibold">{t('settings.logs')}</dt>
           <dd className="flex flex-wrap gap-2">

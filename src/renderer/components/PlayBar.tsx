@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Download, LoaderCircle, Play, RotateCw, Square, X } from 'lucide-react'
 import type { GameState, InstallStatus } from '@shared/lifecycle'
+import type { WorldAccount } from '@shared/session'
 import type { VersionItem } from '@shared/versions'
 import { errorCopy, t } from '../i18n/t'
 import { AccountCard } from './AccountCard'
@@ -76,6 +78,9 @@ interface PlayBarProps {
   draft: string
   invalid: boolean
   pending: boolean
+  activeAccount?: WorldAccount | undefined
+  picker?: ReactNode
+  nicknameActions?: ReactNode
   onDraft(value: string): void
   onBlur(): void
   onVersion(value: string): void
@@ -90,6 +95,9 @@ export function PlayBar({
   draft,
   invalid,
   pending,
+  activeAccount,
+  picker,
+  nicknameActions,
   onDraft,
   onBlur,
   onVersion,
@@ -121,6 +129,9 @@ export function PlayBar({
           disabled={!editable}
           onChange={onDraft}
           onBlur={onBlur}
+          active={activeAccount}
+          picker={picker}
+          nicknameActions={nicknameActions}
         />
         {game?.kind === 'installing' ? (
           <InstallProgress progress={game} />
@@ -168,7 +179,8 @@ export function PlayBar({
         <Button
           size="play"
           variant={action.variant}
-          disabled={pending || ('disabled' in action && action.disabled)}
+          disabled={pending || ('disabled' in action && action.disabled) ||
+            (action.variant === 'primary' && editable && !noManifest && Boolean(activeAccount && (activeAccount.needsLogin || activeAccount.nickname === null)))}
           onClick={onPrimary}
         >
           <Icon size={20} aria-hidden className={Icon === LoaderCircle ? 'animate-spin' : undefined} />

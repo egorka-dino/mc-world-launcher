@@ -22,7 +22,16 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
   return {
     app: { info: () => call('app:info') },
     settings: { get: () => call('settings:get'), update: (patch) => call('settings:update', patch) },
-    session: { get: () => call('session:get'), setNickname: (nickname) => call('session:setNickname', { nickname }) },
+    session: {
+      get: () => call('session:get'),
+      setNickname: (nickname) => call('session:setNickname', { nickname }),
+      selectAccount: (id) => call('session:selectAccount', { id }),
+      signIn: (id) => call('session:signIn', { id }),
+      cancelSignIn: () => call('session:cancelSignIn'),
+      signOut: (id) => call('session:signOut', { id }),
+      recheck: () => call('session:recheck'),
+      openProfile: () => call('session:openProfile'),
+    },
     versions: { list: (opts) => call('versions:list', { includeUnverified: opts.includeUnverified }) },
     game: {
       state: () => call('game:state'),
@@ -38,6 +47,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       state: () => call('servers:state'),
       refresh: () => call('servers:refresh'),
       refreshStatuses: () => call('servers:refreshStatuses'),
+      players: (id) => call('servers:players', { id }),
       cancelWake: () => call('servers:cancelWake'),
     },
     java: { detect: () => call('java:detect'), validate: (path) => call('java:validate', { path }) },

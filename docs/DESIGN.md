@@ -255,7 +255,7 @@ Placed directly above the play bar, full width, `panel` fill, 1 px `danger` bord
 
 ### 5.4 Nickname dialog
 
-Opens when Play is pressed with no valid nickname (first launch, or the saved name is invalid), and from Settings → "Ник" → "Изменить…". No account, no browser, no codes.
+For nickname-only play, opens when Play is pressed with no valid nickname (first launch, or the saved name is invalid), and from Settings → "Ник" → "Изменить…".
 
 ```
 ┌ Как тебя зовут в игре? ───────────────────────────── [x] ┐

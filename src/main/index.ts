@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { totalmem, homedir } from 'node:os'
-import { app, dialog, ipcMain, screen, shell } from 'electron'
+import { app, dialog, ipcMain, safeStorage, screen, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createElectronStore } from '@adapters/store/electronStore'
@@ -61,6 +61,14 @@ function buildContainer(): Container {
     fakeError: devFakeError(),
     updateState: () => updateService?.state() ?? { kind: 'idle' },
     serversUrl: resolveServersUrl(process.env),
+    accountPlatform: {
+      secrets: {
+        available: async () => process.platform !== 'linux' && await safeStorage.isAsyncEncryptionAvailable(),
+        encrypt: (token) => safeStorage.encryptStringAsync(token),
+        decrypt: async (ciphertext) => (await safeStorage.decryptStringAsync(ciphertext)).result,
+      },
+      openExternal: (url) => shell.openExternal(url, { activate: true }),
+    },
   })
 }
 
@@ -141,6 +149,13 @@ function registerIpc(c: Container, update: UpdateService): void {
     appInfo: c.appInfo,
     settings: c.settings,
     session: c.session,
+    accounts: c.session.accounts,
+    focusAfterLogin: () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      if (process.platform === 'darwin') app.focus({ steal: true })
+      mainWindow.show()
+      mainWindow.focus()
+    },
     versions: c.versions,
     java: c.java,
     servers: c.servers,
@@ -214,6 +229,7 @@ function openMainWindow(c: Container): void {
   wirePushes(c, win)
   win.on('closed', () => {
     c.controller.cancelWake()
+    c.session.accounts?.cancelSignIn()
     mainWindow = null
   })
 }

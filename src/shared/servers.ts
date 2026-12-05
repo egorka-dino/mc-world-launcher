@@ -4,7 +4,7 @@ import { z } from 'zod'
  * MC-World servers shown in the launcher (item #61). The list comes from the site:
  * `GET https://mc-world.egorka.fun/api/launcher/servers` →
  * `{ servers: [{ id, name, address, port|null, version|null, status, players: { online, max }|null }] }`.
- * Offline (nickname) login stays as it is: the servers run with `online-mode=false`.
+ * Minecraft uses an offline session: these servers run with `online-mode=false`.
  */
 export const SERVERS_URL = 'https://mc-world.egorka.fun/api/launcher/servers'
 
@@ -40,6 +40,11 @@ export const serverStatusSchema = z.object({
   players: serverPlayersSchema,
 })
 export type ServerStatusSnapshot = z.output<typeof serverStatusSchema>
+
+export const serverPlayerNamesSchema = z.object({
+  id: z.string(),
+  players: z.array(cleanText(64)).max(1024),
+})
 
 export const launcherServerSchema = z.object({
   id: z.string().min(1).max(128),

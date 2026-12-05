@@ -42,7 +42,7 @@ export function VersionSelect({
   const unavailable = disabled || items.length === 0
   return (
     <>
-      <label htmlFor={id} className="text-sm leading-[1.3] font-medium">
+      <label htmlFor={id} className="flex min-h-7 items-center text-sm leading-[1.3] font-medium">
         {t('version.label')}
       </label>
       <div className="relative min-w-0">

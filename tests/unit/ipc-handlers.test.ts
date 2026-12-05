@@ -298,12 +298,14 @@ describe('preload bridge', () => {
   }
   async function exerciseAll(b: ReturnType<typeof createBridge>) {
     await b.app.info(); await b.settings.get(); await b.settings.update({ memoryMb: 1 }); await b.session.get(); await b.session.setNickname('Steve')
+    await b.session.selectAccount(null); await b.session.signIn(null); await b.session.cancelSignIn()
+    await b.session.signOut('336edf2f-5440-3042-a4c9-f112227e3de9'); await b.session.recheck(); await b.session.openProfile()
     await b.versions.list({ includeUnverified: false }); await b.game.state(); await b.game.primary(); await b.game.install(); await b.game.cancel()
     await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
     await b.update.state(); await b.update.check(); await b.update.apply()
     await b.game.playServer('srv-1'); await b.servers.state(); await b.servers.refresh(); await b.servers.refreshStatuses()
-    await b.servers.cancelWake()
+    await b.servers.cancelWake(); await b.servers.players('336edf2f-5440-3042-a4c9-f112227e3de9')
   }
 
   it('uses exactly the contract channels, with the right payload shapes', async () => {

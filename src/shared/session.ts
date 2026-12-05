@@ -1,12 +1,19 @@
-/**
- * Offline-only session (ARCHITECTURE §6.1; the owner's decision 2026-12-04). There is no sign-in, no ownership check
- * and no secret: the session is derived from the nickname.
- */
+export interface WorldAccount {
+  id: string
+  nickname: string | null
+  displayName: string
+  avatarUrl: string | null
+  needsLogin: boolean
+}
+
+/** Public session data for the player picker and Minecraft launch UI. */
 export interface SessionSummary {
   /** The saved nickname, or `null` when none is set / the saved one is invalid. */
   nickname: string | null
   /** Offline UUID derived from the nickname (UUID v3 of `OfflinePlayer:<name>`), `null` without a nickname. */
   uuid: string | null
+  accounts?: WorldAccount[]
+  activeAccountId?: string | null
 }
 
 export interface LaunchSession {

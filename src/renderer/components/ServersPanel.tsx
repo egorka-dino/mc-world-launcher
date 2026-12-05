@@ -16,6 +16,7 @@ const statusCopy = {
 
 export interface ServersPanelProps {
   state: ServerListState | undefined
+  playerNames?: Record<string, string[]> | undefined
   /** The version the launcher will start (the version select). */
   gameVersion: string
   /** Versions the player can switch to from a version warning. */
@@ -42,18 +43,17 @@ function WakeTimer({ startedAt }: { startedAt: number }) {
 /** Russian agreement: 1, 21, 31… играет; everything else играют. */
 const playsOne = (n: number) => n % 10 === 1 && n % 100 !== 11
 
-/**
- * "Кто на сервере": the live player count of a working server. `names` is for later (MC World login): the site does not
- * give nicknames yet, so nothing passes it today.
- */
-export function PlayerCount({ players, names }: { players: NonNullable<LauncherServer['players']>; names?: readonly string[] | undefined }) {
-  const { online, max } = players
+/** Live count and, for the current MC World account, the site's player names. */
+export function PlayerCount({ players, names }: { players: LauncherServer['players']; names?: readonly string[] | undefined }) {
+  const { online, max } = players ?? {}
   return (
     <>
-      <span className="text-[13px] text-text-soft">
-        {online === 0 ? t('servers.nobody') : t(playsOne(online) ? 'servers.playersOne' : 'servers.playersMany', { online, max })}
-      </span>
-      {names && names.length > 0 && (
+      {online !== undefined && max !== undefined && (
+        <span className="text-[13px] text-text-soft">
+          {online === 0 ? t('servers.nobody') : t(playsOne(online) ? 'servers.playersOne' : 'servers.playersMany', { online, max })}
+        </span>
+      )}
+      {Array.isArray(names) && names.length > 0 && (
         <ul aria-label={t('servers.playerNames')} className="flex basis-full flex-wrap gap-x-2 text-[13px] text-text-soft">
           {names.map((name) => <li key={name} className="font-mono">{name}</li>)}
         </ul>
@@ -62,10 +62,11 @@ export function PlayerCount({ players, names }: { players: NonNullable<LauncherS
   )
 }
 
-function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion, onCancelWake, join }: {
+function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion, onCancelWake, join, names }: {
   server: LauncherServer
   join: ServerJoinState | undefined
-} & Omit<ServersPanelProps, 'state' | 'onRefresh'>) {
+  names?: string[] | undefined
+} & Omit<ServersPanelProps, 'state' | 'onRefresh' | 'playerNames'>) {
   const id = useId()
   const status = statusCopy[server.status]
   const serverVersion = minecraftVersionOf(server.version)
@@ -77,7 +78,7 @@ function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion,
         <p id={`${id}-name`} className="truncate font-semibold" title={server.name}>
           {server.name}
         </p>
-        <span className="flex flex-wrap items-baseline gap-x-3">
+        <div className="flex flex-wrap items-baseline gap-x-3">
           {join?.kind === 'waking' ? (
             <>
               <span role="status"><Status tone="busy">{t('servers.waking')}</Status></span>
@@ -86,12 +87,12 @@ function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion,
           ) : (
             <>
               <Status tone={status.tone}>{t(status.key)}</Status>
-              {server.status === 'online' && server.players && (
-                <PlayerCount players={server.players} />
+              {server.status === 'online' && (
+                <PlayerCount players={server.players} names={names} />
               )}
             </>
           )}
-        </span>
+        </div>
         {mismatch && (
           <p className="text-[13px] leading-[1.4] text-accent-2">
             {t('servers.versionMismatch', { server: serverVersion, game: gameVersion })}
@@ -132,7 +133,7 @@ function ServerRow({ server, gameVersion, versions, disabled, onPlay, onVersion,
 }
 
 /** "Серверы MC World" (item #61): the servers marked on the site, each with a one-click join. */
-export function ServersPanel({ state, gameVersion, versions, disabled, onRefresh, onPlay, onVersion, onCancelWake }: ServersPanelProps) {
+export function ServersPanel({ state, playerNames, gameVersion, versions, disabled, onRefresh, onPlay, onVersion, onCancelWake }: ServersPanelProps) {
   const id = useId()
   const loading = state?.loading ?? true
   const nothing = !state || state.source === null
@@ -171,6 +172,7 @@ export function ServersPanel({ state, gameVersion, versions, disabled, onRefresh
               <ul>
                 {state.servers.map((server) => (
                   <ServerRow key={server.id} server={server} gameVersion={gameVersion} versions={versions}
+                    names={playerNames?.[server.id]}
                     disabled={disabled || waking || loading} onPlay={onPlay} onVersion={onVersion}
                     onCancelWake={onCancelWake} join={state.join?.id === server.id ? state.join : undefined} />
                 ))}
