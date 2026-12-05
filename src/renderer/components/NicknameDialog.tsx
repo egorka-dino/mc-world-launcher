@@ -78,7 +78,6 @@ export function NicknameDialog({
   return (
     <Overlay
       aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-intro`}
       initialFocus={input}
       className="w-[520px]"
       onDismiss={dismiss}
@@ -98,9 +97,6 @@ export function NicknameDialog({
           </IconButton>
         </div>
         <div className="space-y-4 px-5 pb-5">
-          <p id={`${id}-intro`} className="text-[15px] text-text-soft">
-            {t('nick.intro')}
-          </p>
           <div className="flex flex-col gap-1">
             <label htmlFor={id} className="text-sm leading-[1.3] font-medium">
               {t('profile.label')}
@@ -110,7 +106,8 @@ export function NicknameDialog({
               id={id}
               value={draft}
               aria-invalid={invalid}
-              aria-describedby={`${id}-hint`}
+              aria-describedby={invalid ? `${id}-hint` : undefined}
+              title={t('nick.intro')}
               spellCheck={false}
               autoComplete="off"
               placeholder={t('profile.placeholder')}
@@ -124,9 +121,9 @@ export function NicknameDialog({
             <p
               id={`${id}-hint`}
               aria-live="polite"
-              className={`text-[13px] ${invalid ? 'text-danger-text' : 'text-text-soft'}`}
+              className="min-h-[18px] text-[13px] text-danger-text"
             >
-              {t('profile.error')}
+              {invalid && t('profile.error')}
             </p>
           </div>
           {issue && (

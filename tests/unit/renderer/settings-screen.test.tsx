@@ -116,3 +116,14 @@ it('anchors the visually hidden switch input within the settings page', () => {
   show(16384)
   expect(screen.getByRole('switch').closest('.settings-page')).toBeTruthy()
 })
+
+it('keeps helper captions out of the page and offers them as tooltips; only the memory warning stays inline', () => {
+  show(8192)
+  for (const caption of [/В компьютере/, /Миры и скриншоты/, /могут не запуститься/]) expect(screen.queryByText(caption)).toBeNull()
+  expect(screen.getByRole('slider', { name: 'Память для игры' }).title).toBe('В компьютере 8 ГБ. Рекомендуем 2 ГБ.')
+  expect(screen.getByTitle('Миры и скриншоты хранятся здесь. Лаунчер их не удаляет.')).toBeTruthy()
+  expect(screen.getByTitle('Эти версии могут не запуститься.')).toBeTruthy()
+  const slider = screen.getByRole('slider')
+  fireEvent.change(slider, { target: { value: '6144' } })
+  expect(screen.getByText('Много памяти: компьютер может тормозить.')).toBeTruthy()
+})

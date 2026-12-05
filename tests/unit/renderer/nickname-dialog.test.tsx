@@ -74,6 +74,16 @@ it.each(['ab', 'abcdefghijklmnopq', 'Игорь'])(
   },
 )
 
+it('shows no intro or rule caption until the nickname is invalid', async () => {
+  const { user, input } = await open()
+  expect(screen.queryByText('Придумай ник: так тебя будут видеть в игре.')).toBeNull()
+  expect(input.title).toBe('Придумай ник: так тебя будут видеть в игре.')
+  expect(screen.queryByText('От 3 до 16 символов: латинские буквы, цифры и _')).toBeNull()
+  await user.type(input, 'ab')
+  await user.keyboard('{Enter}')
+  expect(screen.getByText('От 3 до 16 символов: латинские буквы, цифры и _')).toBeTruthy()
+})
+
 it('saves before launching on Enter and returns focus to the opener', async () => {
   const { opener, user, save, launch, input } = await open()
   await user.type(input, 'New_Steve')

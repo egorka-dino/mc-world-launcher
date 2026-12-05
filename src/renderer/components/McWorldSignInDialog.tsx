@@ -2,13 +2,14 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { LoaderCircle, X } from 'lucide-react'
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
-import googleIcon from '../../../design/assets/google.svg'
+import logo from '../assets/logo.png'
 import { invoke } from '../bridge'
 import { errorCopy, t } from '../i18n/t'
 import { Button, IconButton } from './ui/Button'
 import { Overlay } from './ui/Overlay'
 
-export function GoogleSignInDialog({
+/** Signs a player in to their MC World account in the browser; the site handles its own login options. */
+export function McWorldSignInDialog({
   bridge,
   disabled,
   onDismiss,
@@ -55,24 +56,20 @@ export function GoogleSignInDialog({
     <Overlay
       className="w-[475px] p-[19px]"
       aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-intro`}
       initialFocus={submitButton}
       onDismiss={dismiss}
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 id={`${id}-title`} className="text-[22px] font-semibold">
-          {t('accounts.googleTitle')}
+          {t('accounts.signInTitle')}
         </h2>
         <IconButton label={t('common.close')} onClick={dismiss} disabled={pending}>
           <X size={18} aria-hidden />
         </IconButton>
       </div>
-      <p id={`${id}-intro`} className="rounded-[var(--radius)] border border-border px-3 py-2 text-text-soft">
-        {t('accounts.googleIntro')}
-      </p>
       {issue && (
         <p
-          className="mt-3 rounded-[var(--radius)] border border-danger px-3 py-2 text-danger-text"
+          className="rounded-[var(--radius)] border border-danger px-3 py-2 text-danger-text"
           role="alert"
         >
           {error.code === 'CANCELLED' ? t('accounts.cancelled') : `${issue.title}. ${issue.hint}`}
@@ -91,9 +88,15 @@ export function GoogleSignInDialog({
       ) : (
         <div className="mt-4 flex flex-wrap justify-end gap-2">
           <Button onClick={dismiss}>{t('nick.cancel')}</Button>
-          <Button ref={submitButton} variant="primary" onClick={() => void signIn()} disabled={disabled}>
-            <img src={googleIcon} alt="" width={18} height={18} />
-            {t(error ? 'action.retry' : 'accounts.googleContinue')}
+          <Button
+            ref={submitButton}
+            variant="primary"
+            title={t('accounts.signInIntro')}
+            onClick={() => void signIn()}
+            disabled={disabled}
+          >
+            <img src={logo} alt="" width={18} height={18} />
+            {t(error ? 'action.retry' : 'accounts.signInContinue')}
           </Button>
         </div>
       )}

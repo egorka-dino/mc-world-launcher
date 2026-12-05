@@ -48,12 +48,11 @@ export function GameDirectorySetting({
   return (
     <section className="settings-field settings-grid">
       <h2 className="text-lg font-semibold">
-        <label htmlFor={id}>{t('settings.gameDir')}</label>
+        <label htmlFor={id} title={t('settings.gameDirHint')}>{t('settings.gameDir')}</label>
       </h2>
       <div className="flex items-center gap-2">
         <Input
           id={id}
-          aria-describedby={`${id}-hint`}
           className="font-mono text-[13px] font-medium"
           value={path}
           title={path}
@@ -67,9 +66,6 @@ export function GameDirectorySetting({
           <Folder size={18} aria-hidden />
         </IconButton>
       </div>
-      <p id={`${id}-hint`} className="text-[13px] text-text-soft">
-        {t('settings.gameDirHint')}
-      </p>
       <SettingError error={error} />
     </section>
   )

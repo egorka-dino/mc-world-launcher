@@ -87,3 +87,25 @@
 | Детали журнала | Один полноразмерный режим, фильтр текущих уровней, история до 2000 строк и прежние правила хранения. Копирование и локальный файл содержат видимые строки. Диагностический отчёт сохраняет существующий формат. |
 
 Новые IPC-каналы, разрешения, миграция данных и изменения релиза не потребовались.
+
+## 0.5.1: вход через MC World и подсказки
+
+Сняты в рабочем Electron (сборка `--mode e2e`) на macOS с временным `userData`. Для состояния со входом лаунчер получил сохранённый аккаунт в `accounts.json`. Тестовая обвязка в том же процессе подменяла только ответы `/oauth/token` и `/api/launcher/me` и системное хранилище ключей. Остальные запросы шли в сеть.
+
+| Состояние | Снимки |
+|---|---|
+| Без входа | [Меню «Кто играет» с «Войти через MC World»](launcher-comparisons/80-after-player-menu.jpg), [Диалог входа](launcher-comparisons/80-after-sign-in-dialog.jpg) |
+| Вход выполнен | [Первый запуск](launcher-comparisons/80-signed-in-launch1-menu.jpg), [После перезапуска](launcher-comparisons/80-signed-in-relaunch-menu.jpg): кнопки входа нет |
+| После «Выйти» | [Сразу](launcher-comparisons/80-signed-out-after-logout-menu.jpg), [После перезапуска](launcher-comparisons/80-signed-out-relaunch-menu.jpg): кнопка снова видна |
+| Сессия истекла | [«Войти снова» и «Войти через MC World»](launcher-comparisons/80-expired-menu.jpg) |
+
+Поясняющие подписи убраны с экранов и перенесены во всплывающие подсказки. Слева было, справа стало:
+
+| Экран | До | После |
+|---|---|---|
+| Меню «Кто играет» | [до](launcher-comparisons/80-before-player-menu.jpg) | [после](launcher-comparisons/80-after-player-menu.jpg) |
+| Диалог входа | [до](launcher-comparisons/80-before-sign-in-dialog.jpg) | [после](launcher-comparisons/80-after-sign-in-dialog.jpg) |
+| Диалог ника | [до](launcher-comparisons/80-before-nickname-dialog.jpg) | [после](launcher-comparisons/80-after-nickname-dialog.jpg) |
+| Настройки | [до](launcher-comparisons/80-before-settings.jpg) | [после](launcher-comparisons/80-after-settings.jpg) |
+
+Состояния, предупреждения, ошибки и пустые состояния остались на экране: «Много памяти…», «Скачаем при первом запуске», блокировка настроек во время игры, «Скины в этой версии пока не работают», подсказки серверов после действия, пустые журнал и гардероб.

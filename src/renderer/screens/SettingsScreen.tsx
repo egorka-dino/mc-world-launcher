@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { publicError } from '@shared/errors'
 import type { ErrorCode, PublicError } from '@shared/errors'
 import type { AppInfo, IpcResult, LauncherBridge } from '@shared/ipc'
@@ -65,7 +65,6 @@ export default function SettingsScreen({
   onOpenLogs,
   waking = false,
 }: SettingsScreenProps) {
-  const id = useId()
   const locked = waking || !game || BUSY_KINDS.includes(game.kind)
   const [settingsIssue, setSettingsIssue] = useState<PublicError>()
   const [diagnosticsIssue, setDiagnosticsIssue] = useState<PublicError>()
@@ -134,13 +133,12 @@ export default function SettingsScreen({
           onSave={(gameDir) => updateSettings({ gameDir })}
         />
         <section className="settings-field">
-          <label className="flex min-h-11 items-center gap-3">
+          <label className="flex min-h-11 items-center gap-3" title={t('settings.unverifiedHint')}>
             <input
               type="checkbox"
               role="switch"
               checked={settings.showUnverified}
               disabled={savingFilter}
-              aria-describedby={id}
               className="peer sr-only"
               onChange={async (event) => {
                 setSavingFilter(true)
@@ -159,9 +157,6 @@ export default function SettingsScreen({
             </span>
             {t('settings.unverified')}
           </label>
-          <p id={id} className="text-[13px] text-text-soft">
-            {t('settings.unverifiedHint')}
-          </p>
           <SettingError error={settingsIssue} />
         </section>
       </section>
