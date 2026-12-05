@@ -120,10 +120,11 @@ it('refreshes the same head URL in the picker and wardrobe after sign-in and on 
   const ui = userEvent.setup()
   render(<App />)
   await ui.click(await screen.findByRole('button', { name: 'Гардероб' }))
-  const preview = screen.getByRole('region', { name: 'Аватар игрока' })
+  // The wardrobe remounts for each account, so look the panel up again every time.
+  const preview = () => screen.getByRole('region', { name: 'Модель игрока' })
   const picker = () => screen.getByRole('button', { name: /Кто играет: Alex_99/ })
   const expectHead = async (png: string) => waitFor(() => {
-    expect(heads(preview)).toEqual([imageUrl(png), imageUrl(png)])
+    expect(heads(preview())).toEqual([imageUrl(png)])
     expect(heads(picker())).toEqual([imageUrl(png)])
   })
   await expectHead(red)
@@ -131,9 +132,9 @@ it('refreshes the same head URL in the picker and wardrobe after sign-in and on 
 
   await ui.click(picker())
   await ui.click(screen.getByRole('button', { name: 'Выйти' }))
-  expect(heads(preview)).toEqual([])
+  expect(heads(preview())).toEqual([])
   currentPng = blue
-  await ui.click(screen.getByRole('button', { name: 'Войти через MC World' }))
+  await ui.click(within(screen.getByRole('dialog', { name: 'Кто играет' })).getByRole('button', { name: 'Войти через MC World' }))
   await ui.click(screen.getByRole('button', { name: 'Продолжить' }))
   await expectHead(blue)
 

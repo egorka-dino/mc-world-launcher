@@ -1,15 +1,23 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import type { AccountProfile, AccountTokens, McWorldAccountApi } from '@core/ports'
+import type { AccountProfile, AccountTokens, McWorldAccountApi, McWorldWardrobeApi } from '@core/ports'
 import { LauncherError } from '@shared/errors'
 import { usernameSchema } from '@shared/settings'
 import { serverPlayerNamesSchema } from '@shared/servers'
+import {
+  parseWardrobeItems, pngSize, WARDROBE_PAGE_SIZE, WARDROBE_TEXTURE_MAX_BYTES, wardrobeErrorSchema, wardrobeListSchema,
+  wardrobeStateSchema,
+} from '@shared/wardrobe'
+import type { WardrobeKind, WardrobePage, WardrobeSelection } from '@shared/wardrobe'
 import { createPkce, listenForCallback } from './loopback'
 
 export const MC_WORLD_ORIGIN = 'https://mc-world.egorka.fun'
 export const PLAYER_URL = `${MC_WORLD_ORIGIN}/player`
 const CLIENT_ID = 'mc-world-launcher'
 const SCOPE = 'launcher:profile'
+/** Asked for only from the wardrobe, with its own consent page on the site. A refreshed old grant keeps its old scope. */
+export const WARDROBE_SCOPE = 'launcher:wardrobe'
+export const WARDROBE_SCOPES = `${SCOPE} ${WARDROBE_SCOPE}`
 
 export const accountProfileSchema = z.object({
   nickname: usernameSchema.nullable(),
@@ -21,25 +29,28 @@ const tokenSchema = z.object({
   access_token: z.string().min(1).max(8192),
   refresh_token: z.string().min(1).max(8192),
   expires_in: z.int().positive(),
+  scope: z.string().max(1024).optional(),
 })
 
 const grantErrorSchema = z.object({ error: z.string() })
 
-export class McWorldApi implements McWorldAccountApi {
+export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
   constructor(
     private readonly openExternal: (url: string) => Promise<void>,
     private readonly request: typeof fetch = fetch,
+    /** The site. Only a local test build (`--mode e2e`) passes another origin, a mock on 127.0.0.1. */
+    private readonly origin: string = MC_WORLD_ORIGIN,
   ) {}
 
-  async authorize(signal: AbortSignal): Promise<AccountTokens> {
+  async authorize(signal: AbortSignal, scope: string = SCOPE): Promise<AccountTokens> {
     const { verifier, challenge, state } = createPkce()
-    const callback = await listenForCallback(state, MC_WORLD_ORIGIN)
+    const callback = await listenForCallback(state, this.origin)
     signal.addEventListener('abort', callback.close, { once: true })
     try {
       signal.throwIfAborted()
-      const url = new URL('/oauth/authorize', MC_WORLD_ORIGIN)
+      const url = new URL('/oauth/authorize', this.origin)
       url.search = new URLSearchParams({
-        response_type: 'code', client_id: CLIENT_ID, scope: SCOPE, redirect_uri: callback.redirectUri,
+        response_type: 'code', client_id: CLIENT_ID, scope, redirect_uri: callback.redirectUri,
         code_challenge_method: 'S256', code_challenge: challenge, state,
       }).toString()
       const opening = this.openExternal(url.href).then(() => callback.result, () => {
@@ -67,7 +78,7 @@ export class McWorldApi implements McWorldAccountApi {
   }
 
   openProfile(): Promise<void> {
-    return this.openExternal(PLAYER_URL).catch(() => { throw new LauncherError('ACCOUNT_LOGIN_FAILED') })
+    return this.openExternal(new URL('/player', this.origin).href).catch(() => { throw new LauncherError('ACCOUNT_LOGIN_FAILED') })
   }
 
   async me(token: string): Promise<AccountProfile> {
@@ -99,6 +110,101 @@ export class McWorldApi implements McWorldAccountApi {
     const result = this.parse(serverPlayerNamesSchema, await this.bearerJson(response))
     if (result.id !== id) throw new LauncherError('ACCOUNT_UNAVAILABLE')
     return { players: [...new Set(result.players)] }
+  }
+
+  async wardrobeList<K extends WardrobeKind>(token: string, kind: K, cursor: string | null): Promise<Omit<WardrobePage<K>, 'accountId'>> {
+    const query = new URLSearchParams({ limit: String(WARDROBE_PAGE_SIZE) })
+    if (cursor !== null) query.set('cursor', cursor)
+    const response = await this.get(`/api/launcher/wardrobe/${kind}?${query.toString()}`, token)
+    if (!response.ok) await this.wardrobeFailure(response)
+    const page = this.parse(wardrobeListSchema, await this.json(response))
+    return { kind, hasProfile: page.hasProfile, activeId: page.activeId, items: parseWardrobeItems(kind, page.items), nextCursor: page.nextCursor }
+  }
+
+  async wardrobeTexture(token: string, kind: WardrobeKind, id: string): Promise<{ png: Uint8Array; width: number; height: number }> {
+    const response = await this.get(`/api/launcher/wardrobe/${kind}?${new URLSearchParams({ id }).toString()}`, token)
+    if (!response.ok) await this.wardrobeFailure(response, 'WARDROBE_ITEM_MISSING')
+    if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'image/png') {
+      await response.body?.cancel()
+      throw new LauncherError('ACCOUNT_UNAVAILABLE', { details: 'wardrobe texture is not image/png' })
+    }
+    const png = await this.limitedBody(response, WARDROBE_TEXTURE_MAX_BYTES)
+    const size = pngSize(png)
+    if (!size) throw new LauncherError('ACCOUNT_UNAVAILABLE', { details: 'wardrobe texture is not a PNG' })
+    return { png, ...size }
+  }
+
+  async wardrobeSelect(token: string, kind: WardrobeKind, id: string | null, previousId: string | null): Promise<Omit<WardrobeSelection, 'accountId'>> {
+    const response = await this.fetch(`/api/launcher/wardrobe/${kind}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, previousId }),
+    })
+    if (response.ok) return { kind, outcome: 'applied', state: this.parse(wardrobeStateSchema, await this.json(response)) }
+    if (response.status === 404) {
+      await response.body?.cancel()
+      return { kind, outcome: 'missing', state: null }
+    }
+    if (response.status === 409) {
+      const body = await this.json(response)
+      const error = wardrobeErrorSchema.safeParse(body)
+      const state = wardrobeStateSchema.safeParse(body)
+      if (error.success && state.success && (error.data.error === 'selection_conflict' || error.data.error === 'profile_required')) {
+        return { kind, outcome: error.data.error === 'profile_required' ? 'profileRequired' : 'conflict', state: state.data }
+      }
+      throw new LauncherError('ACCOUNT_UNAVAILABLE', { details: 'unexpected wardrobe conflict reply' })
+    }
+    return this.wardrobeFailure(response)
+  }
+
+  /** 401 rotates the access token once (McWorldAccounts.authorized); 403 means this grant predates wardrobe consent. */
+  private async wardrobeFailure(response: Response, notFound: 'WARDROBE_ITEM_MISSING' | 'ACCOUNT_UNAVAILABLE' = 'ACCOUNT_UNAVAILABLE'): Promise<never> {
+    let code = ''
+    try {
+      const parsed = wardrobeErrorSchema.safeParse(await response.json())
+      if (parsed.success) code = parsed.data.error
+    } catch {
+      // The status decides; a body that is not JSON adds nothing.
+    }
+    const details = `wardrobe HTTP ${response.status}${code ? ` ${code}` : ''}`
+    if (response.status === 401) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED', { details })
+    if (response.status === 403) throw new LauncherError('WARDROBE_CONSENT_REQUIRED', { details })
+    if (response.status === 404) throw new LauncherError(notFound, { details })
+    throw new LauncherError('ACCOUNT_UNAVAILABLE', { details })
+  }
+
+  private async limitedBody(response: Response, limit: number): Promise<Uint8Array> {
+    const declared = Number(response.headers.get('content-length'))
+    if (Number.isFinite(declared) && declared > limit) {
+      await response.body?.cancel()
+      throw new LauncherError('ACCOUNT_UNAVAILABLE', { details: 'wardrobe texture is too large' })
+    }
+    const reader = response.body?.getReader()
+    if (!reader) throw new LauncherError('ACCOUNT_UNAVAILABLE')
+    const chunks: Uint8Array[] = []
+    let size = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > limit) {
+          await reader.cancel()
+          throw new LauncherError('ACCOUNT_UNAVAILABLE', { details: 'wardrobe texture is too large' })
+        }
+        chunks.push(value)
+      }
+    } catch (e) {
+      if (e instanceof LauncherError) throw e
+      throw new LauncherError('ACCOUNT_UNAVAILABLE')
+    }
+    const out = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) {
+      out.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return out
   }
 
   private async exchange(fields: Record<string, string>): Promise<AccountTokens> {
@@ -133,7 +239,7 @@ export class McWorldApi implements McWorldAccountApi {
 
   private async fetch(path: string, init: RequestInit): Promise<Response> {
     try {
-      return await this.request(new URL(path, MC_WORLD_ORIGIN), {
+      return await this.request(new URL(path, this.origin), {
         ...init, redirect: 'error', signal: AbortSignal.timeout(8000),
       })
     } catch {

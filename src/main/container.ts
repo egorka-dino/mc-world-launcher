@@ -29,6 +29,7 @@ import { SessionServiceImpl } from '@core/services/SessionService'
 import { ServerServiceImpl } from '@core/services/ServerService'
 import { SettingsServiceImpl } from '@core/services/SettingsService'
 import { SkinService } from '@core/services/SkinService'
+import { WardrobeService } from '@core/services/WardrobeService'
 import { VersionServiceImpl } from '@core/services/VersionService'
 import type { DiagnosticsService, ServerService, SettingsService, VersionService, JavaService } from '@core/services/types'
 import { LauncherError } from '@shared/errors'
@@ -52,6 +53,8 @@ export interface ContainerInput {
   /** Where the MC-World server list comes from (the site's API unless a local test build overrides it). */
   serversUrl?: string | undefined
   accountPlatform?: { secrets: SecretStorage; openExternal(url: string): Promise<void> }
+  /** The MC World site for sign-in and the wardrobe. Only a local test build (`--mode e2e`) passes a mock origin. */
+  siteOrigin?: string | undefined
 }
 
 export interface Container {
@@ -61,6 +64,8 @@ export interface Container {
   appInfo: AppInfo
   settings: SettingsService
   session: SessionServiceImpl
+  /** Present when accounts are available (Electron with secure storage). */
+  wardrobe?: WardrobeService | undefined
   versions: VersionService
   java: JavaService
   servers: ServerService
@@ -104,11 +109,17 @@ export function createContainer(input: ContainerInput): Container {
     onChange: (cb) => settings.onChange(cb),
   }
   const accountPlatform = input.accountPlatform
-  const accounts = accountPlatform && new McWorldAccounts(
+  const siteApi = accountPlatform && new McWorldApi(accountPlatform.openExternal, fetch, input.siteOrigin)
+  const accounts = accountPlatform && siteApi && new McWorldAccounts(
     new AccountStore(join(input.userDataDir, 'accounts.json'), accountPlatform.secrets),
-    new McWorldApi(accountPlatform.openExternal),
-    () => { session.publish() },
+    siteApi,
+    () => {
+      // Drop the previous account's private textures before anyone hears about the switch.
+      wardrobe?.syncAccount()
+      session.publish()
+    },
   )
+  const wardrobe: WardrobeService | undefined = accounts && siteApi && new WardrobeService(accounts, siteApi)
   const session: SessionServiceImpl = new SessionServiceImpl(new ProfileServiceImpl(settings), accounts)
 
   const versions = new VersionServiceImpl({
@@ -208,6 +219,7 @@ export function createContainer(input: ContainerInput): Container {
     appInfo: { version: input.appVersion, platform: input.system.platform, arch: input.system.arch, totalMemoryMb: input.system.totalMemoryMb },
     settings,
     session,
+    wardrobe,
     versions,
     java,
     servers,
