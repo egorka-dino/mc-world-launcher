@@ -17,7 +17,7 @@ const noNodeProtocol = { group: ['node:*'], message: 'Node built-ins are not all
 const restricted = (paths, patterns = []) => ({ 'no-restricted-imports': ['error', { paths, patterns }] })
 
 export default tseslint.config(
-  { ignores: ['out/**', 'dist/**', 'node_modules/**', '.spike/**', 'coverage/**'] },
+  { ignores: ['out/**', 'dist/**', 'node_modules/**', '.spike/**', 'coverage/**', 'design/prototype/**', 'design/assets/**', 'design/verification/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

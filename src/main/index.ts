@@ -72,22 +72,26 @@ function buildContainer(): Container {
   })
 }
 
-/** E2E only: type names into the real name field, capture the window page and measure that nothing moves. */
+/** E2E only: open the nickname editor, capture its validation states and measure the window layout. */
 async function uiCheck(dir: string): Promise<void> {
   mkdirSync(dir, { recursive: true })
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
   await sleep(2500)
   const w = mainWindow
   if (!w) return
+  await w.webContents.executeJavaScript("document.querySelector('.profile-trigger')?.click()")
+  await sleep(200)
+  await w.webContents.executeJavaScript("document.querySelector('[data-action=edit-nickname]')?.click()")
+  await sleep(200)
   const measure = (): Promise<string> =>
     w.webContents.executeJavaScript(`JSON.stringify((() => {
       const r = (el) => { const b = el?.getBoundingClientRect(); return b && { top: Math.round(b.top), height: Math.round(b.height), left: Math.round(b.left) } }
-      const input = document.querySelector('input')
-      return { header: r(document.querySelector('header')), brand: r(document.querySelector('header img')), input: r(input), hint: r(document.querySelector('[id$="-hint"]')), select: r(document.querySelector('button[aria-haspopup], select, [role=combobox]')), play: r(document.querySelector('.ui-button-play')) }
+      const input = document.querySelector('dialog[open] input')
+      return { header: r(document.querySelector('header')), brand: r(document.querySelector('header img')), input: r(input), hint: r(document.querySelector('dialog[open] [id$="-hint"]')), select: r(document.querySelector('.version-trigger')), play: r(document.querySelector('.ui-button-play')) }
     })())`)
   const type = (text: string): Promise<unknown> =>
     w.webContents.executeJavaScript(`(() => {
-      const el = document.querySelector('input'); el.focus()
+      const el = document.querySelector('dialog[open] input'); el.focus()
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(text)})
       el.dispatchEvent(new Event('input', { bubbles: true })); el.blur()
     })()`)

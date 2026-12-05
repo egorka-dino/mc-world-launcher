@@ -1,10 +1,11 @@
 import { useId, useState } from 'react'
+import { Folder, FolderOpen } from 'lucide-react'
 import type { PublicError } from '@shared/errors'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import { toast } from 'sonner'
 import { invoke } from '../../bridge'
 import { t } from '../../i18n/t'
-import { Button } from '../ui/Button'
+import { IconButton } from '../ui/Button'
 import { Input } from '../ui/Input'
 import { SettingError } from './SettingError'
 
@@ -45,36 +46,26 @@ export function GameDirectorySetting({
   }
 
   return (
-    <section className="space-y-2 border-b border-border py-5">
+    <section className="settings-field settings-grid">
       <h2 className="text-lg font-semibold">
         <label htmlFor={id}>{t('settings.gameDir')}</label>
       </h2>
-      <Input
-        id={id}
-        aria-describedby={`${id}-hint`}
-        className="font-mono text-[13px] font-medium"
-        value={path}
-        title={path}
-        disabled={disabled}
-        readOnly
-      />
-      <div className="flex flex-wrap gap-2">
-        <Button
-          onClick={() => {
-            void pick()
-          }}
-          disabled={disabled || pending}
-        >
-          {t('settings.change')}
-        </Button>
-        <Button
-          onClick={() => {
-            void openFolder()
-          }}
+      <div className="flex items-center gap-2">
+        <Input
+          id={id}
+          aria-describedby={`${id}-hint`}
+          className="font-mono text-[13px] font-medium"
+          value={path}
+          title={path}
           disabled={disabled}
-        >
-          {t('settings.openFolder')}
-        </Button>
+          readOnly
+        />
+        <IconButton label={t('settings.change')} disabled={disabled || pending} onClick={() => void pick()}>
+          <FolderOpen size={18} aria-hidden />
+        </IconButton>
+        <IconButton label={t('settings.openFolder')} disabled={disabled} onClick={() => void openFolder()}>
+          <Folder size={18} aria-hidden />
+        </IconButton>
       </div>
       <p id={`${id}-hint`} className="text-[13px] text-text-soft">
         {t('settings.gameDirHint')}

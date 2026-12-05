@@ -19,20 +19,24 @@ export function InstallProgress({ progress }: { progress: InstallProgressData })
     totalFiles === null || percent === undefined
       ? t('progress.filesDone', { done: formatNumber(doneFiles) })
       : t('progress.files', { done: formatNumber(doneFiles), total: formatNumber(totalFiles) })
+  const details =
+    percent !== undefined && totalBytes !== null
+      ? `${t('progress.bytes', { done: formatMb(doneBytes), total: formatMb(totalBytes) })} · ${files}`
+      : files
+
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-2 text-sm">
-        <span>{label}</span>
+        <span className="truncate" title={label}>
+          {label}
+        </span>
         {percent !== undefined && (
           <strong className="shrink-0 font-semibold tabular-nums">{percent} %</strong>
         )}
       </div>
       <Progress label={label} {...(percent === undefined ? {} : { percent })} />
-      <div className="text-[13px] text-text-soft tabular-nums">
-        {percent !== undefined && totalBytes !== null && (
-          <>{t('progress.bytes', { done: formatMb(doneBytes), total: formatMb(totalBytes) })} · </>
-        )}
-        {files}
+      <div className="truncate text-[13px] text-text-soft tabular-nums" title={details}>
+        {details}
       </div>
     </div>
   )

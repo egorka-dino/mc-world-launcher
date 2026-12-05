@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { publicError } from '@shared/errors'
@@ -43,7 +43,7 @@ const states = [
   ],
 ] satisfies [GameState | undefined, string, boolean, string][]
 
-const callbacks = { onPrimary: vi.fn(), onDraft: vi.fn(), onBlur: vi.fn(), onVersion: vi.fn() }
+const callbacks = { onPrimary: vi.fn(), onVersion: vi.fn() }
 
 it.each(states)('renders the action for %j', (game, label, disabled, variant) => {
   render(
@@ -52,8 +52,9 @@ it.each(states)('renders the action for %j', (game, label, disabled, variant) =>
       install={game?.kind === 'idle' ? game.install : 'unknown'}
       items={[]}
       selected="1.21.1"
-      draft="Steve"
-      invalid={false}
+      profile={null}
+      noVersions={false}
+      waking={false}
       pending={false}
       {...callbacks}
     />,
@@ -80,51 +81,19 @@ it('announces progress at 25 percent steps and keeps the full progress value ava
       install="unknown"
       items={[]}
       selected="1.21.1"
-      draft="Steve"
-      invalid={false}
+      profile={null}
+      noVersions={false}
+      waking={false}
       pending={false}
       {...callbacks}
     />,
   )
   expect(screen.getByText('Скачиваем игру, 25 процентов')).toBeTruthy()
-  expect(screen.getByRole<HTMLProgressElement>('progressbar').value).toBe(47)
-})
-
-it('preserves invalid nickname text and opens the dialog on one Enter press', async () => {
-  const user = userEvent.setup()
-  const { bridge } = createFakeBridge()
-  const onNeedNickname = vi.fn()
-  const saveNickname = vi.spyOn(bridge.session, 'setNickname')
-  const primary = vi.spyOn(bridge.game, 'primary')
-  render(
-    <PlayScreen
-      bridge={bridge}
-      game={{ kind: 'idle', install: 'installed' }}
-      gameError={undefined}
-      lastInstall="installed"
-      session={{ nickname: 'Steve', uuid: 'local' }}
-      settings={undefined}
-      versions={undefined}
-      versionsError={undefined}
-      updateSettings={bridge.settings.update}
-      saveNickname={bridge.session.setNickname}
-      refreshVersions={vi.fn()}
-      onOpenLogs={vi.fn()}
-      onSettings={vi.fn()}
-      onNeedNickname={onNeedNickname}
-    />,
-  )
-  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Имя игрока' })
-  await user.clear(input)
-  await user.type(input, 'ab')
-  await user.tab()
-  expect(input.value).toBe('ab')
-  expect(screen.getByText('Нужно 3–16 символов: A–Z, 0–9, _')).toBeTruthy()
-  screen.getByRole('button', { name: 'Играть' }).focus()
-  await user.keyboard('{Enter}')
-  expect(onNeedNickname).toHaveBeenCalledExactlyOnceWith('ab')
-  expect(saveNickname).not.toHaveBeenCalled()
-  expect(primary).not.toHaveBeenCalled()
+  const progress = screen.getByRole<HTMLProgressElement>('progressbar')
+  expect(progress.value).toBe(47)
+  expect(progress.closest('footer')?.classList.contains('play-bar-installing')).toBe(true)
+  expect(screen.getByTitle('Скачиваем игру · библиотеки').classList.contains('truncate')).toBe(true)
+  expect(screen.getByTitle(/МБ · 7 из 10 файлов/).classList.contains('truncate')).toBe(true)
 })
 
 function playScreen(over: Record<string, unknown>) {
@@ -133,51 +102,131 @@ function playScreen(over: Record<string, unknown>) {
     <PlayScreen
       bridge={bridge} game={{ kind: 'idle', install: 'installed' }} gameError={undefined} lastInstall="installed"
       session={{ nickname: '', uuid: null }} settings={undefined} versions={undefined} versionsError={undefined}
-      updateSettings={bridge.settings.update} saveNickname={bridge.session.setNickname} refreshVersions={vi.fn()}
+      updateSettings={bridge.settings.update} refreshVersions={vi.fn()}
       onOpenLogs={vi.fn()} onSettings={vi.fn()} onNeedNickname={vi.fn()} {...over}
     />,
   )
 }
 
-it('an empty nickname shows no hint under the field (the line stays reserved)', () => {
-  playScreen({})
-  expect(screen.queryByText(/От 3 до 16 символов/)).toBeNull()
-  expect(screen.queryByText('Без входа в аккаунт')).toBeNull()
-  expect(document.querySelector('[id$="-hint"]')?.className).toContain('h-[18px]')
+it('opens nickname entry on a single Enter press when there is no profile', async () => {
+  const onNeedNickname = vi.fn()
+  playScreen({ onNeedNickname })
+  screen.getByRole('button', { name: 'Играть' }).focus()
+  await userEvent.keyboard('{Enter}')
+  expect(onNeedNickname).toHaveBeenCalledExactlyOnceWith('')
 })
 
-it('keeps the signed-in nickname read-only and lets the player choose and recheck it on the site', async () => {
+it('offers nickname entry and Google sign-in on a fresh install and restores focus on Escape', async () => {
+  const onEditNickname = vi.fn()
+  playScreen({ onEditNickname, session: { nickname: null, uuid: null, accounts: [] } })
+  const trigger = screen.getByRole('button', { name: /Кто играет: Ввести ник/ })
+  trigger.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(screen.getByRole('dialog', { name: 'Кто играет' })).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Войти через Google' }).disabled).toBe(false)
+  await userEvent.keyboard('{Escape}')
+  expect(document.activeElement).toBe(trigger)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await userEvent.click(trigger)
+  await userEvent.click(screen.getByRole('button', { name: 'Ввести ник' }))
+  expect(onEditNickname).toHaveBeenCalledOnce()
+  expect(document.activeElement).toBe(trigger)
+})
+
+it('explains why Play is unavailable for an account without a nickname and offers the fixes next to it', async () => {
   const { bridge } = createFakeBridge()
   const openProfile = vi.spyOn(bridge.session, 'openProfile')
   const recheck = vi.spyOn(bridge.session, 'recheck')
-  const onNeedNickname = vi.fn()
   const active = { id: 'alex', displayName: 'Алекс', nickname: null, avatarUrl: null, needsLogin: false }
-  playScreen({
-    bridge, onNeedNickname, session: { nickname: null, uuid: null, activeAccountId: active.id, accounts: [active] },
-  })
-  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Имя игрока' }).readOnly).toBe(true)
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Играть' }).disabled).toBe(true)
-  await userEvent.click(screen.getByRole('button', { name: 'Выбрать ник на сайте' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Проверить ник' }))
+  playScreen({ bridge, session: { nickname: null, uuid: null, activeAccountId: active.id, accounts: [active] } })
+  const play = screen.getByRole<HTMLButtonElement>('button', { name: 'Играть' })
+  expect(play.disabled).toBe(true)
+  expect(play.title).toBe('Играть. Сначала выбери ник на сайте MC World.')
+  const notice = screen.getByRole('region', { name: 'Сначала выбери ник на сайте MC World.' })
+  await userEvent.click(within(notice).getByRole('button', { name: 'Выбрать ник на сайте' }))
+  await userEvent.click(within(notice).getByRole('button', { name: 'Проверить ник' }))
   expect(openProfile).toHaveBeenCalledOnce()
   expect(recheck).toHaveBeenCalledOnce()
-  expect(onNeedNickname).not.toHaveBeenCalled()
+
+  await userEvent.click(screen.getByRole('button', { name: /Кто играет/ }))
+  const menu = within(screen.getByRole('dialog', { name: 'Кто играет' }))
+  expect(menu.getByRole<HTMLButtonElement>('button', { name: 'Войти через Google' }).disabled).toBe(false)
+  expect(menu.getByRole('button', { name: /Алекс\s*нет ника/ })).toBeTruthy()
+  expect(menu.getByRole('button', { name: 'Выбрать ник на сайте' })).toBeTruthy()
 })
 
-it('an invalid name shows a one-line error in the same reserved line', async () => {
-  playScreen({})
-  const input = screen.getByRole('textbox')
-  await userEvent.type(input, 'a')
-  await userEvent.tab()
-  expect(screen.getByText('Нужно 3–16 символов: A–Z, 0–9, _')).toBeTruthy()
-  const line = document.querySelector('[id$="-hint"]')!
-  expect(line.className).toContain('h-[18px]')
-  expect(line.className).toContain('whitespace-nowrap')
+it('asks to sign in again from the notice when the session expired', async () => {
+  const { bridge } = createFakeBridge()
+  const signIn = vi.spyOn(bridge.session, 'signIn')
+  const active = { id: 'alex', displayName: 'Алекс', nickname: 'Alex', avatarUrl: null, needsLogin: true }
+  playScreen({ bridge, session: { nickname: 'Alex', uuid: 'u', activeAccountId: active.id, accounts: [active] } })
+  const notice = screen.getByRole('region', { name: /Войди снова/ })
+  await userEvent.click(within(notice).getByRole('button', { name: 'Войти снова' }))
+  expect(signIn).toHaveBeenCalledExactlyOnceWith('alex')
 })
 
-it('a saved nickname shows the offline line', () => {
+it('shows the offline profile explanation next to the local option', async () => {
+  playScreen({ session: { nickname: 'Steve', uuid: 'u', accounts: [] } })
+  await userEvent.click(screen.getByRole('button', { name: /Кто играет/ }))
+  const menu = within(screen.getByRole('dialog', { name: 'Кто играет' }))
+  expect(menu.getByText('Без входа в аккаунт')).toBeTruthy()
+  expect(menu.getByText('Подходит для одиночной игры и серверов без проверки лицензии.')).toBeTruthy()
+})
+
+it('shows keyboard shortcuts in the journal and settings tooltips', () => {
+  playScreen({ session: { nickname: 'Steve', uuid: 'u' }, mac: true })
+  expect(screen.getByRole('tooltip', { name: /Журнал/ }).textContent).toContain('⌘L')
+  expect(screen.getByRole('tooltip', { name: /Настройки/ }).textContent).toContain('⌘,')
+})
+
+it('marks an unverified version, the version check and a missing version list in the version button', () => {
+  const { rerender } = render(
+    <PlayBar
+      game={{ kind: 'idle', install: 'missing' }}
+      install="missing"
+      items={[{ id: '1.13', releaseTime: '', supported: false, install: 'missing' }]}
+      selected="1.13"
+      profile={null}
+      noVersions={false}
+      waking={false}
+      pending={false}
+      {...callbacks}
+    />,
+  )
+  expect(screen.getByRole('button', { name: /Версия/ }).textContent).toContain('Не проверена')
+  rerender(
+    <PlayBar
+      game={{ kind: 'checking', thenPlay: false, verify: false }}
+      install="unknown"
+      items={[{ id: '1.21.1', releaseTime: '', supported: true, install: 'installed' }]}
+      selected="1.21.1"
+      profile={null}
+      noVersions={false}
+      waking={false}
+      pending={false}
+      {...callbacks}
+    />,
+  )
+  expect(screen.getByRole('button', { name: /Версия/ }).textContent).toContain('Проверяем файлы…')
+  rerender(
+    <PlayBar
+      game={{ kind: 'error', retry: 'check', error: publicError('MANIFEST_UNAVAILABLE') }}
+      install="unknown"
+      items={[]}
+      selected="1.21.1"
+      profile={null}
+      noVersions
+      waking={false}
+      pending={false}
+      {...callbacks}
+    />,
+  )
+  expect(screen.getByRole('button', { name: /Версия/ }).textContent).toContain('Не удалось загрузить список версий')
+})
+
+it('a saved nickname labels the player menu', () => {
   playScreen({ session: { nickname: 'Steve', uuid: 'u' } })
-  expect(screen.getByText('Без входа в аккаунт')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Кто играет: Steve' })).toBeTruthy()
 })
 
 it('the missing-version-list banner has no close button (closing it would only hide why Play is unavailable)', () => {

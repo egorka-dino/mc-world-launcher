@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; font-src 'self' file:; img-src 'self' file: blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>MC World Launcher</title>
+  <link rel="icon" href="../assets/logo.png">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="../assets/icons.js"></script>
+  <script defer src="fixtures.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div id="launcher">
+    <header id="titlebar" class="titlebar">
+      <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="brand"><img src="../assets/logo.png" alt=""> MC WORLD</span>
+      <span class="edition">JAVA EDITION</span>
+    </header>
+    <div class="workspace" id="workspace">
+      <nav id="navigation" aria-label="Навигация лаунчера"></nav>
+      <main id="stage" tabindex="-1" aria-label="Рабочая область"></main>
+      <aside id="servers" aria-label="Игровые серверы"></aside>
+    </div>
+    <footer id="bottom"></footer>
+  </div>
+  <div id="overlay" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <noscript>Включи JavaScript для работы прототипа.</noscript>
+</body>
+</html>

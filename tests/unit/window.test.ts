@@ -15,8 +15,8 @@ describe('mainWindowOptions', () => {
       minHeight: 550,
       resizable: true,
       titleBarStyle: 'hiddenInset',
-      trafficLightPosition: { x: 16, y: 22 },
-      backgroundColor: '#1a1d22',
+      trafficLightPosition: { x: 16, y: 16 },
+      backgroundColor: '#191b1f',
     })
   })
 

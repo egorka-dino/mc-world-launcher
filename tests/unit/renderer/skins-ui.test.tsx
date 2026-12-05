@@ -1,8 +1,7 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { WorldAccount } from '@shared/session'
-import { AccountCard } from '@renderer/components/AccountCard'
 import { PlayBar } from '@renderer/components/PlayBar'
 import { PlayerHead } from '@renderer/components/PlayerHead'
 import { PlayerPicker } from '@renderer/components/PlayerPicker'
@@ -49,22 +48,25 @@ describe('PlayerHead', () => {
 })
 
 describe('heads next to the nickname', () => {
-  const card = { draft: 'Steve', disabled: false, invalid: false, onChange: vi.fn(), onBlur: vi.fn() }
+  const { bridge } = createFakeBridge()
 
   it('signed in: the account\'s head', () => {
-    const { container } = render(<AccountCard {...card} draft="Alex_99" active={account()} />)
+    const { container } = render(<PlayerPicker bridge={bridge} disabled={false} onEdit={vi.fn()}
+      session={{ nickname: 'Alex_99', uuid: null, activeAccountId: 'a1', accounts: [account()] }} />)
     expect(heads(container)).toEqual(['https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64'])
   })
 
   it('nickname only: the default head, the site is not asked', () => {
-    const { container } = render(<AccountCard {...card} />)
+    const { container } = render(<PlayerPicker bridge={bridge} disabled={false} onEdit={vi.fn()}
+      session={{ nickname: 'Steve', uuid: null }} />)
     expect(heads(container)).toEqual([])
     expect(screen.getByTestId('default-head')).toBeTruthy()
   })
 
-  it('server cards show a head next to each player name', () => {
-    const { container } = render(<PlayerCount players={{ online: 2, max: 20 }} names={['Alex_99', 'RedstoneCat']} />)
-    expect(heads(container)).toEqual([
+  it('the player popover shows a head next to each player name', async () => {
+    render(<PlayerCount players={{ online: 2, max: 20 }} names={['Alex_99', 'RedstoneCat']} loading={false} enabled />)
+    await userEvent.click(screen.getByRole('button', { name: '2 из 20 играют' }))
+    expect(heads(screen.getByRole('dialog'))).toEqual([
       'https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64',
       'https://mc-world.egorka.fun/api/skins/head/RedstoneCat.png?size=64',
     ])
@@ -75,16 +77,16 @@ describe('«Кто играет» picker', () => {
   it('shows each account\'s head and the default head for playing with just a nickname', async () => {
     const { bridge } = createFakeBridge()
     const session = { nickname: 'Alex_99', uuid: null, activeAccountId: 'a1', accounts: [account(), account({ id: 'a2', displayName: 'Саша', nickname: null })] }
-    render(<PlayerPicker bridge={bridge} session={session} disabled={false} />)
+    render(<PlayerPicker bridge={bridge} session={session} disabled={false} onEdit={vi.fn()} />)
     await userEvent.click(screen.getByRole('button', { name: /Кто играет/ }))
-    const dialog = screen.getByRole('dialog')
-    expect(heads(dialog)).toEqual(['https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64'])
-    expect(dialog.querySelectorAll('[data-testid="default-head"]')).toHaveLength(2) // no nickname yet + nickname only
+    const accounts = within(screen.getByRole('dialog')).getByRole('list')
+    expect(heads(accounts)).toEqual(['https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64'])
+    expect(accounts.querySelectorAll('[data-testid="default-head"]')).toHaveLength(2) // no nickname yet + nickname only
   })
 })
 
 describe('versions without skins', () => {
-  const bar = { game: { kind: 'idle', install: 'installed' } as const, install: 'installed' as const, draft: 'Steve', invalid: false, pending: false, onPrimary: vi.fn(), onDraft: vi.fn(), onBlur: vi.fn(), onVersion: vi.fn() }
+  const bar = { game: { kind: 'idle', install: 'installed' } as const, install: 'installed' as const, profile: null, noVersions: false, waking: false, pending: false, onPrimary: vi.fn(), onVersion: vi.fn() }
   const items = (id: string) => [{ id, supported: false, install: 'installed' as const, releaseTime: '2023-01-01' }]
 
   it('says gently that skins do not work in that version', () => {

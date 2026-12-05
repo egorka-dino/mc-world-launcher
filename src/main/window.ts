@@ -29,9 +29,9 @@ export function mainWindowOptions(
     show: false,
     title: 'MC World Launcher',
     ...(platform === 'darwin'
-      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 22 } }
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 16 } }
       : {}),
-    backgroundColor: '#1a1d22',
+    backgroundColor: '#191b1f',
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,

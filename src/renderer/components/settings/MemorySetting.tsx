@@ -47,7 +47,7 @@ export function MemorySetting({
   }
 
   return (
-    <section className="space-y-2 border-b border-border py-5">
+    <section className="settings-field settings-grid">
       <h2 className="text-lg font-semibold">
         <label htmlFor={id}>{t('settings.memory')}</label>
       </h2>
@@ -65,7 +65,7 @@ export function MemorySetting({
           style={{
             backgroundImage: `linear-gradient(to right, var(--color-accent) ${fill}%, var(--color-panel-3) ${fill}%)`,
           }}
-          className="h-11 min-w-0 flex-1 appearance-none rounded-sm bg-no-repeat [background-position:center] [background-size:100%_8px] disabled:opacity-50 [&::-webkit-slider-thumb]:size-5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-accent [&::-webkit-slider-thumb]:bg-text"
+          className="h-8 min-w-0 flex-1 appearance-none rounded-sm bg-no-repeat [background-position:center] [background-size:100%_8px] disabled:opacity-50 [&::-webkit-slider-thumb]:size-5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-accent [&::-webkit-slider-thumb]:bg-text"
           onPointerDown={(event) => {
             control.current = 'pointer'
             event.currentTarget.setPointerCapture?.(event.pointerId)

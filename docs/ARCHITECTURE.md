@@ -266,7 +266,7 @@ Invoke channels (renderer → main). Every payload has a Zod schema; handlers ca
 
 Push channels (main → renderer): `game:state` (`GameState`), `game:log` (batched `string[]`, ≤ 4 batches/s), `session:changed` (`SessionSummary`).
 
-`game:log` lines are final text: the game's log4j events arrive as `[LEVEL] logger: message` and every stderr line is prefixed with `[stderr] ` (the log drawer colours by that marker and by `[WARN]`/`[ERROR]`); lines are already redacted.
+`game:log` lines are final text: the game's log4j events arrive as `[LEVEL] logger: message` and every stderr line is prefixed with `[stderr] ` (the journal uses those markers for its severity filter); lines are already redacted.
 
 The preload exposes exactly the object typed as `LauncherBridge` in `shared/ipc.ts` (e.g. `launcher.game.primary()`, `launcher.on.gameState(cb) → unsubscribe`). It never exposes `ipcRenderer` itself.
 
@@ -340,7 +340,7 @@ const watcher = createMinecraftProcessWatcher(proc)
 
 - Prerequisites are validated before `launch` (installed status, Java probe, session present); `launch` also runs XMCL's own prechecks (natives extraction, version JSON).
 - One `GameProcessHandle` at a time in `LaunchService`; `start` while running throws `ALREADY_RUNNING`.
-- Game output → `logs/game-latest.log` (rotated per launch, keep 5) and an in-memory ring buffer of 2000 lines for the log drawer. Note (S01): the game writes its log to stdout as multi-line log4j XML events, so the launcher assembles events and writes `[LEVEL] logger: message` lines instead of splitting raw lines.
+- Game output → `logs/game-latest.log` (rotated per launch, keep 5) and an in-memory ring buffer of 2000 lines for the journal. Note (S01): the game writes its log to stdout as multi-line log4j XML events, so the launcher assembles events and writes `[LEVEL] logger: message` lines instead of splitting raw lines.
 - `stop`: SIGTERM (`proc.kill()`), after 10 s `SIGKILL`.
 - Exit: code 0 or user-requested stop → `idle`; otherwise `GAME_CRASHED` with the exit code. `watcher.on('error')` (process never started) → `LAUNCH_FAILED`.
 - Closing the launcher while the game runs: the game keeps running (it is a separate process). The launcher asks for confirmation only if an install is in progress.

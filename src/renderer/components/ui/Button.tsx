@@ -30,7 +30,7 @@ export function Button({
 
 interface IconButtonProps extends Omit<ButtonProps, 'size' | 'aria-label'> {
   label: string
-  shortcut?: string
+  shortcut?: string | undefined
 }
 
 export function IconButton({ label, shortcut, ...props }: IconButtonProps) {
@@ -47,7 +47,7 @@ export function IconButton({ label, shortcut, ...props }: IconButtonProps) {
       <span
         id={tooltipId}
         role="tooltip"
-        className="pointer-events-none absolute top-full right-0 z-30 mt-1 hidden gap-3 whitespace-nowrap rounded-sm border border-border bg-panel-2 px-2 py-1 text-[13px] text-text shadow-[0_12px_32px_#0007] group-hover:flex group-focus-within:flex"
+        className="pointer-events-none absolute top-full right-0 z-30 mt-1 hidden gap-3 whitespace-nowrap rounded-sm border border-border bg-panel-2 px-2 py-1 text-[13px] text-text shadow-[0_12px_32px_#0007] group-hover:flex group-has-[:focus-visible]:flex"
       >
         {label} {shortcut && <span className="text-text-soft">{shortcut}</span>}
       </span>

@@ -29,6 +29,8 @@ interface SettingsScreenProps {
   updateSettings(patch: SettingsPatch): Promise<IpcResult<Settings>>
   onBack(): void
   onEditNickname(): void
+  onOpenLogs?(): void
+  waking?: boolean
 }
 
 function updateStatus(update: UpdateState | undefined): string {
@@ -60,9 +62,11 @@ export default function SettingsScreen({
   updateSettings,
   onBack,
   onEditNickname,
+  onOpenLogs,
+  waking = false,
 }: SettingsScreenProps) {
   const id = useId()
-  const locked = !game || BUSY_KINDS.includes(game.kind)
+  const locked = waking || !game || BUSY_KINDS.includes(game.kind)
   const [settingsIssue, setSettingsIssue] = useState<PublicError>()
   const [diagnosticsIssue, setDiagnosticsIssue] = useState<PublicError>()
   const [copyFailed, setCopyFailed] = useState(false)
@@ -71,7 +75,10 @@ export default function SettingsScreen({
   useEffect(() => {
     function back(event: KeyboardEvent) {
       if (event.defaultPrevented || document.querySelector('dialog[open]')) return
-      if (event.key === 'Escape' || ((appInfo?.platform === 'darwin' ? event.metaKey : event.ctrlKey) && event.key === '[')) {
+      if (
+        event.key === 'Escape' ||
+        ((appInfo?.platform === 'darwin' ? event.metaKey : event.ctrlKey) && event.key === '[')
+      ) {
         event.preventDefault()
         onBack()
       }
@@ -83,9 +90,10 @@ export default function SettingsScreen({
   if (!settings || !appInfo) {
     const error = settingsError ?? appError
     return (
-      <main className="mx-auto w-full max-w-[688px] px-6 py-5">
+      <div className="workspace-page settings-page">
+        <h1>{t('settings.title')}</h1>
         {error ? <SettingError error={publicError(error)} /> : <p role="status">{t('app.load')}</p>}
-      </main>
+      </div>
     )
   }
 
@@ -97,8 +105,9 @@ export default function SettingsScreen({
   }
 
   return (
-    <main className="relative min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-[688px] px-6 pb-6">
+    <div className="workspace-page settings-page">
+      <h1>{t('settings.title')}</h1>
+      <section className="workspace-panel">
         {locked && (
           <p role="status" className="pt-4 text-sm text-accent-2">
             {t('settings.busyLock')}
@@ -124,8 +133,7 @@ export default function SettingsScreen({
           disabled={locked}
           onSave={(gameDir) => updateSettings({ gameDir })}
         />
-        <section className="border-b border-border py-5">
-          <h2 className="text-lg font-semibold">{t('settings.versions')}</h2>
+        <section className="settings-field">
           <label className="flex min-h-11 items-center gap-3">
             <input
               type="checkbox"
@@ -156,77 +164,82 @@ export default function SettingsScreen({
           </p>
           <SettingError error={settingsIssue} />
         </section>
-        <dl className="grid grid-cols-[7rem_1fr] items-center gap-y-2 py-4">
-          <dt className="font-semibold">{t('settings.nickname')}</dt>
-          <dd className="flex flex-wrap items-center gap-3">
-            <span>{session?.nickname ?? t('common.empty')}</span>
-            {!session?.activeAccountId && (
-              <Button variant="ghost" aria-label={t('error.editNickname')} onClick={onEditNickname}>
-                {t('settings.change')}
-              </Button>
-            )}
-          </dd>
-          <dt className="font-semibold">{t('settings.logs')}</dt>
-          <dd className="flex flex-wrap gap-2">
-            <Button
-              onClick={async () => {
-                setDiagnosticsIssue(undefined)
-                const result = await invoke(bridge.shell.openLogsDir)
-                if (!result.ok) setDiagnosticsIssue(result.error)
-              }}
-            >
-              {t('settings.openLogs')}
+      </section>
+      <section className="workspace-panel">
+        <h2 className="mb-2 text-lg font-semibold">{t('settings.diagnostics')}</h2>
+        <div className="flex flex-wrap gap-2">
+          {onOpenLogs && <Button onClick={onOpenLogs}>{t('logs.title')}</Button>}
+          <Button
+            onClick={async () => {
+              setDiagnosticsIssue(undefined)
+              const result = await invoke(bridge.shell.openLogsDir)
+              if (!result.ok) setDiagnosticsIssue(result.error)
+            }}
+          >
+            {t('settings.openLogs')}
+          </Button>
+          <Button
+            onClick={async () => {
+              setDiagnosticsIssue(undefined)
+              const result = await copyDiagnostics(bridge)
+              setCopyFailed(result === null)
+              if (result && !result.ok) setDiagnosticsIssue(result.error)
+            }}
+          >
+            {t('diag.copy')}
+          </Button>
+          <SettingError error={diagnosticsIssue} />
+          {copyFailed && (
+            <p role="alert" className="text-sm text-danger-text">
+              {t('diag.failed')}
+            </p>
+          )}
+        </div>
+      </section>
+      <dl className="workspace-panel grid grid-cols-[5.5rem_1fr] items-center gap-y-2">
+        <dt className="font-semibold">{t('settings.nickname')}</dt>
+        <dd className="flex flex-wrap items-center gap-3">
+          <span>{session?.nickname ?? t('common.empty')}</span>
+          {!session?.activeAccountId && (
+            <Button variant="ghost" aria-label={t('error.editNickname')} onClick={onEditNickname}>
+              {t('settings.change')}
             </Button>
+          )}
+        </dd>
+        <dt className="font-semibold">{t('settings.launcher')}</dt>
+        <dd className="flex flex-wrap items-center gap-x-3 gap-y-1 text-text-soft">
+          <span>
+            {t('app.title')} {appInfo.version}
+          </span>
+          <span role="status" className={update?.kind === 'error' ? 'text-danger-text' : undefined}>
+            {updateStatus(update)}
+          </span>
+          {update?.kind === 'ready' ? (
             <Button
-              onClick={async () => {
-                setDiagnosticsIssue(undefined)
-                const result = await copyDiagnostics(bridge)
-                setCopyFailed(result === null)
-                if (result && !result.ok) setDiagnosticsIssue(result.error)
-              }}
+              variant="primary"
+              disabled={!update.canApplyNow}
+              onClick={() => void invoke(bridge.update.apply)}
             >
-              {t('diag.copy')}
+              {t('update.apply')}
             </Button>
-            <SettingError error={diagnosticsIssue} />
-            {copyFailed && (
-              <p role="alert" className="text-sm text-danger-text">
-                {t('diag.failed')}
-              </p>
-            )}
-          </dd>
-          <dt className="font-semibold">{t('settings.launcher')}</dt>
-          <dd className="flex flex-wrap items-center gap-x-3 gap-y-1 text-text-soft">
-            <span>
-              {t('app.title')} {appInfo.version}
-            </span>
-            <span role="status" className={update?.kind === 'error' ? 'text-danger-text' : undefined}>
-              {updateStatus(update)}
-            </span>
-            {update?.kind === 'ready' ? (
-              <Button
-                variant="primary"
-                disabled={!update.canApplyNow}
-                onClick={() => void invoke(bridge.update.apply)}
-              >
-                {t('update.apply')}
-              </Button>
-            ) : update?.kind === 'manual' ? (
-              <Button onClick={() => window.open(update.url, '_blank', 'noopener')}>{t('update.download')}</Button>
-            ) : (
-              <Button
-                variant="ghost"
-                disabled={update?.kind === 'checking' || update?.kind === 'downloading'}
-                onClick={() => void invoke(bridge.update.check)}
-              >
-                {t('update.check')}
-              </Button>
-            )}
-            {update?.kind === 'ready' && !update.canApplyNow && (
-              <span className="basis-full text-[13px]">{t('update.busy')}</span>
-            )}
-          </dd>
-        </dl>
-      </div>
-    </main>
+          ) : update?.kind === 'manual' ? (
+            <Button onClick={() => window.open(update.url, '_blank', 'noopener')}>
+              {t('update.download')}
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              disabled={update?.kind === 'checking' || update?.kind === 'downloading'}
+              onClick={() => void invoke(bridge.update.check)}
+            >
+              {t('update.check')}
+            </Button>
+          )}
+          {update?.kind === 'ready' && !update.canApplyNow && (
+            <span className="basis-full text-[13px]">{t('update.busy')}</span>
+          )}
+        </dd>
+      </dl>
+    </div>
   )
 }

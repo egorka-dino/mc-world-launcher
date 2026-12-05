@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -42,10 +42,6 @@ export function NicknameDialog({
   const valid = usernameSchema.safeParse(draft).success
   const invalid = (touched && !valid) || error?.code === 'NICKNAME_INVALID'
 
-  useEffect(() => {
-    input.current?.focus()
-  }, [])
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (submitting.current) return
@@ -83,6 +79,7 @@ export function NicknameDialog({
     <Overlay
       aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-intro`}
+      initialFocus={input}
       className="w-[520px]"
       onDismiss={dismiss}
     >

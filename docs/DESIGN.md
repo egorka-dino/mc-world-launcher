@@ -1,5 +1,7 @@
 # MC World Launcher: design (v0.1, with v0.2 additions)
 
+> [Launcher redesign](../design/README.md) defines the current workspace, launch bar, and visual tokens. The sections below document the original v0.1 and v0.2 design.
+
 Status: design, 2026-12-04. Target OS: macOS (the owner's decision). Read with [ARCHITECTURE.md](ARCHITECTURE.md) (states, error codes, IPC) and [PLAN.md](PLAN.md). An HTML mockup with the exact tokens is in [mockups/play.html](mockups/play.html); open it in a browser.
 
 **v0.2** ([PLAN-v0.2.md](PLAN-v0.2.md)), still macOS only: the update banner and Settings row (§5.9, copy §6.4) and the site's MC-Launcher button states (§9). Everything else is unchanged.

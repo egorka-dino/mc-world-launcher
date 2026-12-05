@@ -1,15 +1,24 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Toaster } from 'sonner'
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
 import type { GameState } from '@shared/lifecycle'
 import { launcherBridge, preview } from './bridge'
 import { Hero } from './components/Hero'
-import { LogDrawer } from './components/LogDrawer'
-import type { LogSource } from './components/LogDrawer'
+import { LogScreen } from './screens/LogScreen'
+import type { LogSource } from './screens/LogScreen'
+import type { Destination } from './components/Navigation'
 import { NicknameDialog } from './components/NicknameDialog'
 import { TopBar } from './components/TopBar'
-import { useAppInfo, useGameState, useServers, useSession, useSettings, useUpdateState, useVersions } from './hooks/useLauncher'
+import {
+  useAppInfo,
+  useGameState,
+  useServers,
+  useSession,
+  useSettings,
+  useUpdateState,
+  useVersions,
+} from './hooks/useLauncher'
 import { t } from './i18n/t'
 import PlayScreen from './screens/PlayScreen'
 import SettingsScreen from './screens/SettingsScreen'
@@ -24,9 +33,11 @@ function Launcher({
   versionRevision: number
   refreshVersions(): void
 }) {
-  const [screen, setScreen] = useState<'play' | 'settings'>('play')
-  const goBack = useCallback(() => setScreen('play'), [])
-  const openSettings = useCallback(() => setScreen('settings'), [])
+  const [screen, setScreen] = useState<Destination>('home')
+  const goBack = useCallback(() => {
+    setScreen('home')
+    requestAnimationFrame(() => document.getElementById('nav-home')?.focus())
+  }, [])
   const { settings, settingsError, updateSettings } = useSettings(bridge)
   const { game, gameError, lastInstall } = useGameState(bridge)
   const { session, saveNickname } = useSession(bridge)
@@ -46,12 +57,44 @@ function Launcher({
       ? ({ kind: 'error', retry: 'play', error: playFailure.error } as const)
       : game
   const [logs, setLogs] = useState<LogSource>()
+  const logOpener = useRef<HTMLElement | null>(null)
+  const logButton = useRef<HTMLButtonElement>(null)
   const defaultLog = game?.kind === 'running' ? 'game' : 'launcher'
-  const toggleLogs = useCallback(() => setLogs((current) => (current ? undefined : defaultLog)), [defaultLog])
+  const openLogs = useCallback((source: LogSource) => {
+    logOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setLogs(source)
+  }, [])
+  const closeLogs = useCallback(() => {
+    setLogs(undefined)
+    const opener = logOpener.current
+    if (opener?.isConnected && opener !== document.body) opener.focus()
+    else logButton.current?.focus()
+  }, [])
+  const toggleLogs = useCallback(() => {
+    if (logs) closeLogs()
+    else openLogs(defaultLog)
+  }, [closeLogs, defaultLog, logs, openLogs])
+  const navigate = useCallback((next: Destination) => {
+    setLogs(undefined)
+    setScreen(next)
+  }, [])
+  const openSettings = useCallback(() => {
+    navigate('settings')
+    requestAnimationFrame(() => document.getElementById('nav-settings')?.focus())
+  }, [navigate])
+  function editNickname() {
+    setNickname({ draft: session?.nickname ?? '', play: false })
+  }
 
   useEffect(() => {
     function shortcuts(event: KeyboardEvent) {
-      if (event.defaultPrevented || !(mac ? event.metaKey : event.ctrlKey) || nickname) return
+      if (event.defaultPrevented || nickname || document.querySelector('dialog[open]')) return
+      if (event.key === 'Escape' && logs) {
+        event.preventDefault()
+        closeLogs()
+        return
+      }
+      if (!(mac ? event.metaKey : event.ctrlKey)) return
       if (event.key.toLowerCase() === 'l') {
         event.preventDefault()
         toggleLogs()
@@ -62,56 +105,55 @@ function Launcher({
     }
     window.addEventListener('keydown', shortcuts)
     return () => window.removeEventListener('keydown', shortcuts)
-  }, [logs, mac, nickname, openSettings, toggleLogs, waking])
+  }, [closeLogs, logs, mac, nickname, openSettings, toggleLogs, waking])
 
   return (
     <>
-      <TopBar
-        screen={screen}
-        onBack={goBack}
+      <TopBar preview={preview} mac={mac} />
+      <PlayScreen
+        bridge={bridge}
+        game={playState}
+        gameError={gameError}
+        lastInstall={lastInstall}
+        settings={settings}
+        session={session}
+        versions={versions}
+        versionsError={versionsError}
+        updateSettings={updateSettings}
+        refreshVersions={refreshVersions}
         onSettings={openSettings}
-        settingsDisabled={waking}
-        onLogs={toggleLogs}
-        preview={preview}
         mac={mac}
+        onNeedNickname={(draft, serverId) => setNickname({ draft, play: true, serverId })}
+        servers={servers}
+        refreshServers={() => void refreshServers()}
+        onOpenLogs={() => openLogs('launcher')}
+        update={update}
+        updateDismissed={updateDismissed}
+        onDismissUpdate={() => setUpdateDismissed(true)}
+        destination={screen}
+        onNavigate={navigate}
+        onEditNickname={editNickname}
+        onToggleLogs={toggleLogs}
+        logsButton={logButton}
+        logScreen={logs ? <LogScreen bridge={bridge} initialSource={logs} onDismiss={closeLogs} /> : null}
+        settingsScreen={
+          <SettingsScreen
+            bridge={bridge}
+            game={game}
+            settings={settings}
+            settingsError={settingsError}
+            session={session}
+            appInfo={appInfo}
+            appError={appError}
+            update={update}
+            updateSettings={updateSettings}
+            waking={waking}
+            onBack={goBack}
+            onEditNickname={editNickname}
+            onOpenLogs={() => openLogs('launcher')}
+          />
+        }
       />
-      {screen === 'play' ? (
-        <PlayScreen
-          bridge={bridge}
-          game={playState}
-          gameError={gameError}
-          lastInstall={lastInstall}
-          settings={settings}
-          session={session}
-          versions={versions}
-          versionsError={versionsError}
-          saveNickname={saveNickname}
-          updateSettings={updateSettings}
-          refreshVersions={refreshVersions}
-          onSettings={openSettings}
-          onNeedNickname={(draft, serverId) => setNickname({ draft, play: true, serverId })}
-          servers={servers}
-          refreshServers={() => void refreshServers()}
-          onOpenLogs={() => setLogs('launcher')}
-          update={update}
-          updateDismissed={updateDismissed}
-          onDismissUpdate={() => setUpdateDismissed(true)}
-        />
-      ) : (
-        <SettingsScreen
-          bridge={bridge}
-          game={game}
-          settings={settings}
-          settingsError={settingsError}
-          session={session}
-          appInfo={appInfo}
-          appError={appError}
-          update={update}
-          updateSettings={updateSettings}
-          onBack={goBack}
-          onEditNickname={() => setNickname({ draft: session?.nickname ?? '', play: false })}
-        />
-      )}
       {nickname && (
         <NicknameDialog
           initialName={nickname.draft}
@@ -123,11 +165,11 @@ function Launcher({
           onPlayFailure={(error) => setPlayFailure({ game, error })}
         />
       )}
-      {logs && <LogDrawer bridge={bridge} initialSource={logs} onDismiss={() => setLogs(undefined)} />}
       <Toaster
         containerAriaLabel={t('toast.notifications')}
         theme="dark"
         position="bottom-center"
+        offset={{ bottom: 82 }}
         duration={4000}
         toastOptions={{
           style: {

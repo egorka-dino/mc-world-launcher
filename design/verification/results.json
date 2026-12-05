@@ -1,0 +1,247 @@
+{
+  "browser": "158.0.8127.36",
+  "platform": "darwin",
+  "node": "v24.4.1",
+  "mode": "file://, offline",
+  "checks": [
+    "01 · file://, браузер без сети, шрифты и постоянные панели",
+    "02 · загрузка игроков, открытие поверх обрезаемого контейнера, Esc и пустой список",
+    "03 · правое меню и наведение строки сервера",
+    "04 · профиль вверх, проверка никнейма, Google: выход и повторный вход",
+    "05 · сборки, селектор, создание, защита от дубля и редактирование",
+    "06 · все вкладки, список модов, каталог и установка с фильтром совместимости",
+    "07 · моды-зависимости, выключение зависимого, смена загрузчика, дублирование и удаление",
+    "08 · гардероб, выбор, поворот, клавиатура и локальное состояние",
+    "09 · журнал использует ширину серверов, фильтры, скачивание, возврат",
+    "10 · настройки, папка, загрузка, запуск и отмена",
+    "11 · сервер: несовместимая версия, выбор сборки, пробуждение и остановка",
+    "12 · воспроизводимые пустые, загрузочные и ошибочные состояния",
+    "13 · 800 × 550 и 640 × 550, фокус клавиатуры, границы popover",
+    "14 · пустой список сборок, retry серверов и отмена Google",
+    "15 · контраст и синхронизация CSS с JSON"
+  ],
+  "captures": {
+    "01-home": {
+      "width": 1280,
+      "height": 760
+    },
+    "02-players-loading": {
+      "width": 1280,
+      "height": 760
+    },
+    "03-players": {
+      "width": 1280,
+      "height": 760
+    },
+    "04-players-empty": {
+      "width": 1280,
+      "height": 760
+    },
+    "05-server-hover": {
+      "width": 1280,
+      "height": 760
+    },
+    "06-server-menu": {
+      "width": 1280,
+      "height": 760
+    },
+    "07-profile-google": {
+      "width": 1280,
+      "height": 760
+    },
+    "08-nickname-error": {
+      "width": 1280,
+      "height": 760
+    },
+    "09-profile-local": {
+      "width": 1280,
+      "height": 760
+    },
+    "10-google-dialog": {
+      "width": 1280,
+      "height": 760
+    },
+    "11-google-loading": {
+      "width": 1280,
+      "height": 760
+    },
+    "12-builds": {
+      "width": 1280,
+      "height": 760
+    },
+    "13-build-selector": {
+      "width": 1280,
+      "height": 760
+    },
+    "14-create-build": {
+      "width": 1280,
+      "height": 760
+    },
+    "15-build-general": {
+      "width": 1280,
+      "height": 760
+    },
+    "16-catalog": {
+      "width": 1280,
+      "height": 760
+    },
+    "17-catalog-empty": {
+      "width": 1280,
+      "height": 760
+    },
+    "18-build-mods": {
+      "width": 1280,
+      "height": 760
+    },
+    "19-build-packs": {
+      "width": 1280,
+      "height": 760
+    },
+    "20-build-shaders-disabled": {
+      "width": 1280,
+      "height": 760
+    },
+    "21-build-worlds": {
+      "width": 1280,
+      "height": 760
+    },
+    "22-world-datapacks": {
+      "width": 1280,
+      "height": 760
+    },
+    "23-build-performance": {
+      "width": 1280,
+      "height": 760
+    },
+    "24-mod-dependency": {
+      "width": 1280,
+      "height": 760
+    },
+    "25-wardrobe-skins": {
+      "width": 1280,
+      "height": 760
+    },
+    "26-wardrobe-capes": {
+      "width": 1280,
+      "height": 760
+    },
+    "27-wardrobe-local": {
+      "width": 1280,
+      "height": 760
+    },
+    "28-log": {
+      "width": 1280,
+      "height": 760
+    },
+    "29-log-filtered": {
+      "width": 1280,
+      "height": 760
+    },
+    "30-settings": {
+      "width": 1280,
+      "height": 760
+    },
+    "31-game-loading": {
+      "width": 1280,
+      "height": 760
+    },
+    "32-game-running": {
+      "width": 1280,
+      "height": 760
+    },
+    "33-server-version": {
+      "width": 1280,
+      "height": 760
+    },
+    "34-server-wake": {
+      "width": 1280,
+      "height": 760
+    },
+    "35-servers-loading": {
+      "width": 1280,
+      "height": 760
+    },
+    "36-servers-error": {
+      "width": 1280,
+      "height": 760
+    },
+    "37-servers-empty": {
+      "width": 1280,
+      "height": 760
+    },
+    "38-server-error": {
+      "width": 1280,
+      "height": 760
+    },
+    "39-catalog-loading": {
+      "width": 1280,
+      "height": 760
+    },
+    "40-catalog-error": {
+      "width": 1280,
+      "height": 760
+    },
+    "41-wardrobe-loading": {
+      "width": 1280,
+      "height": 760
+    },
+    "42-wardrobe-empty": {
+      "width": 1280,
+      "height": 760
+    },
+    "43-wardrobe-error": {
+      "width": 1280,
+      "height": 760
+    },
+    "44-log-empty": {
+      "width": 1280,
+      "height": 760
+    },
+    "45-players-error": {
+      "width": 1280,
+      "height": 760
+    },
+    "46-game-error": {
+      "width": 1280,
+      "height": 760
+    },
+    "47-google-error": {
+      "width": 1280,
+      "height": 760
+    },
+    "48-home-800": {
+      "width": 800,
+      "height": 550
+    },
+    "49-players-800": {
+      "width": 800,
+      "height": 550
+    },
+    "50-profile-800": {
+      "width": 800,
+      "height": 550
+    },
+    "51-wardrobe-800": {
+      "width": 800,
+      "height": 550
+    },
+    "52-log-800": {
+      "width": 800,
+      "height": 550
+    },
+    "54-players-scroll-800": {
+      "width": 800,
+      "height": 550
+    },
+    "53-home-640": {
+      "width": 640,
+      "height": 550
+    },
+    "55-builds-empty": {
+      "width": 1280,
+      "height": 760
+    }
+  },
+  "browserErrors": [],
+  "remoteRequests": []
+}

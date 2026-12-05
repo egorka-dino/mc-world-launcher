@@ -1,27 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { IpcResult } from '@shared/ipc'
 import { MAX_LOG_LINES } from '@shared/ipc'
-import { LogDrawer } from '@renderer/components/LogDrawer'
+import { LogScreen } from '@renderer/screens/LogScreen'
+import { Toaster } from 'sonner'
 import { createFakeBridge } from '@renderer/dev/fakeBridge'
 
-beforeAll(() => {
-  Object.defineProperties(HTMLDialogElement.prototype, {
-    showModal: {
-      configurable: true,
-      value(this: HTMLDialogElement) {
-        this.open = true
-      },
-    },
-    close: {
-      configurable: true,
-      value(this: HTMLDialogElement) {
-        this.open = false
-      },
-    },
-  })
-})
 afterEach(cleanup)
 
 function show() {
@@ -40,7 +25,7 @@ function show() {
     .spyOn(bridge.diag, 'recentLog')
     .mockReturnValueOnce(gate)
     .mockResolvedValue({ ok: true, value: ['launcher line'] })
-  const view = render(<LogDrawer bridge={bridge} initialSource="game" onDismiss={vi.fn()} />)
+  const view = render(<><LogScreen bridge={bridge} initialSource="game" onDismiss={vi.fn()} /><Toaster /></>)
   return {
     view,
     unsubscribe,
@@ -80,6 +65,29 @@ it('keeps the scroll position while reading and jumps down on demand', async () 
   expect(screen.queryByRole('button', { name: 'Вниз' })).toBeNull()
 })
 
+it('resumes following when the reader scrolls to the end and respects an explicit pause', async () => {
+  const { load, emit } = show()
+  await act(async () => load(['first']))
+  const area = within(screen.getByRole('tabpanel', { name: 'Игра' })).getByLabelText('Игра')
+  const follow = screen.getByRole('button', { name: 'Следить за обновлениями журнала' })
+  Object.defineProperties(area, { scrollHeight: { value: 500 }, clientHeight: { value: 100 } })
+  area.scrollTop = 100
+  fireEvent.scroll(area)
+  expect(follow.getAttribute('aria-pressed')).toBe('false')
+  area.scrollTop = 400
+  fireEvent.scroll(area)
+  expect(follow.getAttribute('aria-pressed')).toBe('true')
+  act(() => emit(['second']))
+  expect(area.scrollTop).toBe(500)
+
+  await userEvent.click(follow)
+  area.scrollTop = 400
+  fireEvent.scroll(area)
+  act(() => emit(['third']))
+  expect(follow.getAttribute('aria-pressed')).toBe('false')
+  expect(area.scrollTop).toBe(400)
+})
+
 it('loads the launcher tab without mixing in game log entries', async () => {
   const { unsubscribe, recent, load } = show()
   await act(async () => load([]))
@@ -90,11 +98,24 @@ it('loads the launcher tab without mixing in game log entries', async () => {
   expect(unsubscribe).toHaveBeenCalledOnce()
 })
 
-it('confirms that diagnostics were copied inside the open drawer', async () => {
+it('confirms that diagnostics were copied with the journal open', async () => {
   const { load } = show()
   await act(async () => load([]))
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'Скопировать диагностику' }))
-  const dialog = screen.getByRole('dialog')
-  expect(await within(dialog).findByText('Скопировано')).toBeTruthy()
+  expect(await screen.findByText('Скопировано')).toBeTruthy()
+})
+
+it('matches search and level together and shows a useful empty result', async () => {
+  const { load } = show()
+  await act(async () => load(['[INFO] Keepalive', '[WARN] Keepalive delayed', '[ERROR] Other issue',
+    '{"t":"2026-12-05T00:00:00.000Z","level":"warn","msg":"Keepalive failed"}']))
+  const user = userEvent.setup()
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Уровень сообщений' }), 'warn')
+  expect(screen.getByText('[WARN] Keepalive delayed')).toBeTruthy()
+  expect(screen.queryByText('[INFO] Keepalive')).toBeNull()
+  expect(screen.getByText(/Keepalive failed/)).toBeTruthy()
+  await user.type(screen.getByRole('searchbox'), 'unmatched')
+  expect(screen.getByText('По этому запросу ничего не найдено.')).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Скопировать видимые строки' }).disabled).toBe(true)
 })

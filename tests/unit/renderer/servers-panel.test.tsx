@@ -36,7 +36,7 @@ describe('ServersPanel', () => {
     const rows = within(region).getAllByRole('listitem')
     expect(rows).toHaveLength(3)
     expect(rows[0]!.textContent).toContain('Работает')
-    expect(rows[0]!.textContent).toContain('3 из 20 играют')
+    expect(within(rows[0]!).getByRole('button', { name: '3 из 20 играют' }).textContent).toBe('3/20')
     expect(rows[1]!.textContent).toContain('Просыпается')
     expect(rows[2]!.textContent).toContain('Сервер спит')
     expect(region.textContent).not.toContain('Спящий сервер просыпается, когда ты на него заходишь')
@@ -50,12 +50,10 @@ describe('ServersPanel', () => {
   it('says how many play on a working server in simple words, and no nicknames yet', () => {
     const at = (online: number) => ({ ...list.servers[0]!, players: { online, max: 20 } })
     panel({ ...list, servers: [at(0), { ...at(1), id: 'b' }, { ...at(2), id: 'c' }, { ...at(21), id: 'd' }, { ...at(11), id: 'e' }] })
-    const text = screen.getAllByRole('listitem').map((row) => row.textContent)
-    expect(text[0]).toContain('Никого нет')
-    expect(text[1]).toContain('1 из 20 играет')
-    expect(text[2]).toContain('2 из 20 играют')
-    expect(text[3]).toContain('21 из 20 играет')
-    expect(text[4]).toContain('11 из 20 играют')
+    for (const [label, count] of [['Никого нет', '0/20'], ['1 из 20 играет', '1/20'], ['2 из 20 играют', '2/20'],
+      ['21 из 20 играет', '21/20'], ['11 из 20 играют', '11/20']] as const) {
+      expect(screen.getByRole('button', { name: label }).textContent).toBe(count)
+    }
     expect(screen.queryByRole('list', { name: 'Кто играет' })).toBeNull()
   })
 
@@ -159,7 +157,7 @@ describe('PlayScreen with servers', () => {
       <PlayScreen
         bridge={bridge} game={game} gameError={undefined} lastInstall="installed"
         session={{ nickname: 'Steve', uuid: 'u' }} settings={undefined} versions={undefined} versionsError={undefined}
-        updateSettings={bridge.settings.update} saveNickname={bridge.session.setNickname} refreshVersions={vi.fn()}
+        updateSettings={bridge.settings.update} refreshVersions={vi.fn()}
         onOpenLogs={vi.fn()} onSettings={vi.fn()} onNeedNickname={onNeedNickname} servers={list} refreshServers={vi.fn()} {...over}
       />,
     )
@@ -185,4 +183,34 @@ describe('PlayScreen with servers', () => {
     screenWith({ kind: 'running', pid: 1, startedAt: Date.now() })
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Играть на сервере Креатив' }).disabled).toBe(true)
   })
+})
+
+it('shows unavailable names offline without making a request and returns focus on close', async () => {
+  panel(list)
+  const user = userEvent.setup()
+  const count = screen.getByRole('button', { name: '3 из 20 играют' })
+  count.focus()
+  await user.keyboard('{Enter}')
+  const popover = screen.getByRole('dialog', { name: 'Кто играет' })
+  expect(within(popover).getByText('Имена игроков доступны в профиле MC World.')).toBeTruthy()
+  await user.keyboard('{Escape}')
+  expect(document.activeElement).toBe(count)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('distinguishes loading names, a failed read with retry, and an empty answer', async () => {
+  const user = userEvent.setup()
+  const common = {
+    state: list, gameVersion: '26.3', versions: ['26.3'], disabled: false, namesEnabled: true,
+    onRefresh: vi.fn(), onPlay: vi.fn(), onVersion: vi.fn(), onCancelWake: vi.fn(), onRefreshNames: vi.fn(),
+  }
+  const view = render(<ServersPanel {...common} />)
+  await user.click(screen.getByRole('button', { name: '3 из 20 играют' }))
+  expect(screen.getByRole('status').textContent).toBe('Загружаем список игроков…')
+  view.rerender(<ServersPanel {...common} playerNames={{}} />)
+  expect(screen.getByRole('alert').textContent).toBe('Не удалось загрузить список игроков.')
+  await user.click(screen.getByRole('button', { name: 'Повторить' }))
+  expect(common.onRefreshNames).toHaveBeenCalledOnce()
+  view.rerender(<ServersPanel {...common} playerNames={{ survival: [] }} />)
+  expect(screen.getByText('Никого нет')).toBeTruthy()
 })

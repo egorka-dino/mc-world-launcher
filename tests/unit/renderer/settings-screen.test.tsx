@@ -58,7 +58,7 @@ it('preserves an invalid custom Java path without saving it', async () => {
   const { bridge, updateSettings } = show(8192)
   const user = userEvent.setup()
   vi.spyOn(bridge.dialog, 'pickJava').mockResolvedValue({ ok: true, value: '/jdk-17/bin/java' })
-  await user.click(screen.getByRole('radio', { name: 'Свой файл Java' }))
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Java' }), 'custom')
   await user.click(screen.getByRole('button', { name: 'Выбрать…' }))
   const error = await screen.findByRole('alert')
   expect(error.textContent).toContain('Нужна Java 21, а выбрана Java 17')
@@ -72,7 +72,7 @@ it('locks settings that affect the game while running and supports Esc to go bac
   const { onBack } = show(8192, { kind: 'running', pid: 1, startedAt: Date.now() })
   const user = userEvent.setup()
   expect(screen.getByRole<HTMLInputElement>('slider').matches(':disabled')).toBe(true)
-  expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Свой файл Java' }).matches(':disabled')).toBe(
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Java' }).matches(':disabled')).toBe(
     true,
   )
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Папка игры' }).disabled).toBe(true)
@@ -112,9 +112,7 @@ it('Java display follows the selected version: 26.3 shows Java 25 and never Java
   expect(screen.queryByText(/21\.0\.1/)).toBeNull()
 })
 
-it('the settings scroll area is a positioned box, so the visually hidden switch input cannot stretch the whole page (double scrollbar)', () => {
+it('anchors the visually hidden switch input within the settings page', () => {
   show(16384)
-  const main = document.querySelector('main')
-  expect(main?.className).toContain('relative')
-  expect(main?.className).toContain('overflow-y-auto')
+  expect(screen.getByRole('switch').closest('.settings-page')).toBeTruthy()
 })
