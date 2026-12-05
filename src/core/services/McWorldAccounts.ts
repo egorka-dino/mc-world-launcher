@@ -35,6 +35,7 @@ export class McWorldAccounts {
 
   async restoreAccountKeys(): Promise<void> {
     const records = new Map<string, StoredAccount>()
+    const dropped: StoredAccount[] = []
     let selectedKey: string | undefined
     let migrated = false
     for (const saved of this.saved.accounts) {
@@ -58,13 +59,18 @@ export class McWorldAccounts {
       migrated = true
       const usable = !this.needsLogin(account)
       const existingUsable = !this.needsLogin(existing)
-      if (usable === existingUsable ? account.refreshExpiresAt >= existing.refreshExpiresAt : usable) {
-        records.set(key, account)
-      }
+      const keepNew = usable === existingUsable ? account.refreshExpiresAt >= existing.refreshExpiresAt : usable
+      if (keepNew) records.set(key, account)
+      dropped.push(keepNew ? existing : account)
     }
     if (migrated) {
       const selected = selectedKey === undefined ? null : records.get(selectedKey)!.id
       this.commit({ selected, accounts: [...records.values()] }, false)
+    }
+    // End the superseded grants on the site too, so they do not linger until expiry.
+    for (const account of dropped) {
+      if (account.encryptedRefreshToken === null) continue
+      void this.store.decrypt(account).then((token) => this.api.revoke(token)).catch(() => undefined)
     }
   }
 

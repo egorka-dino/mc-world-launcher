@@ -197,11 +197,16 @@ describe('saved MC World accounts', () => {
     })))
     f.store.save({ selected: legacy[0]!.id, accounts: legacy })
 
+    f.request.mockResolvedValue(new Response(null, { status: 200 }))
     const restarted = f.service()
     await restarted.accounts.restoreAccountKeys()
     expect(restarted.session.get()).toMatchObject({ activeAccountId: legacy[1]!.id, nickname: 'phantom' })
     expect(restarted.accounts.summaries().map(({ id }) => id)).toEqual([legacy[1]!.id, legacy[3]!.id])
-    expect(f.request).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(f.request).toHaveBeenCalledTimes(2))
+    const revoked = f.request.mock.calls.map(([, init]) => Object.fromEntries(init?.body as URLSearchParams))
+    expect(revoked.map(({ token }) => token).sort()).toEqual([old.refresh_token, unavailable.refresh_token].sort())
+    expect(revoked.every(({ token_type_hint }) => token_type_hint === 'refresh_token')).toBe(true)
+    f.request.mockReset()
     expect(f.store.read().accounts[0]?.encryptedRefreshToken).toBe(legacy[1]!.encryptedRefreshToken)
     expect(f.service().accounts.summaries()).toEqual(restarted.accounts.summaries())
 
