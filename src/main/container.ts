@@ -103,7 +103,7 @@ export function createContainer(input: ContainerInput): Container {
   }
   const accountPlatform = input.accountPlatform
   const accounts = accountPlatform && new McWorldAccounts(
-    new AccountStore(input.store, accountPlatform.secrets),
+    new AccountStore(join(input.userDataDir, 'accounts.json'), accountPlatform.secrets),
     new McWorldApi(accountPlatform.openExternal),
     () => { session.publish() },
   )

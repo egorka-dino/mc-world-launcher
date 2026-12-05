@@ -79,6 +79,7 @@ interface PlayBarProps {
   invalid: boolean
   pending: boolean
   activeAccount?: WorldAccount | undefined
+  accountBlocked?: boolean
   picker?: ReactNode
   nicknameActions?: ReactNode
   onDraft(value: string): void
@@ -96,6 +97,7 @@ export function PlayBar({
   invalid,
   pending,
   activeAccount,
+  accountBlocked = false,
   picker,
   nicknameActions,
   onDraft,
@@ -180,7 +182,7 @@ export function PlayBar({
           size="play"
           variant={action.variant}
           disabled={pending || ('disabled' in action && action.disabled) ||
-            (action.variant === 'primary' && editable && !noManifest && Boolean(activeAccount && (activeAccount.needsLogin || activeAccount.nickname === null)))}
+            (action.variant === 'primary' && editable && !noManifest && accountBlocked)}
           onClick={onPrimary}
         >
           <Icon size={20} aria-hidden className={Icon === LoaderCircle ? 'animate-spin' : undefined} />

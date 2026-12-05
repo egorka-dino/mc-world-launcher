@@ -106,7 +106,7 @@ export default function PlayScreen({
   const cached = versions?.source === 'cache'
   const canCheck = game?.kind === 'idle' || lifecycleError?.code === 'MANIFEST_UNAVAILABLE'
   const waking = servers?.join?.kind === 'waking'
-  const accountBlocked = Boolean(activeAccount && (activeAccount.needsLogin || activeAccount.nickname === null))
+  const accountBlocked = Boolean(activeAccount && ((activeAccount.needsLogin && !activeAccount.offlineFallback) || activeAccount.nickname === null))
   const playerNames = usePlayerNames(bridge, servers, activeAccount?.needsLogin ? undefined : activeAccount?.id)
 
   useEffect(() => {
@@ -255,6 +255,7 @@ export default function PlayScreen({
         draft={draft}
         invalid={invalid}
         activeAccount={activeAccount}
+        accountBlocked={accountBlocked}
         picker={session?.accounts && (
           <PlayerPicker bridge={bridge} session={session}
             disabled={pending || waking || !(state?.kind === 'idle' || state?.kind === 'error')} />

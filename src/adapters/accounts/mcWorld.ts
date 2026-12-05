@@ -14,7 +14,6 @@ export const accountProfileSchema = z.object({
   nickname: usernameSchema.nullable(),
   displayName: z.string().max(512),
   avatarUrl: z.url({ protocol: /^https$/ }).nullable(),
-  id: z.string().min(1).max(128).optional(),
 })
 
 const tokenSchema = z.object({
@@ -33,7 +32,7 @@ export class McWorldApi implements McWorldAccountApi {
 
   async authorize(signal: AbortSignal): Promise<AccountTokens> {
     const { verifier, challenge, state } = createPkce()
-    const callback = await listenForCallback(state)
+    const callback = await listenForCallback(state, MC_WORLD_ORIGIN)
     signal.addEventListener('abort', callback.close, { once: true })
     try {
       signal.throwIfAborted()
@@ -61,7 +60,7 @@ export class McWorldApi implements McWorldAccountApi {
   }
 
   async revoke(refreshToken: string): Promise<void> {
-    const response = await this.post('/oauth/revoke', { token: refreshToken, token_type_hint: 'refresh_token' })
+    const response = await this.tokenRequest({ token: refreshToken, token_type_hint: 'refresh_token' })
     await response.body?.cancel()
     if (!response.ok) throw new LauncherError('ACCOUNT_LOGOUT_FAILED')
   }
@@ -71,18 +70,25 @@ export class McWorldApi implements McWorldAccountApi {
   }
 
   async me(token: string): Promise<AccountProfile> {
-    return this.parse(accountProfileSchema, await this.get('/api/launcher/me', token))
+    return this.parse(accountProfileSchema, await this.bearerJson(await this.get('/api/launcher/me', token)))
   }
 
-  async players(token: string, id: string): Promise<string[]> {
+  async players(token: string, id: string) {
     const path = `/api/launcher/servers/${encodeURIComponent(id)}/players`
-    const result = this.parse(serverPlayerNamesSchema, await this.get(path, token))
+    const response = await this.get(path, token)
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('Retry-After')
+      const seconds = Number(retryAfter)
+      await response.body?.cancel()
+      return { retryAfterMs: retryAfter && Number.isSafeInteger(seconds) && seconds > 0 ? seconds * 1000 : 60_000 }
+    }
+    const result = this.parse(serverPlayerNamesSchema, await this.bearerJson(response))
     if (result.id !== id) throw new LauncherError('ACCOUNT_UNAVAILABLE')
-    return [...new Set(result.players)]
+    return { players: [...new Set(result.players)] }
   }
 
   private async exchange(fields: Record<string, string>): Promise<AccountTokens> {
-    const response = await this.post('/oauth/token', fields)
+    const response = await this.tokenRequest(fields)
     const data = await this.json(response)
     if (!response.ok) {
       const error = grantErrorSchema.safeParse(data)
@@ -94,8 +100,11 @@ export class McWorldApi implements McWorldAccountApi {
     return this.parse(tokenSchema, data)
   }
 
-  private async get(path: string, token: string): Promise<unknown> {
-    const response = await this.fetch(path, { headers: { Authorization: `Bearer ${token}` } })
+  private get(path: string, token: string): Promise<Response> {
+    return this.fetch(path, { headers: { Authorization: `Bearer ${token}` } })
+  }
+
+  private async bearerJson(response: Response): Promise<unknown> {
     if (!response.ok) {
       await response.body?.cancel()
       if (response.status === 401) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
@@ -104,8 +113,8 @@ export class McWorldApi implements McWorldAccountApi {
     return this.json(response)
   }
 
-  private post(path: string, fields: Record<string, string>): Promise<Response> {
-    return this.fetch(path, { method: 'POST', body: new URLSearchParams({ client_id: CLIENT_ID, ...fields }) })
+  private tokenRequest(fields: Record<string, string>): Promise<Response> {
+    return this.fetch('/oauth/token', { method: 'POST', body: new URLSearchParams({ client_id: CLIENT_ID, ...fields }) })
   }
 
   private async fetch(path: string, init: RequestInit): Promise<Response> {

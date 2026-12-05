@@ -119,7 +119,7 @@ export class GameControllerImpl implements GameController {
     if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
     const target = { host: server.address, port: server.port ?? DEFAULT_MINECRAFT_PORT }
     const session = this.d.session.get()
-    const needsLogin = session.accounts?.some((account) => account.id === session.activeAccountId && account.needsLogin)
+    const needsLogin = session.accounts?.some((account) => account.id === session.activeAccountId && account.needsLogin && !account.offlineFallback)
     if (!servers?.prepareJoin || session.nickname === null || needsLogin || this.fakeError) {
       this.play(target)
       return
@@ -150,7 +150,7 @@ export class GameControllerImpl implements GameController {
     }
     // Ask for the name before downloading a gigabyte: without a nickname there is nothing to play as.
     const session = this.d.session.get()
-    const needsLogin = session.accounts?.some((account) => account.id === session.activeAccountId && account.needsLogin)
+    const needsLogin = session.accounts?.some((account) => account.id === session.activeAccountId && account.needsLogin && !account.offlineFallback)
     if (needsLogin || session.nickname === null) {
       const code = needsLogin ? 'ACCOUNT_REAUTH_REQUIRED' : session.activeAccountId ? 'ACCOUNT_NICKNAME_REQUIRED' : 'NICKNAME_REQUIRED'
       this.dispatch({ type: 'FAIL', error: publicError(code), retry: 'play' })

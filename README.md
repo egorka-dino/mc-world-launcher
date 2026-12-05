@@ -71,6 +71,7 @@ xattr -dr com.apple.quarantine "/Applications/MC World Launcher.app"
 | Что | Где |
 | --- | --- |
 | Настройки лаунчера | `config.json` |
+| Аккаунты MC World и зашифрованные токены | `accounts.json` |
 | Игра, миры, скриншоты, ресурспаки | `game/` (миры в `game/saves/`) |
 | Java, скачанная лаунчером | `runtimes/` |
 | Журналы | `logs/` (`launcher.log`, `game-….log`) |

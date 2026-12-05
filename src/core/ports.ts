@@ -12,7 +12,6 @@ export interface KeyValueStore {
 }
 
 export interface AccountProfile {
-  id?: string | undefined
   nickname: string | null
   displayName: string
   avatarUrl: string | null
@@ -30,13 +29,15 @@ export interface McWorldAccountApi {
   revoke(refreshToken: string): Promise<void>
   openProfile(): Promise<void>
   me(token: string): Promise<AccountProfile>
-  players(token: string, id: string): Promise<string[]>
+  players(token: string, id: string): Promise<{ players: string[] } | { retryAfterMs: number }>
 }
 
 export interface StoredAccount {
   id: string
   profile: AccountProfile
   encryptedRefreshToken: string | null
+  refreshExpiresAt: number
+  refreshUncertain: boolean
 }
 
 export interface SavedAccounts {

@@ -4,6 +4,8 @@ export interface WorldAccount {
   displayName: string
   avatarUrl: string | null
   needsLogin: boolean
+  /** Refresh could have been consumed during an outage. Launch with the saved nickname until sign-in. */
+  offlineFallback?: boolean
 }
 
 /** Public session data for the player picker and Minecraft launch UI. */

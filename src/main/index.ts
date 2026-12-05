@@ -262,6 +262,7 @@ function handleDeepLinkArgs(argv: string[]): boolean {
   return true
 }
 
+// The lock covers userData, including accounts.json, before any store or refresh client is created.
 if (!app.requestSingleInstanceLock()) {
   // First layer of duplicate-launch prevention: the running instance handles it.
   app.quit()

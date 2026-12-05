@@ -9,6 +9,7 @@ import { z } from 'zod'
 export const SERVERS_URL = 'https://mc-world.egorka.fun/api/launcher/servers'
 
 export const DEFAULT_MINECRAFT_PORT = 25565
+export const SERVER_STATUS_INTERVAL_MS = 30_000
 
 /**
  * A host name or an IPv4 address, nothing else: the value ends up in the game's command line and in servers.dat, so a

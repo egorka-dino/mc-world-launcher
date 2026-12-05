@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { z } from 'zod'
-import type { KeyValueStore, McWorldAccountStore, SavedAccounts, StoredAccount } from '@core/ports'
+import type { McWorldAccountStore, SavedAccounts, StoredAccount } from '@core/ports'
 import { LauncherError } from '@shared/errors'
 import { accountProfileSchema } from './mcWorld'
 
@@ -7,8 +9,9 @@ const recordSchema = z.object({
   id: z.uuid(),
   profile: accountProfileSchema,
   encryptedRefreshToken: z.base64().min(1).nullable(),
+  refreshExpiresAt: z.int().nonnegative(),
+  refreshUncertain: z.boolean(),
 })
-const storeKey = 'mcWorldAccounts'
 
 export interface SecretStorage {
   available(): Promise<boolean>
@@ -17,10 +20,15 @@ export interface SecretStorage {
 }
 
 export class AccountStore implements McWorldAccountStore {
-  constructor(private readonly store: KeyValueStore, private readonly secrets: SecretStorage) {}
+  constructor(private readonly file: string, private readonly secrets: SecretStorage) {}
 
   read(): SavedAccounts {
-    const stored = this.store.get<{ selected?: unknown; accounts?: unknown }>(storeKey)
+    let stored: { selected?: unknown; accounts?: unknown } | undefined
+    try {
+      stored = JSON.parse(readFileSync(this.file, 'utf8')) as typeof stored
+    } catch {
+      return { selected: null, accounts: [] }
+    }
     const accounts = Array.isArray(stored?.accounts) ? stored.accounts.flatMap((raw: unknown) => {
       const record = recordSchema.safeParse(raw)
       return record.success ? [record.data] : []
@@ -30,7 +38,15 @@ export class AccountStore implements McWorldAccountStore {
   }
 
   save(state: SavedAccounts): void {
-    this.store.set(storeKey, state)
+    const temporary = `${this.file}.${randomUUID()}.tmp`
+    try {
+      writeFileSync(temporary, JSON.stringify(state), { flag: 'wx', mode: 0o600, flush: true })
+      // Same-directory rename replaces the full snapshot. If it fails, leave the prior snapshot intact.
+      renameSync(temporary, this.file)
+    } catch (error) {
+      try { rmSync(temporary, { force: true }) } catch { /* The failed snapshot is never read. */ }
+      throw error
+    }
   }
 
   async checkAvailable(): Promise<void> {

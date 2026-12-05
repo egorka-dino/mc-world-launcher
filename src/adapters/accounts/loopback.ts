@@ -14,7 +14,7 @@ export function createPkce() {
   }
 }
 
-export async function listenForCallback(state: string, timeoutMs = 180_000) {
+export async function listenForCallback(state: string, issuer: string, timeoutMs = 180_000) {
   let complete: (code: string | null) => void = () => undefined
   const result = new Promise<string | null>((resolve) => { complete = resolve })
   const expectedState = Buffer.from(state)
@@ -47,6 +47,11 @@ export async function listenForCallback(state: string, timeoutMs = 180_000) {
       reply(400, 'Не удалось подтвердить вход.')
       return
     }
+    const issuers = query.getAll('iss')
+    if (issuers.length > 1 || (issuers.length === 1 && issuers[0] !== issuer)) {
+      reply(400, 'Не удалось подтвердить сайт входа.')
+      return
+    }
     const code = query.get('code')
     if (code && query.getAll('code').length === 1 && !query.has('error')) {
       reply(200, 'Код получен. Вернись в MC World Launcher.')
@@ -68,8 +73,13 @@ export async function listenForCallback(state: string, timeoutMs = 180_000) {
     server.close()
     throw new LauncherError('ACCOUNT_LOGIN_FAILED')
   }
-  server.on('error', () => finish(null))
-  redirectUri = `http://${host}:${(server.address() as AddressInfo).port}/callback`
+  const { port } = server.address() as AddressInfo
+  if (port < 1024 || port > 65535) {
+    server.close()
+    throw new LauncherError('ACCOUNT_LOGIN_FAILED')
+  }
+  redirectUri = `http://${host}:${port}/callback`
   const timer = setTimeout(() => finish(null), timeoutMs)
+  server.on('error', () => finish(null))
   return { redirectUri, result, close: () => finish(null) }
 }

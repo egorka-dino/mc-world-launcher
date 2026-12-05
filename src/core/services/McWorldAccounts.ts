@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto'
 import type { AccountTokens, McWorldAccountApi, McWorldAccountStore, SavedAccounts, StoredAccount } from '../ports'
 import { isLauncherError, LauncherError } from '@shared/errors'
 import type { WorldAccount } from '@shared/session'
+import { SERVER_STATUS_INTERVAL_MS } from '@shared/servers'
+
+const REFRESH_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000
+type PlayerNames = Record<string, string[]>
 
 interface Access {
   token: string
@@ -14,6 +18,9 @@ export class McWorldAccounts {
   private readonly refreshing = new Map<string, Promise<Access>>()
   private readonly closing = new Set<string>()
   private login: AbortController | undefined
+  private playerPoll: { id: string; names: Promise<PlayerNames> } | undefined
+  private playerPollPending = false
+  private playerPollAfter = 0
 
   constructor(
     private readonly store: McWorldAccountStore,
@@ -27,9 +34,10 @@ export class McWorldAccounts {
   get selected(): string | null { return this.saved.selected }
 
   summaries(): WorldAccount[] {
-    return this.saved.accounts.map(({ id, profile, encryptedRefreshToken }) => ({
-      id, nickname: profile.nickname, displayName: profile.displayName,
-      avatarUrl: profile.avatarUrl, needsLogin: encryptedRefreshToken === null,
+    return this.saved.accounts.map((account) => ({
+      id: account.id, nickname: account.profile.nickname, displayName: account.profile.displayName,
+      avatarUrl: account.profile.avatarUrl, needsLogin: this.needsLogin(account),
+      ...(this.canUseCachedNickname(account) ? { offlineFallback: true } : {}),
     }))
   }
 
@@ -41,36 +49,35 @@ export class McWorldAccounts {
   async signIn(replace: string | null, beforeSave?: () => void): Promise<void> {
     if (this.login) throw new LauncherError('ACCOUNT_LOGIN_FAILED')
     const previous = replace === null ? undefined : this.find(replace)
-    if (previous?.encryptedRefreshToken) throw new LauncherError('INVALID_INPUT')
+    if (previous && !this.needsLogin(previous)) throw new LauncherError('INVALID_INPUT')
     const attempt = new AbortController()
     this.login = attempt
     let tokens: AccountTokens | undefined
     try {
       await this.store.checkAvailable()
       tokens = await this.api.authorize(attempt.signal)
+      const refreshExpiresAt = this.now() + REFRESH_LIFETIME_MS
       attempt.signal.throwIfAborted()
       const profile = await this.api.me(tokens.access_token)
       const encryptedRefreshToken = await this.store.encrypt(tokens.refresh_token)
-      if (attempt.signal.aborted) throw new LauncherError('CANCELLED')
-      if (previous?.profile.id && previous.profile.id !== profile.id) throw new LauncherError('ACCOUNT_WRONG_USER')
-      if (previous) this.find(previous.id)
-      let existing = previous ?? this.saved.accounts.find((account) => profile.id && account.profile.id === profile.id)
-      if (existing) {
-        await this.refreshing.get(existing.id)?.catch(() => undefined)
-        existing = this.find(existing.id)
-        if (attempt.signal.aborted) throw new LauncherError('CANCELLED')
-      }
-      const id = existing?.id ?? randomUUID()
-      const record = { id, profile, encryptedRefreshToken }
+      if (previous) await this.refreshing.get(previous.id)?.catch(() => undefined)
+      attempt.signal.throwIfAborted()
+      const existing = previous && this.find(previous.id)
+      const id = randomUUID()
+      const record = { id, profile, encryptedRefreshToken, refreshExpiresAt, refreshUncertain: false }
       beforeSave?.()
       this.commit({
         selected: id,
-        accounts: existing ? this.saved.accounts.map((account) => account.id === id ? record : account) : [...this.saved.accounts, record],
+        accounts: existing ? this.saved.accounts.map((account) => account.id === existing.id ? record : account) : [...this.saved.accounts, record],
       })
       this.cacheAccess(id, tokens)
       tokens = undefined
-      if (existing?.encryptedRefreshToken) {
-        void this.store.decrypt(existing).then((token) => this.api.revoke(token)).catch(() => undefined)
+      if (existing) {
+        this.access.delete(existing.id)
+        if (this.playerPoll?.id === existing.id) this.playerPoll = undefined
+        if (existing.encryptedRefreshToken) {
+          void this.store.decrypt(existing).then((token) => this.api.revoke(token)).catch(() => undefined)
+        }
       }
     } finally {
       if (tokens) void this.api.revoke(tokens.refresh_token).catch(() => undefined)
@@ -84,36 +91,57 @@ export class McWorldAccounts {
 
   async recheck(id: string, useCache = false): Promise<StoredAccount> {
     const initial = this.find(id)
+    if (useCache && this.canUseCachedNickname(initial)) return initial
     try {
       const profile = await this.authorized(id, (token) => this.api.me(token))
       const latest = this.find(id)
       if (latest.encryptedRefreshToken === null) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
-      if (latest.profile.id && latest.profile.id !== profile.id) throw new LauncherError('ACCOUNT_UNAVAILABLE')
       const updated = { ...latest, profile }
       if (JSON.stringify(latest.profile) !== JSON.stringify(profile)) this.replace(updated)
       return updated
     } catch (e) {
-      if (useCache && isLauncherError(e) && e.code === 'ACCOUNT_UNAVAILABLE' && initial.encryptedRefreshToken !== null) {
+      if (useCache && isLauncherError(e) && e.code === 'ACCOUNT_UNAVAILABLE') {
         const latest = this.find(id)
-        if (latest.encryptedRefreshToken !== null) return latest
+        if (!this.needsLogin(latest) || this.canUseCachedNickname(latest)) return latest
       }
       throw e
     }
   }
 
-  async players(id: string, serverIds: readonly string[]): Promise<Record<string, string[]>> {
-    if (id !== this.selected) return {}
+  async players(id: string, serverIds: readonly string[]): Promise<PlayerNames> {
+    if (id !== this.selected || serverIds.length === 0) return {}
+    const account = this.find(id)
+    if (this.expireIfNeeded(account) || this.needsLogin(account)) return {}
+    if (!this.playerPollPending && this.now() >= this.playerPollAfter) {
+      this.playerPollPending = true
+      this.playerPoll = { id, names: this.readPlayers(id, serverIds).finally(() => {
+        this.playerPollPending = false
+        this.playerPollAfter = Math.max(this.playerPollAfter, this.now() + SERVER_STATUS_INTERVAL_MS)
+      }) }
+    }
+    const poll = this.playerPoll
+    if (poll?.id !== id) return {}
+    const names = await poll.names
+    return id === this.selected && poll === this.playerPoll && !this.needsLogin(this.find(id)) ? names : {}
+  }
+
+  private async readPlayers(id: string, serverIds: readonly string[]): Promise<PlayerNames> {
     const result = await Promise.all(serverIds.map(async (serverId) => {
       try {
-        const names = await this.authorized(id, (token) => this.api.players(token, serverId))
-        return [[serverId, names] as const]
+        const reply = await this.authorized(id, (token) => {
+          if (id !== this.selected) throw new LauncherError('CANCELLED')
+          return this.api.players(token, serverId)
+        })
+        if ('retryAfterMs' in reply) {
+          this.playerPollAfter = Math.max(this.playerPollAfter, this.now() + reply.retryAfterMs)
+          return []
+        }
+        return [[serverId, reply.players] as const]
       } catch {
         return []
       }
     }))
-    return id === this.selected && this.saved.accounts.some((account) => account.id === id && account.encryptedRefreshToken !== null)
-      ? Object.fromEntries(result.flat())
-      : {}
+    return Object.fromEntries(result.flat())
   }
 
   async signOut(id: string): Promise<void> {
@@ -128,6 +156,7 @@ export class McWorldAccounts {
         accounts: this.saved.accounts.filter((item) => item.id !== id),
       })
       this.access.delete(id)
+      if (this.playerPoll?.id === id) this.playerPoll = undefined
       if (account?.encryptedRefreshToken) {
         try {
           await this.api.revoke(await this.store.decrypt(account))
@@ -162,35 +191,66 @@ export class McWorldAccounts {
 
   private accessFor(id: string): Promise<Access> {
     const account = this.find(id)
-    const cached = this.access.get(id)
-    if (cached && cached.expiresAt > this.now() + 10_000) return Promise.resolve(cached)
     const pending = this.refreshing.get(id)
     if (pending) return pending
-    const request = this.rotate(account).finally(() => this.refreshing.delete(id))
+    if (this.expireIfNeeded(account) || this.needsLogin(account)) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
+    const cached = this.access.get(id)
+    if (cached && cached.expiresAt > this.now() + 10_000) return Promise.resolve(cached)
+    const request = this.rotate(account).finally(() => {
+      this.refreshing.delete(id)
+      if (this.saved.accounts.some((entry) => entry.id === id && entry.refreshUncertain)) this.changed()
+    })
     this.refreshing.set(id, request)
     return request
   }
 
   private async rotate(account: StoredAccount): Promise<Access> {
+    let refreshToken: string
     try {
-      const tokens = await this.api.refresh(await this.store.decrypt(account))
+      refreshToken = await this.store.decrypt(account)
+    } catch {
+      this.requireLogin(account.id)
+      throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
+    }
+
+    // Reserve the one-time token on disk before sending it. A crash or uncertain reply
+    // leaves this mark in place, so even a new process will never send that token again.
+    this.replace({ ...account, refreshUncertain: true }, false)
+    try {
+      const tokens = await this.api.refresh(refreshToken)
+      if (tokens.refresh_token === refreshToken) throw new LauncherError('ACCOUNT_UNAVAILABLE')
       const encryptedRefreshToken = await this.store.encrypt(tokens.refresh_token)
       const latest = this.saved.accounts.find(({ id }) => id === account.id)
       if (!latest) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
-      this.replace({ ...latest, encryptedRefreshToken }, false)
+      this.replace({ ...latest, encryptedRefreshToken, refreshUncertain: false }, false)
       return this.cacheAccess(account.id, tokens)
     } catch (e) {
-      // A revoked/expired grant or unavailable key needs a new login. A site or connection outage preserves offline play.
-      if (isLauncherError(e) && e.code === 'ACCOUNT_UNAVAILABLE') throw e
-      this.requireLogin(account.id)
-      throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
+      if (isLauncherError(e) && e.code === 'ACCOUNT_REAUTH_REQUIRED') this.requireLogin(account.id)
+      throw e
     }
   }
 
   private requireLogin(id: string): void {
     this.access.delete(id)
     const latest = this.saved.accounts.find((account) => account.id === id)
-    if (latest?.encryptedRefreshToken) this.replace({ ...latest, encryptedRefreshToken: null })
+    if (latest?.encryptedRefreshToken) this.replace({ ...latest, encryptedRefreshToken: null, refreshUncertain: false })
+  }
+
+  private needsLogin(account: StoredAccount): boolean {
+    return account.encryptedRefreshToken === null || account.refreshExpiresAt <= this.now() ||
+      this.canUseCachedNickname(account)
+  }
+
+  private expireIfNeeded(account: StoredAccount): boolean {
+    if (account.refreshExpiresAt > this.now()) return false
+    // Let an in-flight rotation finish, so the expiry cannot race the durable token write.
+    if (!this.refreshing.has(account.id)) this.requireLogin(account.id)
+    return true
+  }
+
+  private canUseCachedNickname(account: StoredAccount): boolean {
+    return account.encryptedRefreshToken !== null && account.refreshUncertain &&
+      account.refreshExpiresAt > this.now() && !this.refreshing.has(account.id)
   }
 
   private cacheAccess(id: string, tokens: AccountTokens): Access {
