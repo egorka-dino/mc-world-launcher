@@ -32,12 +32,16 @@ export function DefaultHead({ size, className }: { size: number; className?: str
  * no nickname, the name cannot be asked for, or the picture does not load (no skin on the site, no internet).
  */
 export function PlayerHead({ nickname, size = 24, className }: { nickname: string | null | undefined; size?: number; className?: string }) {
-  const url = headUrl(nickname, 64)
+  return <HeadImage src={headUrl(nickname)} size={size} className={className} />
+}
+
+export function HeadImage({ src, size, className }: { src: string | null; size: number; className?: string | undefined }) {
   const [failed, setFailed] = useState<string | null>(null)
-  if (url === null || failed === url) return <DefaultHead size={size} className={className} />
+  if (src === null || failed === src) return <DefaultHead size={size} className={className} />
   return (
     <img
-      src={url}
+      key={src}
+      src={src}
       alt=""
       aria-hidden
       width={size}
@@ -45,7 +49,7 @@ export function PlayerHead({ nickname, size = 24, className }: { nickname: strin
       draggable={false}
       referrerPolicy="no-referrer"
       className={clsx('shrink-0 rounded-[2px] [image-rendering:pixelated]', className)}
-      onError={() => setFailed(url)}
+      onError={() => setFailed(src)}
     />
   )
 }
