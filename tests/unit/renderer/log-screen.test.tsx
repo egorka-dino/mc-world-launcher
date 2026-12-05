@@ -85,11 +85,13 @@ it('confirms that diagnostics were copied with the journal open', async () => {
 
 it('matches search and level together and shows a useful empty result', async () => {
   const { load } = show()
-  await act(async () => load(['[INFO] Keepalive', '[WARN] Keepalive delayed', '[ERROR] Other issue']))
+  await act(async () => load(['[INFO] Keepalive', '[WARN] Keepalive delayed', '[ERROR] Other issue',
+    '{"t":"2026-12-05T00:00:00.000Z","level":"warn","msg":"Keepalive failed"}']))
   const user = userEvent.setup()
   await user.selectOptions(screen.getByRole('combobox', { name: 'Уровень сообщений' }), 'warn')
   expect(screen.getByText('[WARN] Keepalive delayed')).toBeTruthy()
   expect(screen.queryByText('[INFO] Keepalive')).toBeNull()
+  expect(screen.getByText(/Keepalive failed/)).toBeTruthy()
   await user.type(screen.getByRole('searchbox'), 'unmatched')
   expect(screen.getByText('По этому запросу ничего не найдено.')).toBeTruthy()
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Скопировать видимые строки' }).disabled).toBe(true)

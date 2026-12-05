@@ -213,7 +213,8 @@ pre {
   border-color: var(--color-danger);
 }
 .ui-input:disabled {
-  opacity: 0.5;
+  color: var(--color-text-soft);
+  cursor: not-allowed;
 }
 .ui-input::placeholder {
   color: var(--color-muted);
@@ -580,8 +581,8 @@ pre {
   border-radius: var(--radius-panel);
   box-shadow: 0 16px 48px #0009;
 }
-.anchored-popover:focus {
-  outline: none;
+.anchored-popover:focus-visible {
+  outline-offset: 0;
 }
 .popover-heading {
   display: flex;
@@ -705,7 +706,14 @@ button.workspace-option:hover:enabled {
   position: relative;
   gap: 8px;
 }
+.log-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 .log-actions {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;

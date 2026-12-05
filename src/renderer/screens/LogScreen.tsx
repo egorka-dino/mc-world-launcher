@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { ArrowDown, Copy, Download, Pin, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { PublicError } from '@shared/errors'
@@ -32,8 +32,10 @@ const logTones = { info: 'text-text', warn: 'text-accent-2', error: 'text-danger
 type Level = (typeof levels)[number]
 
 function logLevel(line: string): Level {
-  if (/\bstderr\b|\[(?:[^\]]*\/)?(?:ERROR|FATAL)\]/i.test(line)) return 'error'
-  if (/\bWARN\b/.test(line)) return 'warn'
+  const launcherLevel = /^\{"t":"[^"]+","level":"(info|warn|error)"/.exec(line)?.[1]
+  if (launcherLevel === 'warn' || launcherLevel === 'error' || launcherLevel === 'info') return launcherLevel
+  if (/^\[(?:stderr|(?:[^\]]*\/)?(?:ERROR|FATAL))\]/i.test(line)) return 'error'
+  if (/^\[(?:[^\]]*\/)?WARN\]/.test(line)) return 'warn'
   return 'info'
 }
 
@@ -52,12 +54,14 @@ function LogPanel({
   id,
   query,
   level,
+  controls,
 }: {
   bridge: LauncherBridge
   source: LogSource
   id: string
   query: string
   level: Level | 'all'
+  controls: ReactNode
 }) {
   const scroll = useRef<HTMLDivElement>(null)
   const autoScroll = useRef(true)
@@ -116,109 +120,114 @@ function LogPanel({
   }
 
   return (
-    <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${source}`} className="log-panel">
-      <div className="log-actions">
-        <IconButton
-          label={t('logs.follow')}
-          aria-pressed={!paused}
-          onClick={() => {
-            if (paused) resume()
-            else {
+    <div className="log-panel">
+      <div className="log-toolbar">
+        {controls}
+        <div className="log-actions">
+          <IconButton
+            label={t('logs.follow')}
+            aria-pressed={!paused}
+            onClick={() => {
+              if (paused) resume()
+              else {
+                autoScroll.current = false
+                setPaused(true)
+              }
+            }}
+          >
+            <Pin size={17} aria-hidden />
+          </IconButton>
+          <IconButton
+            label={t('logs.copy')}
+            disabled={visible.length === 0}
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(visible.join('\n'))
+                setCopyFailed(false)
+                toast.success(t('diag.copied'))
+              } catch {
+                setCopyFailed(true)
+              }
+            }}
+          >
+            <Copy size={17} aria-hidden />
+          </IconButton>
+          <IconButton
+            label={t('logs.download')}
+            disabled={visible.length === 0}
+            onClick={() => downloadLog(visible, source)}
+          >
+            <Download size={17} aria-hidden />
+          </IconButton>
+        </div>
+      </div>
+      {copyFailed && (
+        <p role="alert" className="text-danger-text">
+          {t('diag.failed')}
+        </p>
+      )}
+      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${source}`} className="log-body">
+        <div
+          ref={scroll}
+          tabIndex={0}
+          aria-label={t(source === 'game' ? 'logs.game' : 'logs.launcher')}
+          className="log-lines"
+          onScroll={(event) => {
+            const element = event.currentTarget
+            const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight <= 8
+            if (!atBottom) {
               autoScroll.current = false
               setPaused(true)
             }
           }}
         >
-          <Pin size={17} aria-hidden />
-        </IconButton>
-        <IconButton
-          label={t('logs.copy')}
-          disabled={visible.length === 0}
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(visible.join('\n'))
-              setCopyFailed(false)
-              toast.success(t('diag.copied'))
-            } catch {
-              setCopyFailed(true)
-            }
-          }}
-        >
-          <Copy size={17} aria-hidden />
-        </IconButton>
-        <IconButton
-          label={t('logs.download')}
-          disabled={visible.length === 0}
-          onClick={() => downloadLog(visible, source)}
-        >
-          <Download size={17} aria-hidden />
-        </IconButton>
-        {copyFailed && (
-          <p role="alert" className="text-danger-text">
-            {t('diag.failed')}
-          </p>
-        )}
-      </div>
-      <div
-        ref={scroll}
-        tabIndex={0}
-        aria-label={t(source === 'game' ? 'logs.game' : 'logs.launcher')}
-        className="log-lines"
-        onScroll={(event) => {
-          const element = event.currentTarget
-          const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight <= 8
-          if (!atBottom) {
-            autoScroll.current = false
-            setPaused(true)
-          }
-        }}
-      >
-        {loading && (
-          <p role="status" className="font-sans text-text-soft">
-            {t('logs.load')}
-          </p>
-        )}
-        {error && (
-          <div className="font-sans">
-            <p role="alert" className="text-danger-text">
-              {errorCopy(error).title}. {errorCopy(error).hint}
+          {loading && (
+            <p role="status" className="font-sans text-text-soft">
+              {t('logs.load')}
             </p>
-            <Button
-              className="mt-2"
-              onClick={() => {
-                setError(undefined)
-                setLoading(true)
-                retry(revision + 1)
-              }}
-            >
-              {t('action.retry')}
-            </Button>
-          </div>
-        )}
-        {!loading && !error && !lines.length && (
-          <p className="font-sans text-text-soft">
-            {t(source === 'game' ? 'logs.empty' : 'logs.launcherEmpty')}
-          </p>
-        )}
-        {!loading && !error && lines.length > 0 && !visible.length && (
-          <p className="font-sans text-text-soft">{t('logs.noMatches')}</p>
-        )}
-        {!!visible.length && (
-          <pre className="wrap-anywhere whitespace-pre-wrap">
-            {visible.map((line, index) => (
-              <span key={index} className={logTones[logLevel(line)]}>
-                {line}
-                {'\n'}
-              </span>
-            ))}
-          </pre>
+          )}
+          {error && (
+            <div className="font-sans">
+              <p role="alert" className="text-danger-text">
+                {errorCopy(error).title}. {errorCopy(error).hint}
+              </p>
+              <Button
+                className="mt-2"
+                onClick={() => {
+                  setError(undefined)
+                  setLoading(true)
+                  retry(revision + 1)
+                }}
+              >
+                {t('action.retry')}
+              </Button>
+            </div>
+          )}
+          {!loading && !error && !lines.length && (
+            <p className="font-sans text-text-soft">
+              {t(source === 'game' ? 'logs.empty' : 'logs.launcherEmpty')}
+            </p>
+          )}
+          {!loading && !error && lines.length > 0 && !visible.length && (
+            <p className="font-sans text-text-soft">{t('logs.noMatches')}</p>
+          )}
+          {!!visible.length && (
+            <pre className="wrap-anywhere whitespace-pre-wrap">
+              {visible.map((line, index) => (
+                <span key={index} className={logTones[logLevel(line)]}>
+                  {line}
+                  {'\n'}
+                </span>
+              ))}
+            </pre>
+          )}
+        </div>
+        {paused && (
+          <Button className="log-bottom" onClick={resume}>
+            {t('logs.toBottom')} <ArrowDown size={16} aria-hidden />
+          </Button>
         )}
       </div>
-      {paused && (
-        <Button className="log-bottom" onClick={resume}>
-          {t('logs.toBottom')} <ArrowDown size={16} aria-hidden />
-        </Button>
-      )}
     </div>
   )
 }
@@ -240,8 +249,8 @@ export function LogScreen({
   const [copyFailed, setCopyFailed] = useState(false)
 
   useEffect(() => {
-    document.getElementById(`${id}-${initialSource}`)?.focus()
-  }, [id, initialSource])
+    document.getElementById(`${id}-${source}`)?.focus()
+  }, [id, source])
 
   function switchTab(event: KeyboardEvent<HTMLButtonElement>) {
     const next =
@@ -257,7 +266,6 @@ export function LogScreen({
     if (!next) return
     event.preventDefault()
     setSource(next)
-    document.getElementById(`${id}-${next}`)?.focus()
   }
 
   return (
@@ -268,50 +276,59 @@ export function LogScreen({
           <X size={20} aria-hidden />
         </IconButton>
       </div>
-      <div className="log-toolbar">
-        <div role="tablist" aria-label={t('logs.title')} className="flex shrink-0 gap-1">
-          {sources.map((tab) => (
-            <Button
-              key={tab}
-              variant={tab === source ? 'default' : 'ghost'}
-              role="tab"
-              id={`${id}-${tab}`}
-              aria-selected={tab === source}
-              aria-controls={`${id}-panel`}
-              tabIndex={tab === source ? 0 : -1}
-              onKeyDown={switchTab}
-              onClick={() => setSource(tab)}
+      <LogPanel
+        key={source}
+        bridge={bridge}
+        source={source}
+        id={id}
+        query={query}
+        level={level}
+        controls={
+          <>
+            <div role="tablist" aria-label={t('logs.title')} className="flex shrink-0 gap-1">
+              {sources.map((tab) => (
+                <Button
+                  key={tab}
+                  variant={tab === source ? 'default' : 'ghost'}
+                  role="tab"
+                  id={`${id}-${tab}`}
+                  aria-selected={tab === source}
+                  aria-controls={`${id}-panel`}
+                  tabIndex={tab === source ? 0 : -1}
+                  onKeyDown={switchTab}
+                  onClick={() => setSource(tab)}
+                >
+                  {t(tab === 'game' ? 'logs.game' : 'logs.launcher')}
+                </Button>
+              ))}
+            </div>
+            <select
+              aria-label={t('logs.level')}
+              className="ui-input log-level"
+              value={level}
+              onChange={(event) => {
+                const next = event.target.value
+                if (next === 'all' || next === 'info' || next === 'warn' || next === 'error') setLevel(next)
+              }}
             >
-              {t(tab === 'game' ? 'logs.game' : 'logs.launcher')}
-            </Button>
-          ))}
-        </div>
-        <select
-          aria-label={t('logs.level')}
-          className="ui-input log-level"
-          value={level}
-          onChange={(event) => {
-            const next = event.target.value
-            if (next === 'all' || next === 'info' || next === 'warn' || next === 'error') setLevel(next)
-          }}
-        >
-          <option value="all">{t('logs.allLevels')}</option>
-          {levels.map((item) => (
-            <option key={item} value={item}>
-              {item.toUpperCase()}
-            </option>
-          ))}
-        </select>
-        <input
-          type="search"
-          className="ui-input log-query"
-          aria-label={t('logs.search')}
-          placeholder={t('logs.search')}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-      <LogPanel key={source} bridge={bridge} source={source} id={id} query={query} level={level} />
+              <option value="all">{t('logs.allLevels')}</option>
+              {levels.map((item) => (
+                <option key={item} value={item}>
+                  {item.toUpperCase()}
+                </option>
+              ))}
+            </select>
+            <input
+              type="search"
+              className="ui-input log-query"
+              aria-label={t('logs.search')}
+              placeholder={t('logs.search')}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </>
+        }
+      />
       <footer className="shrink-0">
         <div className="flex flex-wrap gap-2">
           <Button

@@ -28,6 +28,7 @@ export function Navigation({
         return (
           <IconButton
             key={destination}
+            id={`nav-${destination}`}
             label={t(label)}
             aria-current={selected === destination ? 'page' : undefined}
             disabled={destination === 'settings' && waking}

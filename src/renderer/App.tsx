@@ -34,7 +34,10 @@ function Launcher({
   refreshVersions(): void
 }) {
   const [screen, setScreen] = useState<Destination>('home')
-  const goBack = useCallback(() => setScreen('home'), [])
+  const goBack = useCallback(() => {
+    setScreen('home')
+    requestAnimationFrame(() => document.getElementById('nav-home')?.focus())
+  }, [])
   const { settings, settingsError, updateSettings } = useSettings(bridge)
   const { game, gameError, lastInstall } = useGameState(bridge)
   const { session, saveNickname } = useSession(bridge)
@@ -75,7 +78,10 @@ function Launcher({
     setLogs(undefined)
     setScreen(next)
   }, [])
-  const openSettings = useCallback(() => navigate('settings'), [navigate])
+  const openSettings = useCallback(() => {
+    navigate('settings')
+    requestAnimationFrame(() => document.getElementById('nav-settings')?.focus())
+  }, [navigate])
   function editNickname() {
     setNickname({ draft: session?.nickname ?? '', play: false })
   }

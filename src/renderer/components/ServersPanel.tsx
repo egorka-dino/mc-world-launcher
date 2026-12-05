@@ -54,12 +54,14 @@ const playsOne = (n: number) => n % 10 === 1 && n % 100 !== 11
 /** The public counter is available offline; player names follow the MC World account's existing permissions. */
 export function PlayerCount({
   players,
+  serverName,
   names,
   loading,
   enabled,
   onRetry,
 }: {
   players: NonNullable<LauncherServer['players']>
+  serverName?: string
   names?: readonly string[] | undefined
   loading: boolean
   enabled: boolean
@@ -109,6 +111,7 @@ export function PlayerCount({
               <X size={17} aria-hidden />
             </IconButton>
           </div>
+          {serverName && <p className="px-2 pb-2 text-text-soft">{serverName}</p>}
           {online === 0 || names?.length === 0 ? (
             <p className="px-2 pb-2">{t('servers.nobody')}</p>
           ) : !enabled ? (
@@ -195,6 +198,7 @@ function ServerRow({
       {join?.kind !== 'waking' && server.status === 'online' && server.players && (
         <PlayerCount
           players={server.players}
+          serverName={server.name}
           names={names}
           loading={namesLoading}
           enabled={Boolean(namesEnabled)}

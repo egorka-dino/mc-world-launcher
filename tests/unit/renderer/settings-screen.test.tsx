@@ -58,7 +58,7 @@ it('preserves an invalid custom Java path without saving it', async () => {
   const { bridge, updateSettings } = show(8192)
   const user = userEvent.setup()
   vi.spyOn(bridge.dialog, 'pickJava').mockResolvedValue({ ok: true, value: '/jdk-17/bin/java' })
-  await user.click(screen.getByRole('radio', { name: 'Свой файл Java' }))
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Java' }), 'custom')
   await user.click(screen.getByRole('button', { name: 'Выбрать…' }))
   const error = await screen.findByRole('alert')
   expect(error.textContent).toContain('Нужна Java 21, а выбрана Java 17')
@@ -72,7 +72,7 @@ it('locks settings that affect the game while running and supports Esc to go bac
   const { onBack } = show(8192, { kind: 'running', pid: 1, startedAt: Date.now() })
   const user = userEvent.setup()
   expect(screen.getByRole<HTMLInputElement>('slider').matches(':disabled')).toBe(true)
-  expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Свой файл Java' }).matches(':disabled')).toBe(
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Java' }).matches(':disabled')).toBe(
     true,
   )
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Папка игры' }).disabled).toBe(true)
