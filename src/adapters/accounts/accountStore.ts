@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { KeyValueStore } from '@core/ports'
+import type { KeyValueStore, McWorldAccountStore, SavedAccounts, StoredAccount } from '@core/ports'
 import { LauncherError } from '@shared/errors'
 import { accountProfileSchema } from './mcWorld'
 
@@ -9,11 +9,6 @@ const recordSchema = z.object({
   encryptedRefreshToken: z.base64().min(1).nullable(),
 })
 const storeKey = 'mcWorldAccounts'
-export type StoredAccount = z.infer<typeof recordSchema>
-export interface SavedAccounts {
-  selected: string | null
-  accounts: StoredAccount[]
-}
 
 export interface SecretStorage {
   available(): Promise<boolean>
@@ -21,7 +16,7 @@ export interface SecretStorage {
   decrypt(encoded: Buffer): Promise<string>
 }
 
-export class AccountStore {
+export class AccountStore implements McWorldAccountStore {
   constructor(private readonly store: KeyValueStore, private readonly secrets: SecretStorage) {}
 
   read(): SavedAccounts {

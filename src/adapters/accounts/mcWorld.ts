@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AccountProfile, AccountTokens, McWorldAccountApi } from '@core/ports'
 import { LauncherError } from '@shared/errors'
 import { usernameSchema } from '@shared/settings'
 import { serverPlayerNamesSchema } from '@shared/servers'
@@ -15,18 +16,16 @@ export const accountProfileSchema = z.object({
   avatarUrl: z.url({ protocol: /^https$/ }).nullable(),
   id: z.string().min(1).max(128).optional(),
 })
-export type AccountProfile = z.infer<typeof accountProfileSchema>
 
 const tokenSchema = z.object({
   access_token: z.string().min(1).max(8192),
   refresh_token: z.string().min(1).max(8192),
   expires_in: z.int().positive(),
 })
-export type AccountTokens = z.infer<typeof tokenSchema>
 
 const grantErrorSchema = z.object({ error: z.string() })
 
-export class McWorldApi {
+export class McWorldApi implements McWorldAccountApi {
   constructor(
     private readonly openExternal: (url: string) => Promise<void>,
     private readonly request: typeof fetch = fetch,

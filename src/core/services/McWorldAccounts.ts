@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { AccountStore, SavedAccounts, StoredAccount } from '@adapters/accounts/accountStore'
-import type { AccountTokens, McWorldApi } from '@adapters/accounts/mcWorld'
+import type { AccountTokens, McWorldAccountApi, McWorldAccountStore, SavedAccounts, StoredAccount } from '../ports'
 import { isLauncherError, LauncherError } from '@shared/errors'
 import type { WorldAccount } from '@shared/session'
 
@@ -17,8 +16,8 @@ export class McWorldAccounts {
   private login: AbortController | undefined
 
   constructor(
-    private readonly store: AccountStore,
-    private readonly api: McWorldApi,
+    private readonly store: McWorldAccountStore,
+    private readonly api: McWorldAccountApi,
     private readonly changed: () => void,
     private readonly now = Date.now,
   ) {
