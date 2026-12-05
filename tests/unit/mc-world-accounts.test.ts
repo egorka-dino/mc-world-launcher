@@ -1,4 +1,4 @@
-import { createHash, randomBytes, createCipheriv, createDecipheriv } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, createCipheriv, createDecipheriv } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AccountStore } from '../../src/adapters/accounts/accountStore'
 import { createPkce, listenForCallback } from '../../src/adapters/accounts/loopback'
 import { McWorldApi, MC_WORLD_ORIGIN, PLAYER_URL } from '../../src/adapters/accounts/mcWorld'
+import { buildLaunchOptions } from '../../src/adapters/xmcl/launcher'
 import { offlineUuid } from '../../src/core/offlineUuid'
 import { McWorldAccounts } from '../../src/core/services/McWorldAccounts'
 import { OFFLINE_ACCESS_TOKEN, SessionServiceImpl } from '../../src/core/services/SessionService'
@@ -14,6 +15,11 @@ const alex = { nickname: 'Alex_99', displayName: 'Алекс', avatarUrl: null }
 const steve = { nickname: 'Steve', displayName: 'Саша', avatarUrl: null }
 const json = (data: unknown, status = 200) => Response.json(data, { status })
 const grant = (suffix: string) => ({ access_token: `access-${suffix}`, refresh_token: `refresh-${suffix}`, expires_in: 900 })
+const providerGrant = (subject: string, grantId: string, secret = 'original') => ({
+  access_token: `google%3A${subject}:${grantId}:access-${secret}`,
+  refresh_token: `google%3A${subject}:${grantId}:refresh-${secret}`,
+  expires_in: 900,
+})
 const scratch: string[] = []
 
 afterEach(() => {
@@ -142,6 +148,69 @@ describe('authorization through the system browser', () => {
 })
 
 describe('saved MC World accounts', () => {
+  it('replaces a previous sign-in to the same account after a nickname change', async () => {
+    const f = fixture()
+    const first = providerGrant('12345', 'first')
+    const differentAccount = providerGrant('67890', 'other')
+    const second = providerGrant('12345', 'second')
+    const renamed = { ...alex, nickname: 'phantom' }
+    f.browser('first')
+    f.request.mockResolvedValueOnce(json(first)).mockResolvedValueOnce(json(alex))
+    await f.accounts.signIn(null)
+    f.browser('other')
+    f.request.mockResolvedValueOnce(json(differentAccount)).mockResolvedValueOnce(json(alex))
+    await f.accounts.signIn(null)
+    const otherId = f.accounts.selected
+
+    f.browser('second')
+    f.request.mockResolvedValueOnce(json(second)).mockResolvedValueOnce(json(renamed))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    await f.accounts.signIn(null)
+    expect(f.accounts.summaries()).toMatchObject([
+      { id: f.accounts.selected, nickname: 'phantom' },
+      { id: otherId, nickname: 'Alex_99' },
+    ])
+    const record = f.store.read().accounts[0]!
+    expect(await f.store.decrypt(record)).toBe(second.refresh_token)
+    expect(record.accountKey).toBeDefined()
+    expect(JSON.stringify(f.session.get())).not.toContain(record.accountKey)
+    await vi.waitFor(() => {
+      const body = f.request.mock.lastCall?.[1]?.body as URLSearchParams
+      expect(Object.fromEntries(body)).toEqual({
+        client_id: 'mc-world-launcher', token: first.refresh_token, token_type_hint: 'refresh_token',
+      })
+    })
+  })
+
+  it('collapses 0.3.0 duplicates on startup and refreshes the newest usable grant', async () => {
+    const f = fixture()
+    const old = providerGrant('12345', 'old')
+    const newest = providerGrant('12345', 'latest', 'rotated')
+    const unavailable = providerGrant('12345', 'uncertain')
+    const other = providerGrant('67890', 'other')
+    const expires = 30 * 24 * 60 * 60 * 1000
+    const legacy = await Promise.all([old, newest, unavailable, other].map(async (tokens, index) => ({
+      id: randomUUID(), profile: { ...alex, nickname: 'phantom' },
+      encryptedRefreshToken: await f.store.encrypt(tokens.refresh_token),
+      refreshExpiresAt: expires + index,
+      refreshUncertain: tokens === unavailable,
+    })))
+    f.store.save({ selected: legacy[0]!.id, accounts: legacy })
+
+    const restarted = f.service()
+    await restarted.accounts.restoreAccountKeys()
+    expect(restarted.session.get()).toMatchObject({ activeAccountId: legacy[1]!.id, nickname: 'phantom' })
+    expect(restarted.accounts.summaries().map(({ id }) => id)).toEqual([legacy[1]!.id, legacy[3]!.id])
+    expect(f.request).not.toHaveBeenCalled()
+    expect(f.store.read().accounts[0]?.encryptedRefreshToken).toBe(legacy[1]!.encryptedRefreshToken)
+    expect(f.service().accounts.summaries()).toEqual(restarted.accounts.summaries())
+
+    const rotated = providerGrant('12345', 'latest', 'after-restart')
+    f.request.mockResolvedValueOnce(json(rotated)).mockResolvedValueOnce(json({ ...alex, nickname: 'phantom' }))
+    expect(await restarted.session.launchSession()).toMatchObject({ name: 'phantom' })
+    expect((f.request.mock.calls[0]?.[1]?.body as URLSearchParams).get('refresh_token')).toBe(newest.refresh_token)
+  })
+
   it('persists encrypted refresh tokens, fails closed if safe storage is unavailable, and restores after restart', async () => {
     const f = fixture()
     f.available.mockResolvedValueOnce(false)
@@ -178,7 +247,11 @@ describe('saved MC World accounts', () => {
     await f.signIn(f)
     f.request.mockResolvedValueOnce(json({ ...alex, nickname: 'Alex_New' }))
     const expected = { name: 'Alex_New', uuid: offlineUuid('Alex_New'), accessToken: OFFLINE_ACCESS_TOKEN, userType: 'legacy' }
-    expect(await f.session.launchSession()).toEqual(expected)
+    const session = await f.session.launchSession()
+    expect(session).toEqual(expected)
+    expect(f.session.get()).toMatchObject({ nickname: 'Alex_New', accounts: [{ nickname: 'Alex_New' }] })
+    expect(buildLaunchOptions({ gameDir: '/game', versionId: '1.21.1', javaPath: '/java', memoryMb: 3072, session }))
+      .toMatchObject({ gameProfile: { name: 'Alex_New', id: expected.uuid } })
     f.request.mockRejectedValueOnce(new Error('offline'))
     expect(await f.session.launchSession()).toEqual(expected)
     expect(f.accounts.summaries()[0]?.needsLogin).toBe(false)
