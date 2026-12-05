@@ -33,6 +33,47 @@ export class McWorldAccounts {
 
   get selected(): string | null { return this.saved.selected }
 
+  async restoreAccountKeys(): Promise<void> {
+    const records = new Map<string, StoredAccount>()
+    const dropped: StoredAccount[] = []
+    let selectedKey: string | undefined
+    let migrated = false
+    for (const saved of this.saved.accounts) {
+      let account = saved
+      if (!saved.accountKey && saved.encryptedRefreshToken !== null) {
+        const token = await this.store.decrypt(saved).catch(() => null)
+        const accountKey = token === null ? null : this.api.accountKey(token)
+        if (accountKey !== null) {
+          account = { ...saved, accountKey }
+          migrated = true
+        }
+      }
+
+      const key = account.accountKey ?? account.id
+      if (account.id === this.selected) selectedKey = key
+      const existing = records.get(key)
+      if (!existing) {
+        records.set(key, account)
+        continue
+      }
+      migrated = true
+      const usable = !this.needsLogin(account)
+      const existingUsable = !this.needsLogin(existing)
+      const keepNew = usable === existingUsable ? account.refreshExpiresAt >= existing.refreshExpiresAt : usable
+      if (keepNew) records.set(key, account)
+      dropped.push(keepNew ? existing : account)
+    }
+    if (migrated) {
+      const selected = selectedKey === undefined ? null : records.get(selectedKey)!.id
+      this.commit({ selected, accounts: [...records.values()] }, false)
+    }
+    // End the superseded grants on the site too, so they do not linger until expiry.
+    for (const account of dropped) {
+      if (account.encryptedRefreshToken === null) continue
+      void this.store.decrypt(account).then((token) => this.api.revoke(token)).catch(() => undefined)
+    }
+  }
+
   summaries(): WorldAccount[] {
     return this.saved.accounts.map((account) => ({
       id: account.id, nickname: account.profile.nickname, displayName: account.profile.displayName,
@@ -59,20 +100,30 @@ export class McWorldAccounts {
       const refreshExpiresAt = this.now() + REFRESH_LIFETIME_MS
       attempt.signal.throwIfAborted()
       const profile = await this.api.me(tokens.access_token)
+      const accountKey = this.api.accountKey(tokens.refresh_token)
       const encryptedRefreshToken = await this.store.encrypt(tokens.refresh_token)
-      if (previous) await this.refreshing.get(previous.id)?.catch(() => undefined)
+      const matches = (account: StoredAccount) =>
+        account.id === previous?.id || (accountKey !== null && account.accountKey === accountKey)
+      await Promise.all(this.saved.accounts.filter(matches).map(({ id }) =>
+        this.refreshing.get(id)?.catch(() => undefined)))
       attempt.signal.throwIfAborted()
-      const existing = previous && this.find(previous.id)
+      if (previous) this.find(previous.id)
+      const replaced = this.saved.accounts.filter(matches).map(({ id }) => this.find(id))
+      const anchor = replaced[0]
+      // Use a new local ID to fence off requests still using a superseded grant.
       const id = randomUUID()
-      const record = { id, profile, encryptedRefreshToken, refreshExpiresAt, refreshUncertain: false }
+      const record: StoredAccount = { id, profile, encryptedRefreshToken, refreshExpiresAt, refreshUncertain: false }
+      if (accountKey !== null) record.accountKey = accountKey
       beforeSave?.()
       this.commit({
         selected: id,
-        accounts: existing ? this.saved.accounts.map((account) => account.id === existing.id ? record : account) : [...this.saved.accounts, record],
+        accounts: anchor
+          ? this.saved.accounts.flatMap((account) => account.id === anchor.id ? [record] : matches(account) ? [] : [account])
+          : [...this.saved.accounts, record],
       })
       this.cacheAccess(id, tokens)
       tokens = undefined
-      if (existing) {
+      for (const existing of replaced) {
         this.access.delete(existing.id)
         if (this.playerPoll?.id === existing.id) this.playerPoll = undefined
         if (existing.encryptedRefreshToken) {

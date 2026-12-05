@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { AccountProfile, AccountTokens, McWorldAccountApi } from '@core/ports'
 import { LauncherError } from '@shared/errors'
@@ -71,6 +72,19 @@ export class McWorldApi implements McWorldAccountApi {
 
   async me(token: string): Promise<AccountProfile> {
     return this.parse(accountProfileSchema, await this.bearerJson(await this.get('/api/launcher/me', token)))
+  }
+
+  accountKey(refreshToken: string): string | null {
+    // MC World's provider uses "<URI-encoded user id>:<grant id>:<secret>".
+    // Keep only a hash of the stable Google subject, never the ID or token itself.
+    const parts = refreshToken.split(':')
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2] || !/^[A-Za-z0-9_-]{1,128}$/.test(parts[1])) return null
+    try {
+      const userId = decodeURIComponent(parts[0])
+      return /^google:.+$/.test(userId) ? createHash('sha256').update(userId).digest('hex') : null
+    } catch {
+      return null
+    }
   }
 
   async players(token: string, id: string) {
