@@ -76,7 +76,6 @@ function play(update: UpdateState | undefined, extra: { offline?: boolean; dismi
       versions={{ items: [{ id: '26.3', supported: true, releaseTime: 't', install: 'installed' }], source: extra.offline ? 'cache' : 'network', fetchedAt: 1 }}
       versionsError={undefined}
       updateSettings={bridge.settings.update}
-      saveNickname={bridge.session.setNickname}
       refreshVersions={() => undefined}
       onSettings={() => undefined}
       onNeedNickname={() => undefined}

@@ -112,9 +112,7 @@ it('Java display follows the selected version: 26.3 shows Java 25 and never Java
   expect(screen.queryByText(/21\.0\.1/)).toBeNull()
 })
 
-it('the settings scroll area is a positioned box, so the visually hidden switch input cannot stretch the whole page (double scrollbar)', () => {
+it('anchors the visually hidden switch input within the settings page', () => {
   show(16384)
-  const main = document.querySelector('main')
-  expect(main?.className).toContain('relative')
-  expect(main?.className).toContain('overflow-y-auto')
+  expect(screen.getByRole('switch').closest('.settings-page')).toBeTruthy()
 })

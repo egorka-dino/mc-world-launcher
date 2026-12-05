@@ -91,17 +91,21 @@ export function useSession(bridge: LauncherBridge) {
 
 export function usePlayerNames(bridge: LauncherBridge, state: ServerListState | undefined, accountId: string | undefined) {
   const online = JSON.stringify(state?.servers.filter((server) => server.status === 'online').map((server) => server.id) ?? [])
-  const [names, setNames] = useState<{ accountId: string; online: string; players: Record<string, string[]> }>()
+  const [revision, retry] = useState(0)
+  const [names, setNames] = useState<{ accountId: string; online: string; revision: number; players: Record<string, string[]> }>()
   useEffect(() => {
     if (!accountId || online === '[]') return
     let active = true
     const stop = startPolling(async () => {
       const result = await invoke(() => bridge.servers.players(accountId))
-      if (active) setNames({ accountId, online, players: result.ok ? result.value : {} })
+      if (active) setNames({ accountId, online, revision, players: result.ok ? result.value : {} })
     }, documentPollerEnv())
     return () => { active = false; stop() }
-  }, [bridge, accountId, online])
-  return accountId && names?.accountId === accountId && names.online === online ? names.players : undefined
+  }, [bridge, accountId, online, revision])
+  return {
+    names: accountId && names?.accountId === accountId && names.online === online && names.revision === revision ? names.players : undefined,
+    refresh: () => retry((previous) => previous + 1),
+  }
 }
 
 export function useSettings(bridge: LauncherBridge) {

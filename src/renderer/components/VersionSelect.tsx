@@ -1,9 +1,12 @@
-import { useId } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { InstallStatus } from '@shared/lifecycle'
 import type { VersionItem } from '@shared/versions'
-import { ChevronDown } from 'lucide-react'
+import { skinsSupported } from '@shared/skins'
+import { Check, ChevronUp, Layers, X } from 'lucide-react'
 import { t } from '../i18n/t'
 import { Status } from './Status'
+import { Button, IconButton } from './ui/Button'
+import { AnchoredPopover } from './ui/AnchoredPopover'
 
 export const installLabels = {
   installed: 'version.installed',
@@ -18,74 +21,109 @@ export function InstallStatusLabel({ install }: { install: InstallStatus }) {
   return <Status tone={installTones[install]}>{t(installLabels[install])}</Status>
 }
 
+export function versionLoader(id: string) {
+  return skinsSupported(id) ? 'Fabric' : 'Vanilla'
+}
+
+export function VersionIcon() {
+  return (
+    <span aria-hidden className="launcher-tile">
+      <Layers size={16} strokeWidth={1.8} />
+    </span>
+  )
+}
+
 export function VersionSelect({
   items,
   selected,
   install,
   disabled,
-  showMeta,
   onChange,
 }: {
   items: VersionItem[]
   selected: string
   install: InstallStatus
   disabled: boolean
-  showMeta: boolean
   onChange(value: string): void
 }) {
   const id = useId()
-  const selectedItem = items.find((item) => item.id === selected)
-  const meta =
-    selectedItem && (!selectedItem.supported || (install !== 'unknown' && install !== 'partial'))
-      ? t(selectedItem.supported ? installLabels[install] : 'version.unverified')
-      : undefined
-  const unavailable = disabled || items.length === 0
+  const anchor = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const available = items.length > 0
+  const label = available ? selected : t('common.empty')
+
+  function close(restoreFocus: boolean) {
+    if (restoreFocus) anchor.current?.focus()
+    setOpen(false)
+  }
+
   return (
     <>
-      <label htmlFor={id} className="flex min-h-7 items-center text-sm leading-[1.3] font-medium">
-        {t('version.label')}
-      </label>
-      <div className="relative min-w-0">
-        <select
-          id={id}
-          className="ui-input appearance-none pr-9 text-base text-transparent!"
-          value={selectedItem ? selected : ''}
-          disabled={unavailable}
-          onChange={(event) => onChange(event.currentTarget.value)}
-        >
-          {!selectedItem && (
-            <option value="" disabled className="text-muted">
-              {t('common.empty')}
-            </option>
-          )}
-          {items.map((item) => (
-            <option key={item.id} value={item.id} className={item.supported ? 'text-text' : 'text-accent-2'}>
-              {item.id} ·{' '}
-              {item.supported
-                ? t(installLabels[item.id === selected ? install : item.install])
-                : t('version.unverified')}
-            </option>
-          ))}
-        </select>
-        <span
-          aria-hidden
-          className={`pointer-events-none absolute inset-y-0 right-9 left-3 flex items-center justify-between gap-2 ${unavailable ? 'opacity-50' : ''}`}
-        >
-          <span className="truncate">{selectedItem?.id ?? t('common.empty')}</span>
-          {showMeta && meta && (
-            <span
-              className={`truncate text-[13px] ${selectedItem?.supported ? 'text-text-soft' : 'text-accent-2'}`}
-            >
-              {meta}
-            </span>
-          )}
+      <Button
+        ref={anchor}
+        className="version-trigger"
+        aria-disabled={!available || disabled}
+        aria-label={`${t('version.label')}: ${label}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => {
+          if (open) close(true)
+          else if (available && !disabled) setOpen(true)
+        }}
+      >
+        <VersionIcon />
+        <span className="bottom-label flex-1">
+          <strong>{label}</strong>
+          <small>
+            {available ? `${versionLoader(selected)} · ${t(installLabels[install])}` : t('version.label')}
+          </small>
         </span>
-        <ChevronDown
-          size={16}
-          aria-hidden
-          className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted"
-        />
-      </div>
+        <ChevronUp size={16} aria-hidden />
+      </Button>
+      {open && (
+        <AnchoredPopover id={id} label={t('version.label')} anchor={anchor} side="above" onDismiss={close}>
+          <div className="popover-heading">
+            <h2>{t('nav.builds')}</h2>
+            <IconButton label={t('common.close')} onClick={() => close(true)}>
+              <X size={17} aria-hidden />
+            </IconButton>
+          </div>
+          <ul>
+            {items.map((item) => {
+              const active = item.id === selected
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className="workspace-option"
+                    aria-pressed={active}
+                    disabled={disabled}
+                    onClick={() => {
+                      close(true)
+                      if (!active) onChange(item.id)
+                    }}
+                  >
+                    <VersionIcon />
+                    <span className="bottom-label flex-1">
+                      <strong>{item.id}</strong>
+                      <small>
+                        {versionLoader(item.id)} ·{' '}
+                        {t(
+                          item.supported
+                            ? installLabels[active ? install : item.install]
+                            : 'version.unverified',
+                        )}
+                      </small>
+                    </span>
+                    {active && <Check size={16} aria-hidden />}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </AnchoredPopover>
+      )}
     </>
   )
 }

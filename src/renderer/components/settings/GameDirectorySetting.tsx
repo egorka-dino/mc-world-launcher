@@ -45,7 +45,7 @@ export function GameDirectorySetting({
   }
 
   return (
-    <section className="space-y-2 border-b border-border py-5">
+    <section className="settings-field settings-grid">
       <h2 className="text-lg font-semibold">
         <label htmlFor={id}>{t('settings.gameDir')}</label>
       </h2>

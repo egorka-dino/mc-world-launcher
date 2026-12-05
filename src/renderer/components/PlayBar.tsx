@@ -2,15 +2,13 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Download, LoaderCircle, Play, RotateCw, Square, X } from 'lucide-react'
 import type { GameState, InstallStatus } from '@shared/lifecycle'
-import type { WorldAccount } from '@shared/session'
 import { skinsSupported } from '@shared/skins'
 import type { VersionItem } from '@shared/versions'
 import { errorCopy, t } from '../i18n/t'
-import { AccountCard } from './AccountCard'
 import { InstallProgress, installAnnouncement } from './InstallProgress'
 import { Progress } from './Progress'
 import { Status } from './Status'
-import { InstallStatusLabel, VersionSelect, installLabels } from './VersionSelect'
+import { VersionSelect, installLabels } from './VersionSelect'
 import { Button } from './ui/Button'
 
 const play = { label: 'action.play', icon: Play, variant: 'primary' } as const
@@ -76,15 +74,12 @@ interface PlayBarProps {
   install: InstallStatus
   items: VersionItem[]
   selected: string
-  draft: string
-  invalid: boolean
+  profile: ReactNode
+  utilities?: ReactNode
+  noVersions: boolean
+  waking: boolean
   pending: boolean
-  activeAccount?: WorldAccount | undefined
   accountBlocked?: boolean
-  picker?: ReactNode
-  nicknameActions?: ReactNode
-  onDraft(value: string): void
-  onBlur(): void
   onVersion(value: string): void
   onPrimary(): void
 }
@@ -94,15 +89,12 @@ export function PlayBar({
   install,
   items,
   selected,
-  draft,
-  invalid,
+  profile,
+  utilities,
+  noVersions,
+  waking,
   pending,
-  activeAccount,
   accountBlocked = false,
-  picker,
-  nicknameActions,
-  onDraft,
-  onBlur,
   onVersion,
   onPrimary,
 }: PlayBarProps) {
@@ -111,93 +103,76 @@ export function PlayBar({
   const action = actionFor(game, install)
   const { icon: Icon } = action
   const noManifest = game?.kind === 'error' && game.error.code === 'MANIFEST_UNAVAILABLE'
-  const status =
-    kind === 'checking'
-      ? t('version.checking')
-      : kind === 'launching'
-        ? t('state.launching')
-        : kind === 'stopping'
-          ? t('state.stopping')
-          : undefined
+  const activity =
+    game?.kind === 'installing' ? (
+      <InstallProgress progress={game} />
+    ) : kind === 'launching' ? (
+      <>
+        <Status tone="busy">{t('state.launching')}</Status>
+        <Progress label={t('state.launching')} />
+      </>
+    ) : waking ? (
+      <Status tone="busy">{t('servers.waking')}</Status>
+    ) : game?.kind === 'running' ? (
+      <>
+        <Status tone="ok">{t('state.running')}</Status>
+        <RunningTime startedAt={game.startedAt} />
+      </>
+    ) : kind === 'stopping' ? (
+      <Status tone="busy">{t('state.stopping')}</Status>
+    ) : undefined
+
+  const actionLabel = t(action.label)
+  const visibleAction =
+    action.label === 'action.installPlay' || action.label === 'action.repairPlay'
+      ? t('action.play')
+      : action.label === 'action.stop'
+        ? t('action.stopShort')
+        : actionLabel
 
   return (
-    <div className="order-last shrink-0">
-      <div
-        aria-busy={kind === 'checking'}
-        className="grid min-h-[120px] grid-cols-[250px_minmax(0,1fr)_240px] items-center gap-4 border-t border-border bg-panel px-[var(--window-gutter)] py-3 min-[900px]:grid-cols-[280px_minmax(0,1fr)_264px] min-[900px]:gap-6"
-      >
-        <AccountCard
-          draft={draft}
-          invalid={invalid}
-          disabled={!editable}
-          onChange={onDraft}
-          onBlur={onBlur}
-          active={activeAccount}
-          picker={picker}
-          nicknameActions={nicknameActions}
-        />
-        {game?.kind === 'installing' ? (
-          <InstallProgress progress={game} />
+    <footer className="play-bar" aria-busy={kind === 'checking'}>
+      {profile}
+      <div className="launch-controls">
+        {activity ? (
+          <div className="launch-activity">{activity}</div>
         ) : (
-          <div className="flex min-w-0 flex-col gap-1">
-            {!game ? (
-              <>
-                <span aria-hidden className="h-[18px] w-16 rounded-sm bg-panel-2" />
-                <span aria-hidden className="h-11 rounded-sm bg-panel-2" />
-                <span aria-hidden className="h-[18px] w-28 rounded-sm bg-panel-2" />
-              </>
-            ) : kind === 'launching' ? (
-              <>
-                <Status tone="busy">{status}</Status>
-                <Progress label={t('state.launching')} />
-              </>
-            ) : (
-              <>
-                <VersionSelect
-                  items={items}
-                  selected={selected}
-                  install={install}
-                  disabled={!editable || pending || noManifest}
-                  onChange={onVersion}
-                  showMeta={editable && !noManifest}
-                />
-                <div className="min-h-4.5">
-                  {noManifest ? (
-                    <Status tone="error">{errorCopy(game.error).title}</Status>
-                  ) : status ? (
-                    <Status tone="busy">{status}</Status>
-                  ) : kind === 'running' ? (
-                    <>
-                      <Status tone="ok">{t('state.running')}</Status>
-                      <RunningTime startedAt={game.startedAt} />
-                    </>
-                  ) : (
-                    <span className="flex min-w-0 items-baseline">
-                      <InstallStatusLabel install={install} />
-                      {selected !== '' && !skinsSupported(selected) && (
-                        <span className="truncate text-[13px] text-text-soft">&nbsp;· {t('skins.unsupported')}</span>
-                      )}
-                    </span>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
+          <VersionSelect
+            items={items}
+            selected={selected}
+            install={install}
+            disabled={!editable || pending || noManifest}
+            onChange={onVersion}
+          />
         )}
         <Button
           size="play"
           variant={action.variant}
-          disabled={pending || ('disabled' in action && action.disabled) ||
-            (action.variant === 'primary' && editable && !noManifest && accountBlocked)}
+          disabled={
+            pending ||
+            ('disabled' in action && action.disabled) ||
+            (action.variant === 'primary' && editable && !noManifest && (accountBlocked || noVersions))
+          }
           onClick={onPrimary}
+          aria-label={actionLabel}
+          title={actionLabel}
         >
-          <Icon size={20} aria-hidden className={Icon === LoaderCircle ? 'animate-spin' : undefined} />
-          {t(action.label)}
+          <Icon
+            size={18}
+            strokeWidth={1.8}
+            aria-hidden
+            className={Icon === LoaderCircle ? 'animate-spin' : undefined}
+          />
+          {visibleAction}
         </Button>
+        {kind === 'idle' && items.length > 0 && !skinsSupported(selected) && (
+          <span className="version-skin-note">{t('skins.unsupported')}</span>
+        )}
       </div>
+      <div className="bottom-tools">{utilities}</div>
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {announce(game, install)}
       </p>
-    </div>
+    </footer>
   )
 }

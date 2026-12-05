@@ -1,27 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { IpcResult } from '@shared/ipc'
 import { MAX_LOG_LINES } from '@shared/ipc'
-import { LogDrawer } from '@renderer/components/LogDrawer'
+import { LogScreen } from '@renderer/screens/LogScreen'
+import { Toaster } from 'sonner'
 import { createFakeBridge } from '@renderer/dev/fakeBridge'
 
-beforeAll(() => {
-  Object.defineProperties(HTMLDialogElement.prototype, {
-    showModal: {
-      configurable: true,
-      value(this: HTMLDialogElement) {
-        this.open = true
-      },
-    },
-    close: {
-      configurable: true,
-      value(this: HTMLDialogElement) {
-        this.open = false
-      },
-    },
-  })
-})
 afterEach(cleanup)
 
 function show() {
@@ -40,7 +25,7 @@ function show() {
     .spyOn(bridge.diag, 'recentLog')
     .mockReturnValueOnce(gate)
     .mockResolvedValue({ ok: true, value: ['launcher line'] })
-  const view = render(<LogDrawer bridge={bridge} initialSource="game" onDismiss={vi.fn()} />)
+  const view = render(<><LogScreen bridge={bridge} initialSource="game" onDismiss={vi.fn()} /><Toaster /></>)
   return {
     view,
     unsubscribe,
@@ -90,11 +75,22 @@ it('loads the launcher tab without mixing in game log entries', async () => {
   expect(unsubscribe).toHaveBeenCalledOnce()
 })
 
-it('confirms that diagnostics were copied inside the open drawer', async () => {
+it('confirms that diagnostics were copied with the journal open', async () => {
   const { load } = show()
   await act(async () => load([]))
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'Скопировать диагностику' }))
-  const dialog = screen.getByRole('dialog')
-  expect(await within(dialog).findByText('Скопировано')).toBeTruthy()
+  expect(await screen.findByText('Скопировано')).toBeTruthy()
+})
+
+it('matches search and level together and shows a useful empty result', async () => {
+  const { load } = show()
+  await act(async () => load(['[INFO] Keepalive', '[WARN] Keepalive delayed', '[ERROR] Other issue']))
+  const user = userEvent.setup()
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Уровень сообщений' }), 'warn')
+  expect(screen.getByText('[WARN] Keepalive delayed')).toBeTruthy()
+  expect(screen.queryByText('[INFO] Keepalive')).toBeNull()
+  await user.type(screen.getByRole('searchbox'), 'unmatched')
+  expect(screen.getByText('По этому запросу ничего не найдено.')).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Скопировать видимые строки' }).disabled).toBe(true)
 })

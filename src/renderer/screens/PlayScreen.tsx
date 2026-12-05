@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode, RefObject } from 'react'
+import { Folder, SquareTerminal } from 'lucide-react'
 import { publicError } from '@shared/errors'
 import type { ErrorCode, PublicError } from '@shared/errors'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
@@ -17,7 +19,11 @@ import { OfflineBanner } from '../components/OfflineBanner'
 import { PlayBar } from '../components/PlayBar'
 import { PlayerPicker } from '../components/PlayerPicker'
 import { ServersPanel } from '../components/ServersPanel'
-import { Button } from '../components/ui/Button'
+import { IconButton } from '../components/ui/Button'
+import { BuildsScreen, CatalogScreen } from './BuildsScreen'
+import { WardrobeScreen } from './WardrobeScreen'
+import { Navigation } from '../components/Navigation'
+import type { Destination } from '../components/Navigation'
 import { UpdateBanner, updateBannerState } from '../components/UpdateBanner'
 import { usePlayerNames } from '../hooks/useLauncher'
 import { t } from '../i18n/t'
@@ -32,12 +38,18 @@ interface PlayScreenProps {
   versions: VersionList | undefined
   versionsError: ErrorCode | undefined
   updateSettings(patch: SettingsPatch): Promise<IpcResult<Settings>>
-  saveNickname(name: string): Promise<IpcResult<SessionSummary>>
   refreshVersions(): void
   onSettings(): void
   /** `serverId`: the nickname was asked for by "Играть на сервере"; the dialog then joins that server. */
   onNeedNickname(draft: string, serverId?: string): void
   onOpenLogs(): void
+  onEditNickname?(): void
+  onToggleLogs?(): void
+  logsButton?: RefObject<HTMLButtonElement | null>
+  logScreen?: ReactNode
+  settingsScreen?: ReactNode
+  destination?: Destination
+  onNavigate?(destination: Destination): void
   /** MC-World servers (item #61). */
   servers?: ServerListState | undefined
   refreshServers?(): void
@@ -67,11 +79,17 @@ export default function PlayScreen({
   versions,
   versionsError,
   updateSettings,
-  saveNickname,
   refreshVersions,
   onSettings,
   onNeedNickname,
   onOpenLogs,
+  onEditNickname,
+  onToggleLogs,
+  logsButton,
+  logScreen,
+  settingsScreen,
+  destination = 'home',
+  onNavigate,
   update,
   updateDismissed = false,
   onDismissUpdate,
@@ -79,15 +97,11 @@ export default function PlayScreen({
   refreshServers,
 }: PlayScreenProps) {
   const activeAccount = session?.accounts?.find((account) => account.id === session.activeAccountId)
-  const savedName = session?.nickname ?? ''
-  const [edit, setEdit] = useState({ from: savedName, value: savedName, touched: false })
-  const draft = !activeAccount && edit.from === savedName ? edit.value : savedName
+  const draft = session?.nickname ?? ''
   const valid = usernameSchema.safeParse(draft).success
-  const invalid = !activeAccount && edit.from === savedName && edit.touched && !valid
   const [localError, setLocalError] = useState<PublicError>()
   const [pending, setPending] = useState(false)
   const operation = useRef(false)
-  const saving = useRef<{ name: string; promise: Promise<IpcResult<SessionSummary>> } | undefined>(undefined)
 
   const emptyManifest = versionsError === 'MANIFEST_UNAVAILABLE'
   const lifecycleError = game?.kind === 'error' ? game.error : undefined
@@ -106,8 +120,12 @@ export default function PlayScreen({
   const cached = versions?.source === 'cache'
   const canCheck = game?.kind === 'idle' || lifecycleError?.code === 'MANIFEST_UNAVAILABLE'
   const waking = servers?.join?.kind === 'waking'
-  const accountBlocked = Boolean(activeAccount && ((activeAccount.needsLogin && !activeAccount.offlineFallback) || activeAccount.nickname === null))
-  const playerNames = usePlayerNames(bridge, servers, activeAccount?.needsLogin ? undefined : activeAccount?.id)
+  const accountBlocked = Boolean(
+    activeAccount &&
+    ((activeAccount.needsLogin && !activeAccount.offlineFallback) || activeAccount.nickname === null),
+  )
+  const namesAccountId = activeAccount?.needsLogin ? undefined : activeAccount?.id
+  const playerNames = usePlayerNames(bridge, servers, namesAccountId)
 
   useEffect(() => {
     function refreshOnFocus() {
@@ -124,22 +142,6 @@ export default function PlayScreen({
     window.addEventListener('focus', refreshOnFocus)
     return () => window.removeEventListener('focus', refreshOnFocus)
   }, [bridge, cached, canCheck, emptyManifest, refreshVersions])
-
-  async function persistNickname() {
-    if (activeAccount || draft === savedName) return { ok: true as const, value: undefined }
-    if (saving.current?.name !== draft) {
-      const previous = saving.current?.promise
-      const promise = previous ? previous.then(() => saveNickname(draft)) : saveNickname(draft)
-      saving.current = { name: draft, promise }
-    }
-    const task = saving.current
-    const result = await task.promise
-    if (saving.current === task) {
-      saving.current = undefined
-      if (!result.ok) setLocalError(result.error)
-    }
-    return result
-  }
 
   async function perform(action: () => Promise<IpcResult<unknown>>, lock = true, serverId?: string) {
     if (lock && operation.current) return
@@ -165,40 +167,22 @@ export default function PlayScreen({
   function primary() {
     if (state?.kind === 'installing') return perform(bridge.game.cancel, false)
     if (state?.kind === 'running') return perform(bridge.game.stop, false)
-    if (state?.kind === 'error' && state.retry === 'check') {
-      refreshVersions()
-      return perform(bridge.game.refresh)
-    }
+    if (state?.kind === 'error' && state.retry === 'check') return refresh()
     if (state?.kind === 'error' && state.retry === 'install') return perform(bridge.game.retry)
     if (accountBlocked) return
-    if (!valid) {
-      setEdit({ from: savedName, value: draft, touched: true })
-      onNeedNickname(draft)
-      return
-    }
-    return perform(async () => {
-      const saved = await persistNickname()
-      if (!saved.ok) return saved
-      return state?.kind === 'error' ? bridge.game.retry() : bridge.game.primary()
-    })
+    if (!valid) return onNeedNickname(draft)
+    return perform(state?.kind === 'error' ? bridge.game.retry : bridge.game.primary)
   }
 
   function playServer(server: LauncherServer) {
     if (accountBlocked) return
-    if (!valid) {
-      setEdit({ from: savedName, value: draft, touched: true })
-      onNeedNickname(draft, server.id)
-      return
-    }
-    return perform(
-      async () => {
-        const saved = await persistNickname()
-        if (!saved.ok) return saved
-        return bridge.game.playServer(server.id)
-      },
-      true,
-      server.id,
-    )
+    if (!valid) return onNeedNickname(draft, server.id)
+    return perform(() => bridge.game.playServer(server.id), true, server.id)
+  }
+
+  function refresh() {
+    refreshVersions()
+    return perform(bridge.game.refresh)
   }
 
   function recover() {
@@ -212,10 +196,7 @@ export default function PlayScreen({
         return updateSettings({ gameDir: picked.value })
       })
     } else if (lifecycleError || emptyManifest) void primary()
-    else {
-      refreshVersions()
-      void perform(bridge.game.refresh)
-    }
+    else void refresh()
   }
 
   function changeVersion(selectedVersion: string) {
@@ -232,60 +213,58 @@ export default function PlayScreen({
       (state?.kind === 'error' && !state.retry)),
   )
 
+  const launchLocked = pending || waking || !(state?.kind === 'idle' || state?.kind === 'error')
+  const noVersions = Boolean(versions && versions.items.length === 0)
+  const showLog = Boolean(logScreen)
+  const banner = updateBannerState(update)
+
   return (
-    <main className="flex min-h-0 flex-1 flex-col">
-      <Hero>
-        <ServersPanel
-          state={servers}
-          playerNames={playerNames}
-          gameVersion={selected}
-          versions={emptyManifest ? [] : (versions?.items.map((item) => item.id) ?? [])}
-          disabled={accountBlocked || pending || !(state?.kind === 'idle' || state?.kind === 'error')}
-          onRefresh={() => refreshServers?.()}
-          onPlay={(server) => void playServer(server)}
-          onVersion={changeVersion}
-          onCancelWake={() => void perform(bridge.servers.cancelWake, false)}
+    <>
+      <div className={showLog ? 'launcher-workspace log-mode' : 'launcher-workspace'}>
+        <Navigation
+          selected={showLog ? undefined : destination}
+          waking={waking}
+          onNavigate={(next) => onNavigate?.(next)}
         />
-      </Hero>
-      <PlayBar
-        game={state}
-        install={install}
-        items={emptyManifest ? [] : (versions?.items ?? [])}
-        selected={selected}
-        draft={draft}
-        invalid={invalid}
-        activeAccount={activeAccount}
-        accountBlocked={accountBlocked}
-        picker={session?.accounts && (
-          <PlayerPicker bridge={bridge} session={session}
-            disabled={pending || waking || !(state?.kind === 'idle' || state?.kind === 'error')} />
+        <main className="workspace-stage" key={showLog ? 'log' : destination}>
+          {showLog ? (
+            logScreen
+          ) : destination === 'home' ? (
+            <Hero />
+          ) : destination === 'settings' ? (
+            settingsScreen
+          ) : destination === 'wardrobe' ? (
+            <WardrobeScreen session={session} selected={selected} />
+          ) : destination === 'catalog' ? (
+            <CatalogScreen />
+          ) : (
+            <BuildsScreen
+              versions={versions}
+              error={versionsError}
+              selected={selected}
+              install={install}
+              disabled={launchLocked}
+              onSelect={changeVersion}
+              onRefresh={() => void refresh()}
+            />
+          )}
+        </main>
+        {!showLog && (
+          <ServersPanel
+            state={servers}
+            playerNames={playerNames.names}
+            namesEnabled={Boolean(namesAccountId)}
+            onRefreshNames={playerNames.refresh}
+            gameVersion={selected}
+            versions={versions?.items.map((item) => item.id) ?? []}
+            disabled={accountBlocked || launchLocked}
+            onRefresh={() => refreshServers?.()}
+            onPlay={(server) => void playServer(server)}
+            onVersion={changeVersion}
+            onCancelWake={() => void perform(bridge.servers.cancelWake, false)}
+          />
         )}
-        nicknameActions={activeAccount && !activeAccount.needsLogin && activeAccount.nickname === null && (
-          <div className="flex flex-wrap gap-x-2">
-            <Button variant="ghost" className="h-7! min-h-0! px-1! text-[13px]!" disabled={pending}
-              onClick={() => void perform(bridge.session.openProfile)}>
-              {t('accounts.chooseNickname')}
-            </Button>
-            <Button variant="ghost" className="h-7! min-h-0! px-1! text-[13px]!" disabled={pending}
-              onClick={() => void perform(bridge.session.recheck)}>
-              {t('accounts.recheck')}
-            </Button>
-          </div>
-        )}
-        pending={(pending || waking) && state?.kind !== 'installing' && state?.kind !== 'running'}
-        onDraft={(value) =>
-          setEdit({ from: savedName, value, touched: edit.from === savedName && edit.touched })
-        }
-        onBlur={() => {
-          if (activeAccount) return
-          setEdit({ from: savedName, value: draft, touched: true })
-          if (valid) void persistNickname()
-        }}
-        onVersion={changeVersion}
-        onPrimary={() => {
-          void primary()
-        }}
-      />
+      </div>
       {error ? (
         <ErrorBanner
           key={error.code}
@@ -306,21 +285,56 @@ export default function PlayScreen({
       ) : cached ? (
         <OfflineBanner />
       ) : (
-        (() => {
-          const banner = updateBannerState(update)
-          if (!banner || (updateDismissed && banner.kind === 'ready')) return null
-          return (
-            <UpdateBanner
-              update={banner}
-              onApply={() => void invoke(bridge.update.apply)}
-              onDownload={() => {
-                if (banner.kind === 'manual') window.open(banner.url, '_blank', 'noopener')
-              }}
-              onDismiss={() => onDismissUpdate?.()}
-            />
-          )
-        })()
+        banner &&
+        !(updateDismissed && banner.kind === 'ready') && (
+          <UpdateBanner
+            update={banner}
+            onApply={() => void invoke(bridge.update.apply)}
+            onDownload={() => {
+              if (banner.kind === 'manual') window.open(banner.url, '_blank', 'noopener')
+            }}
+            onDismiss={() => onDismissUpdate?.()}
+          />
+        )
       )}
-    </main>
+      <PlayBar
+        game={state}
+        install={install}
+        items={versions?.items ?? []}
+        selected={selected}
+        pending={(pending || waking) && state?.kind !== 'installing' && state?.kind !== 'running'}
+        accountBlocked={accountBlocked}
+        noVersions={noVersions}
+        waking={waking}
+        profile={
+          <PlayerPicker
+            bridge={bridge}
+            session={session}
+            disabled={launchLocked}
+            onEdit={() => onEditNickname?.()}
+          />
+        }
+        utilities={
+          <>
+            <IconButton
+              label={t('settings.openFolder')}
+              onClick={() => void perform(bridge.shell.openGameDir, false)}
+            >
+              <Folder size={18} strokeWidth={1.8} aria-hidden />
+            </IconButton>
+            <IconButton
+              ref={logsButton}
+              label={t('logs.title')}
+              aria-pressed={showLog}
+              onClick={onToggleLogs}
+            >
+              <SquareTerminal size={18} strokeWidth={1.8} aria-hidden />
+            </IconButton>
+          </>
+        }
+        onVersion={changeVersion}
+        onPrimary={() => void primary()}
+      />
+    </>
   )
 }

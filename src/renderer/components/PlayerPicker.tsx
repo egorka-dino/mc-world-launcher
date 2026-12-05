@@ -1,32 +1,45 @@
 import { useId, useRef, useState } from 'react'
-import { Check, ChevronDown, X } from 'lucide-react'
+import { Check, ChevronUp, Pencil, X } from 'lucide-react'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { SessionSummary } from '@shared/session'
 import { invoke } from '../bridge'
 import { DefaultHead, PlayerHead } from './PlayerHead'
 import { errorCopy, t } from '../i18n/t'
 import { Button, IconButton } from './ui/Button'
-import { Overlay } from './ui/Overlay'
+import { AnchoredPopover } from './ui/AnchoredPopover'
 
-export function PlayerPicker({ bridge, session, disabled }: {
+export function PlayerPicker({
+  bridge,
+  session,
+  disabled,
+  onEdit,
+}: {
   bridge: LauncherBridge
-  session: SessionSummary
+  session: SessionSummary | undefined
   disabled: boolean
+  onEdit(): void
 }) {
-  const title = useId()
-  const selectedButton = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  const anchor = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<'login' | 'change'>()
   const [message, setMessage] = useState<string>()
-  const active = session.accounts?.find((account) => account.id === session.activeAccountId)
+  const active = session?.accounts?.find((account) => account.id === session.activeAccountId)
+  const nickname = session?.nickname ?? active?.displayName ?? t('error.enterNickname')
 
-  async function run(action: () => Promise<IpcResult<void>>, kind: 'login' | 'change', close = true) {
+  function close(restoreFocus: boolean) {
+    if (busy) return
+    if (restoreFocus) anchor.current?.focus()
+    setOpen(false)
+  }
+
+  async function run(action: () => Promise<IpcResult<unknown>>, kind: 'login' | 'change', dismiss = true) {
     setBusy(kind)
     setMessage(undefined)
     const result = await invoke(action)
     setBusy(undefined)
     if (result.ok) {
-      if (close) setOpen(false)
+      if (dismiss) close(true)
     } else {
       const { title, hint } = errorCopy(result.error)
       setMessage(result.error.code === 'CANCELLED' ? t('accounts.cancelled') : `${title}. ${hint}`)
@@ -34,86 +47,141 @@ export function PlayerPicker({ bridge, session, disabled }: {
   }
 
   return (
-    <>
+    <div className="min-w-0">
       <Button
+        ref={anchor}
         variant="ghost"
-        className="h-7! min-h-0! gap-1 px-1!"
+        className="profile-trigger"
+        aria-label={`${t('accounts.title')}: ${nickname}`}
         aria-haspopup="dialog"
-        disabled={disabled}
-        onClick={() => { setMessage(undefined); setOpen(true) }}
+        aria-controls={open ? id : undefined}
+        aria-expanded={open}
+        title={nickname}
+        onClick={() => {
+          if (open) close(true)
+          else {
+            setMessage(undefined)
+            setOpen(true)
+          }
+        }}
       >
-        {t('accounts.title')} <ChevronDown size={16} aria-hidden />
+        {active ? <PlayerHead nickname={active.nickname} size={34} /> : <DefaultHead size={34} />}
+        <span className="bottom-label">
+          <strong>{nickname}</strong>
+          <small>
+            {active?.needsLogin ? t('accounts.needsLogin') : (active?.displayName ?? t('profile.local'))}
+          </small>
+        </span>
+        <ChevronUp size={16} aria-hidden />
       </Button>
       {open && (
-        <Overlay aria-labelledby={title} initialFocus={selectedButton} className="w-[420px]" onDismiss={() => { if (!busy) setOpen(false) }}>
-          <div className="flex items-center justify-between gap-3 px-5 py-2">
-            <h2 id={title} className="text-xl font-semibold">{t('accounts.title')}</h2>
-            <IconButton label={t('accounts.close')} onClick={() => setOpen(false)} disabled={Boolean(busy)}>
-              <X size={20} aria-hidden />
+        <AnchoredPopover id={id} label={t('accounts.title')} anchor={anchor} side="above" onDismiss={close}>
+          <div className="popover-heading">
+            <h2>{t('accounts.title')}</h2>
+            <IconButton label={t('common.close')} onClick={() => close(true)} disabled={Boolean(busy)}>
+              <X size={17} aria-hidden />
             </IconButton>
           </div>
-          <ul className="max-h-60 space-y-1 overflow-y-auto px-5 pb-3" aria-busy={Boolean(busy)}>
-            {(session.accounts ?? []).map((account) => (
+          <ul aria-busy={Boolean(busy)}>
+            <li>
+              {active ? (
+                <button
+                  type="button"
+                  className="workspace-option"
+                  disabled={Boolean(busy) || disabled}
+                  onClick={() => void run(() => bridge.session.selectAccount(null), 'change')}
+                >
+                  <DefaultHead size={30} />
+                  {t('accounts.offline')}
+                </button>
+              ) : (
+                <div className="workspace-option selected">
+                  <DefaultHead size={30} />
+                  <span className="bottom-label flex-1">
+                    <strong>{nickname}</strong>
+                    <small>{t('profile.local')}</small>
+                  </span>
+                  <Check size={18} aria-hidden />
+                </div>
+              )}
+            </li>
+            {session?.accounts?.map((account) => (
               <li key={account.id}>
-                <Button
-                  className="h-auto! w-full justify-start gap-3 px-3 py-2 text-left"
+                <button
+                  type="button"
+                  className="workspace-option"
                   aria-pressed={account.id === active?.id}
-                  ref={account.id === active?.id ? selectedButton : undefined}
                   disabled={Boolean(busy) || disabled}
                   onClick={() => void run(() => bridge.session.selectAccount(account.id), 'change')}
                 >
-                  <PlayerHead nickname={account.nickname} size={32} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{account.displayName}</span>
-                    <span className="block truncate text-[13px] text-text-soft">
-                      {account.needsLogin ? t('accounts.needsLogin') : account.nickname ?? t('accounts.nicknameMissing')}
-                    </span>
+                  <PlayerHead nickname={account.nickname} size={30} />
+                  <span className="bottom-label flex-1">
+                    <strong>{account.nickname ?? t('common.empty')}</strong>
+                    <small>{account.displayName}</small>
                   </span>
-                  {account.id === active?.id && <Check size={18} className="text-accent" aria-hidden />}
-                </Button>
+                  {account.id === active?.id && <Check size={18} aria-hidden />}
+                </button>
               </li>
             ))}
-            <li>
-              <Button
-                className="w-full justify-start gap-3 px-3 text-left"
-                aria-pressed={!active}
-                ref={!active ? selectedButton : undefined}
-                disabled={Boolean(busy) || disabled}
-                onClick={() => void run(() => bridge.session.selectAccount(null), 'change')}
-              >
-                <DefaultHead size={32} />
-                <span className="min-w-0 flex-1">{t('accounts.offline')}</span>
-                {!active && <Check size={18} className="text-accent" aria-hidden />}
-              </Button>
-            </li>
           </ul>
-          {message && <p className="px-5 pb-3 text-sm text-danger-text" role="alert">{message}</p>}
-          {busy === 'login' && <p className="px-5 pb-3 text-sm text-text-soft" role="status">{t('accounts.signingIn')}</p>}
-          <div className="flex flex-wrap gap-2 border-t border-border px-5 py-3">
-            {busy === 'login' ? (
-              <Button onClick={() => void invoke(bridge.session.cancelSignIn)}>{t('nick.cancel')}</Button>
-            ) : (
-              <>
-                <Button variant="primary" disabled={Boolean(busy) || disabled}
-                  onClick={() => void run(() => bridge.session.signIn(null), 'login')}>
-                  {t('accounts.add')}
+          {!active ? (
+            <button
+              type="button"
+              className="workspace-option"
+              disabled={disabled || !session}
+              onClick={() => {
+                close(true)
+                onEdit()
+              }}
+            >
+              <Pencil size={17} aria-hidden />
+              {t(session?.nickname ? 'error.editNickname' : 'error.enterNickname')}
+            </button>
+          ) : busy === 'login' ? (
+            <Button onClick={() => void invoke(bridge.session.cancelSignIn)}>{t('nick.cancel')}</Button>
+          ) : (
+            <div className="grid gap-1">
+              {active.needsLogin && (
+                <Button
+                  disabled={Boolean(busy) || disabled}
+                  onClick={() => void run(() => bridge.session.signIn(active.id), 'login')}
+                >
+                  {t('accounts.reauth')}
                 </Button>
-                {active?.needsLogin && (
-                  <Button disabled={Boolean(busy) || disabled} onClick={() => void run(() => bridge.session.signIn(active.id), 'login')}>
-                    {t('accounts.reauth')}
+              )}
+              {active.nickname === null && !active.needsLogin && (
+                <>
+                  <Button
+                    disabled={Boolean(busy) || disabled}
+                    onClick={() => void run(bridge.session.openProfile, 'change', false)}
+                  >
+                    {t('accounts.chooseNickname')}
                   </Button>
-                )}
-                {active && (
-                  <Button variant="ghost" className="ml-auto" disabled={Boolean(busy) || disabled}
-                    onClick={() => void run(() => bridge.session.signOut(active.id), 'change', false)}>
-                    {t('accounts.signOut')}
+                  <Button
+                    disabled={Boolean(busy) || disabled}
+                    onClick={() => void run(bridge.session.recheck, 'change', false)}
+                  >
+                    {t('accounts.recheck')}
                   </Button>
-                )}
-              </>
-            )}
-          </div>
-        </Overlay>
+                </>
+              )}
+              <Button
+                variant="ghost"
+                disabled={Boolean(busy) || disabled}
+                onClick={() => void run(() => bridge.session.signOut(active.id), 'change', false)}
+              >
+                {t('accounts.signOut')}
+              </Button>
+            </div>
+          )}
+          {busy === 'login' && <p role="status">{t('accounts.signingIn')}</p>}
+          {message && (
+            <p className="px-2 text-danger-text" role="alert">
+              {message}
+            </p>
+          )}
+        </AnchoredPopover>
       )}
-    </>
+    </div>
   )
 }

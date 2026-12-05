@@ -96,10 +96,10 @@ export function JavaSetting({
   }
 
   return (
-    <section className="border-b border-border py-5">
-      <fieldset disabled={disabled || pending} className="space-y-1">
+    <section className="settings-field">
+      <fieldset disabled={disabled || pending} className="settings-grid">
         <legend className="text-lg font-semibold">{t('settings.java')}</legend>
-        <label className="flex min-h-11 items-center gap-2">
+        <label className="flex min-h-8 items-center gap-2">
           <input
             type="radio"
             name={id}
@@ -119,7 +119,7 @@ export function JavaSetting({
             t('settings.javaLater')
           )}
         </p>
-        <label className="flex min-h-11 items-center gap-2">
+        <label className="flex min-h-8 items-center gap-2">
           <input
             type="radio"
             name={id}
