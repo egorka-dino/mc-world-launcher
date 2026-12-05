@@ -351,6 +351,15 @@ Select «Играть на сервере» to join. A fresh online status start
 
 After three minutes, restore the play button and show «Не получилось разбудить сервер, попробуй ещё раз» below the affected row. Cancel stops waiting and restores the play button. If the site's API is unavailable, launch through Exaroton autostart and show the existing note «Спящий сервер просыпается, когда ты на него заходишь…» in that row. The `stopping` status reads «Выключается». If the server is shutting down during wake, the launcher requests wake again once it goes offline. All join buttons are disabled while the game is checking, installing, launching, running or stopping. Without a valid nickname the nickname dialog opens and saving continues the join for that server.
 
+### 5.11 Skins (v0.4)
+
+Skins are chosen on the MC-World site; the launcher only shows them. No setting, no toggle.
+
+- **Heads.** A player's head (the face of their MC-World skin, from `/api/skins/head/<nick>.png`) is drawn with nearest-neighbour scaling and radius 2: 32 px in each «Кто играет» row, 24 px inside the nickname field (left, the text starts after it), 16 px before each player name on a server card. Decorative (`alt=""`): the nickname next to it carries the meaning.
+- **Default head.** Nickname-only play («Без входа, просто ник») and any head that does not load (no skin on the site, no internet) show a built-in 8 × 8 pixel face. No error is shown for a missing head.
+- **Versions without skins.** When the selected version has no pinned Fabric (anything before 1.21, snapshots), the status line under the version select adds, in `text-soft` 13 px: «· Скины в этой версии пока не работают». Nothing else changes: Play works as before. Versions with skins add nothing.
+- **Failures.** If Fabric or the mod cannot be downloaded, the game starts without skins and nothing is shown (the launcher log has the reason); a launch is never blocked by skins.
+
 ### 5.7 Window close
 
 - During `installing`: confirm dialog "Остановить скачивание? Скачанные файлы сохранятся, продолжим в следующий раз." [Продолжить скачивание] [Закрыть]. Default focus: continue.
@@ -386,6 +395,7 @@ After three minutes, restore the play button and show «Не получилос�
 | `version.missing` | Не установлена | Not installed |
 | `version.partial` | Установлена не полностью | Partly installed |
 | `version.unverified` | Не проверена | Not verified |
+| `skins.unsupported` | Скины в этой версии пока не работают | Skins don't work in this version yet |
 | `version.checking` | Проверяем файлы… | Checking files… |
 | `action.installPlay` | Установить и играть | Install and Play |
 | `action.repairPlay` | Доустановить и играть | Finish install and Play |

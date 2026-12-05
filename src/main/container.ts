@@ -6,6 +6,7 @@ import type { SecretStorage } from '@adapters/accounts/accountStore'
 import { McWorldApi } from '@adapters/accounts/mcWorld'
 import { assertAllowedGameDir, assertSafeGameTree, resolvePaths } from '@adapters/paths'
 import type { LauncherPaths } from '@adapters/paths'
+import { FileSkinFiles } from '@adapters/skins/fileSkinFiles'
 import { XmclInstaller } from '@adapters/xmcl/installer'
 import { FileValidationCache } from '@adapters/xmcl/validationCache'
 import { XmclJavaRuntime, managedJavaPath } from '@adapters/xmcl/javaRuntime'
@@ -27,6 +28,7 @@ import { ProfileServiceImpl } from '@core/services/ProfileService'
 import { SessionServiceImpl } from '@core/services/SessionService'
 import { ServerServiceImpl } from '@core/services/ServerService'
 import { SettingsServiceImpl } from '@core/services/SettingsService'
+import { SkinService } from '@core/services/SkinService'
 import { VersionServiceImpl } from '@core/services/VersionService'
 import type { DiagnosticsService, ServerService, SettingsService, VersionService, JavaService } from '@core/services/types'
 import { LauncherError } from '@shared/errors'
@@ -176,6 +178,8 @@ export function createContainer(input: ContainerInput): Container {
     },
   })
 
+  const skins = new SkinService({ files: new FileSkinFiles(), store: input.store, logger })
+
   const controller = new GameControllerImpl({
     settings,
     installation,
@@ -194,6 +198,8 @@ export function createContainer(input: ContainerInput): Container {
       prepareJoin: (server, signal) => servers.prepareJoin(server, signal),
       syncGameDir: () => servers.syncGameDir(guardedSettings.get().gameDir),
     },
+    // The game folder is re-checked (guardedSettings) before Fabric and the skin mod are written into it.
+    skins: { prepare: (versionId) => skins.prepare(versionId, guardedSettings.get().gameDir) },
   })
   return {
     paths,

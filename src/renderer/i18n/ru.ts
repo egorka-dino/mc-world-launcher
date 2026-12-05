@@ -29,6 +29,7 @@ export const ru = {
   'version.missing': 'Не установлена',
   'version.partial': 'Установлена не полностью',
   'version.unverified': 'Не проверена',
+  'skins.unsupported': 'Скины в этой версии пока не работают',
   'version.checking': 'Проверяем файлы…',
   'action.installPlay': 'Установить и играть',
   'action.repairPlay': 'Доустановить и играть',

@@ -3,6 +3,7 @@ import { Check, ChevronDown, X } from 'lucide-react'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { SessionSummary } from '@shared/session'
 import { invoke } from '../bridge'
+import { DefaultHead, PlayerHead } from './PlayerHead'
 import { errorCopy, t } from '../i18n/t'
 import { Button, IconButton } from './ui/Button'
 import { Overlay } from './ui/Overlay'
@@ -61,6 +62,7 @@ export function PlayerPicker({ bridge, session, disabled }: {
                   disabled={Boolean(busy) || disabled}
                   onClick={() => void run(() => bridge.session.selectAccount(account.id), 'change')}
                 >
+                  <PlayerHead nickname={account.nickname} size={32} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">{account.displayName}</span>
                     <span className="block truncate text-[13px] text-text-soft">
@@ -73,12 +75,13 @@ export function PlayerPicker({ bridge, session, disabled }: {
             ))}
             <li>
               <Button
-                className="w-full justify-between px-3 text-left"
+                className="w-full justify-start gap-3 px-3 text-left"
                 aria-pressed={!active}
                 ref={!active ? selectedButton : undefined}
                 disabled={Boolean(busy) || disabled}
                 onClick={() => void run(() => bridge.session.selectAccount(null), 'change')}
               >
+                <DefaultHead size={32} />
                 <span className="min-w-0 flex-1">{t('accounts.offline')}</span>
                 {!active && <Check size={18} className="text-accent" aria-hidden />}
               </Button>

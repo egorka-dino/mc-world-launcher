@@ -1,7 +1,7 @@
 {
   "name": "mc-world-launcher",
   "productName": "MC World Launcher",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "MC World launcher for Minecraft Java Edition",
   "private": true,
   "type": "module",
@@ -22,7 +22,8 @@
     "dist:mac": "pnpm build && MCWL_ADHOC_SIGN=1 CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --universal --publish never",
     "spike": "tsx scripts/spike.ts",
     "dist:mac:dir": "pnpm build && MCWL_ADHOC_SIGN=1 CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --universal --dir --publish never",
-    "dist:mac:signed": "pnpm build && electron-builder --mac --universal --publish never"
+    "dist:mac:signed": "pnpm build && electron-builder --mac --universal --publish never",
+    "pin:skins": "tsx scripts/pin-skins.ts"
   },
   "dependencies": {
     "@xmcl/core": "2.16.3",
