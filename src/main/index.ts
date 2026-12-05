@@ -290,9 +290,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on('activate', () => {
     if (!mainWindow && container) openMainWindow(container)
   })
-  void app.whenReady().then(() => {
-    container = buildContainer()
-    const c = container
+  void app.whenReady().then(async () => {
+    const c = buildContainer()
+    await c.session.accounts?.restoreAccountKeys().catch(() => c.logger.warn('could not migrate saved accounts'))
+    container = c
     updateService = new UpdateService({
       enabled: app.isPackaged,
       currentVersion: app.getVersion(),

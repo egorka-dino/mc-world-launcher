@@ -7,6 +7,7 @@ import { accountProfileSchema } from './mcWorld'
 
 const recordSchema = z.object({
   id: z.uuid(),
+  accountKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   profile: accountProfileSchema,
   encryptedRefreshToken: z.base64().min(1).nullable(),
   refreshExpiresAt: z.int().nonnegative(),

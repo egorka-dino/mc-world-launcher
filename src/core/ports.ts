@@ -29,11 +29,13 @@ export interface McWorldAccountApi {
   revoke(refreshToken: string): Promise<void>
   openProfile(): Promise<void>
   me(token: string): Promise<AccountProfile>
+  accountKey(refreshToken: string): string | null
   players(token: string, id: string): Promise<{ players: string[] } | { retryAfterMs: number }>
 }
 
 export interface StoredAccount {
   id: string
+  accountKey?: string | undefined
   profile: AccountProfile
   encryptedRefreshToken: string | null
   refreshExpiresAt: number
