@@ -54,6 +54,12 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       players: (id) => call('servers:players', { id }),
       cancelWake: () => call('servers:cancelWake'),
     },
+    wardrobe: {
+      list: (accountId, kind, cursor) => call('wardrobe:list', { accountId, kind, cursor }),
+      texture: (accountId, kind, id, revision) => call('wardrobe:texture', { accountId, kind, id, revision }),
+      select: (accountId, kind, id, previousId) => call('wardrobe:select', { accountId, kind, id, previousId }),
+      authorize: (accountId) => call('wardrobe:authorize', { accountId }),
+    },
     java: { detect: () => call('java:detect'), validate: (path) => call('java:validate', { path }) },
     dialog: { pickJava: () => call('dialog:pickJava'), pickGameDir: () => call('dialog:pickGameDir') },
     shell: { openGameDir: () => call('shell:openGameDir'), openLogsDir: () => call('shell:openLogsDir') },

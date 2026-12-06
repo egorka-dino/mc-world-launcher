@@ -693,20 +693,187 @@ button.workspace-option:hover:enabled {
   align-items: start;
 }
 .wardrobe-preview {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
   background: radial-gradient(ellipse at 50% 60%, #37443d, var(--color-panel) 72%);
-}
-.wardrobe-head {
-  display: grid;
-  place-items: center;
-  min-height: 310px;
-}
-.wardrobe-head img,
-.wardrobe-head svg {
-  max-width: 75%;
 }
 .wardrobe-details {
   display: grid;
   gap: 10px;
+  min-width: 0;
+}
+.skin-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 250px;
+  perspective: 900px;
+  touch-action: none;
+  cursor: grab;
+  border-radius: var(--radius);
+}
+.skin-stage:active {
+  cursor: grabbing;
+}
+.skin-shadow {
+  position: absolute;
+  bottom: 14px;
+  width: 110px;
+  height: 18px;
+  border-radius: 50%;
+  background: #05080590;
+  filter: blur(7px);
+}
+.skin-figure {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.18s ease-out;
+}
+.skin-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+}
+.skin-face {
+  position: absolute;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  backface-visibility: hidden;
+}
+.skin-thumb {
+  position: relative;
+  display: block;
+}
+.skin-thumb i,
+.cape-thumb {
+  position: absolute;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+.cape-thumb {
+  position: relative;
+  display: block;
+}
+.wardrobe-tools {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.wardrobe-tools .ui-button-icon {
+  width: 32px;
+  min-height: 32px;
+}
+.ui-button-compact {
+  min-height: 30px;
+  padding-inline: 10px;
+  font-size: 13px;
+}
+.wardrobe-hint {
+  margin: 0;
+  color: var(--color-text-soft);
+  font-size: 12px;
+  text-align: center;
+}
+.wardrobe-tabs {
+  display: flex;
+  gap: 6px;
+}
+.wardrobe-tabs > button {
+  flex: 1;
+}
+.wardrobe-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+  padding: 0;
+}
+.wardrobe-tile {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 4px;
+  width: 100%;
+  min-height: 132px;
+  padding: 8px 6px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-panel);
+  font-size: 13px;
+}
+.wardrobe-tile:hover {
+  background: var(--color-panel-3);
+}
+.wardrobe-tile[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+.wardrobe-tile-art {
+  display: grid;
+  place-items: center;
+  height: 84px;
+}
+.wardrobe-tile-missing {
+  color: var(--color-text-soft);
+  font-size: 12px;
+}
+.wardrobe-tick {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--color-on-accent);
+  background: var(--color-accent);
+}
+.wardrobe-tag {
+  color: var(--color-text-soft);
+  font-size: 11px;
+}
+.wardrobe-actions {
+  display: grid;
+  gap: 8px;
+}
+.wardrobe-apply {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-panel-2);
+}
+.wardrobe-apply .bottom-label strong {
+  white-space: normal;
+  line-height: 1.25;
+}
+.wardrobe-notice {
+  margin: 0;
+  color: var(--color-text-soft);
+  font-size: 13px;
+}
+.wardrobe-notice.error {
+  color: var(--color-danger-text);
+}
+.wardrobe-site {
+  justify-self: start;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skin-figure {
+    transition: none;
+  }
 }
 .log-page {
   display: flex;

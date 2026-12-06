@@ -102,7 +102,8 @@ export default function PlayScreen({
   refreshServers,
 }: PlayScreenProps) {
   const activeAccount = session?.accounts?.find((account) => account.id === session.activeAccountId)
-  const accountHead = useAccountHead(activeAccount)
+  const [headRevision, setHeadRevision] = useState(0)
+  const accountHead = useAccountHead(activeAccount, headRevision)
   const draft = session?.nickname ?? ''
   const valid = usernameSchema.safeParse(draft).success
   const [localError, setLocalError] = useState<PublicError>()
@@ -241,7 +242,13 @@ export default function PlayScreen({
           ) : destination === 'settings' ? (
             settingsScreen
           ) : destination === 'wardrobe' ? (
-            <WardrobeScreen session={session} selected={selected} accountHead={accountHead} />
+            <WardrobeScreen
+              bridge={bridge}
+              session={session}
+              selected={selected}
+              accountHead={accountHead}
+              onSkinChanged={() => setHeadRevision((value) => value + 1)}
+            />
           ) : destination === 'catalog' ? (
             <CatalogScreen />
           ) : (

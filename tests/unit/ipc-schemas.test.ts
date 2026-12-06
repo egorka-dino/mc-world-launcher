@@ -15,6 +15,10 @@ const valid: Record<IpcPayloadChannel, unknown> = {
   'world:play': { seed: '-9223372036854775808', version: '26.3' },
   'java:validate': { path: '/Library/Java/bin/java' },
   'diag:recentLog': { lines: 100 },
+  'wardrobe:list': { accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'skins', cursor: null },
+  'wardrobe:texture': { accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', revision: 2 },
+  'wardrobe:select': { accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: null, previousId: '7c9e6679-7425-40de-944b-e07fc1f90ae7' },
+  'wardrobe:authorize': { accountId: '336edf2f-5440-3042-a4c9-f112227e3de9' },
 }
 
 describe('IPC payload schemas', () => {

@@ -15,7 +15,7 @@ import { createContainer } from './container'
 import type { Container } from './container'
 import { createIpcHandlers, isTrustedSender } from './ipc'
 import { UpdateService } from './update/UpdateService'
-import { e2eOverrides, resolveFeedUrl, resolveServersUrl } from './update/feedUrl'
+import { e2eOverrides, resolveFeedUrl, resolveServersUrl, resolveSiteOrigin } from './update/feedUrl'
 import { MacZipUpdater } from './update/macZipUpdater'
 import { manualUpdater } from './update/manualUpdater'
 import { WindowsNsisUpdater } from './update/windowsNsisUpdater'
@@ -63,13 +63,16 @@ function buildContainer(): Container {
     fakeError: devFakeError(),
     updateState: () => updateService?.state() ?? { kind: 'idle' },
     serversUrl: resolveServersUrl(process.env),
+    siteOrigin: resolveSiteOrigin(process.env),
     accountPlatform: {
       secrets: {
         available: async () => process.platform !== 'linux' && await safeStorage.isAsyncEncryptionAvailable(),
         encrypt: (token) => safeStorage.encryptStringAsync(token),
         decrypt: async (ciphertext) => (await safeStorage.decryptStringAsync(ciphertext)).result,
       },
-      openExternal: (url) => shell.openExternal(url, { activate: true }),
+      openExternal: e2e.openVia
+        ? async (url) => { await (await fetch(`${e2e.openVia}?${new URLSearchParams({ url }).toString()}`)).body?.cancel() }
+        : (url) => shell.openExternal(url, { activate: true }),
     },
   })
 }
@@ -156,6 +159,7 @@ function registerIpc(c: Container, update: UpdateService): void {
     settings: c.settings,
     session: c.session,
     accounts: c.session.accounts,
+    wardrobe: c.wardrobe,
     focusAfterLogin: () => {
       if (!mainWindow || mainWindow.isDestroyed()) return
       if (process.platform === 'darwin') app.focus({ steal: true })

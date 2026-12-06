@@ -3,6 +3,7 @@ import type { InstallProgress } from '@shared/lifecycle'
 import type { SeedWorld } from '@shared/seedWorld'
 import type { LaunchSession } from '@shared/session'
 import type { JoinTarget, ServerList } from '@shared/servers'
+import type { WardrobeKind, WardrobePage, WardrobeSelection } from '@shared/wardrobe'
 import type { MinecraftVersionMeta, RawVersionManifest } from '@shared/versions'
 
 /** Ports implemented by adapters (ARCHITECTURE §4). `src/core` depends on these, never on Electron or XMCL directly. */
@@ -22,16 +23,27 @@ export interface AccountTokens {
   access_token: string
   refresh_token: string
   expires_in: number
+  /** Granted scopes, when the site reports them (space separated). */
+  scope?: string | undefined
 }
 
 export interface McWorldAccountApi {
-  authorize(signal: AbortSignal): Promise<AccountTokens>
+  /** Browser consent and code exchange. `scope` defaults to the profile scope of the ordinary sign-in. */
+  authorize(signal: AbortSignal, scope?: string): Promise<AccountTokens>
   refresh(refreshToken: string): Promise<AccountTokens>
   revoke(refreshToken: string): Promise<void>
   openProfile(): Promise<void>
   me(token: string): Promise<AccountProfile>
   accountKey(refreshToken: string): string | null
   players(token: string, id: string): Promise<{ players: string[] } | { retryAfterMs: number }>
+}
+
+/** `/api/launcher/wardrobe/{skins|capes}` (ARCHITECTURE §17). Each call takes a bearer token with the wardrobe scope. */
+export interface McWorldWardrobeApi {
+  wardrobeList<K extends WardrobeKind>(token: string, kind: K, cursor: string | null): Promise<Omit<WardrobePage<K>, 'accountId'>>
+  /** The raw PNG, checked by content type, size and signature. */
+  wardrobeTexture(token: string, kind: WardrobeKind, id: string): Promise<{ png: Uint8Array; width: number; height: number }>
+  wardrobeSelect(token: string, kind: WardrobeKind, id: string | null, previousId: string | null): Promise<Omit<WardrobeSelection, 'accountId'>>
 }
 
 export interface StoredAccount {

@@ -10,6 +10,10 @@ import type { Settings, SettingsPatch } from './settings'
 import type { UpdateState } from './update'
 import { absolutePathSchema, settingsPatchSchema, usernameSchema } from './settings'
 import type { VersionList } from './versions'
+import type { WardrobeKind, WardrobePage, WardrobeSelection, WardrobeTexture } from './wardrobe'
+import {
+  wardrobeAuthorizePayloadSchema, wardrobeListPayloadSchema, wardrobeSelectPayloadSchema, wardrobeTexturePayloadSchema,
+} from './wardrobe'
 
 /** Every reply from main: never a raw throw across IPC (ARCHITECTURE §5.3). */
 export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: PublicError }
@@ -51,6 +55,10 @@ export const INVOKE_CHANNELS = [
   'servers:refreshStatuses',
   'servers:players',
   'servers:cancelWake',
+  'wardrobe:list',
+  'wardrobe:texture',
+  'wardrobe:select',
+  'wardrobe:authorize',
   'java:detect',
   'java:validate',
   'dialog:pickJava',
@@ -82,6 +90,10 @@ export const ipcPayloadSchemas = {
   'versions:list': z.object({ includeUnverified: z.boolean() }).strict(),
   'game:playServer': z.object({ serverId: z.string().min(1).max(128) }).strict(),
   'world:play': seedWorldSchema,
+  'wardrobe:list': wardrobeListPayloadSchema,
+  'wardrobe:texture': wardrobeTexturePayloadSchema,
+  'wardrobe:select': wardrobeSelectPayloadSchema,
+  'wardrobe:authorize': wardrobeAuthorizePayloadSchema,
   'java:validate': z.object({ path: absolutePathSchema }).strict(),
   'diag:recentLog': z
     .object({
@@ -147,6 +159,18 @@ export interface LauncherBridge {
     refreshStatuses(): Promise<IpcResult<void>>
     players(accountId: string): Promise<IpcResult<Record<string, string[]>>>
     cancelWake(): Promise<IpcResult<void>>
+  }
+  /**
+   * The selected MC World account's skins and capes (ARCHITECTURE §17). Every call names the account it is for; main
+   * answers CANCELLED when that account is no longer selected. Bearer tokens never leave main.
+   */
+  wardrobe: {
+    list<K extends WardrobeKind>(accountId: string, kind: K, cursor: string | null): Promise<IpcResult<WardrobePage<K>>>
+    texture(accountId: string, kind: WardrobeKind, id: string, revision: number): Promise<IpcResult<WardrobeTexture>>
+    /** `previousId`: the active item the player saw; the site answers a conflict when it changed since. */
+    select(accountId: string, kind: WardrobeKind, id: string | null, previousId: string | null): Promise<IpcResult<WardrobeSelection>>
+    /** Wardrobe consent in the browser. Cancel with `session.cancelSignIn()`. */
+    authorize(accountId: string): Promise<IpcResult<void>>
   }
   java: {
     detect(): Promise<IpcResult<JavaProbe[]>>

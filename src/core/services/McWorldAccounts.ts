@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { AccountTokens, McWorldAccountApi, McWorldAccountStore, SavedAccounts, StoredAccount } from '../ports'
+import type { AccountProfile, AccountTokens, McWorldAccountApi, McWorldAccountStore, SavedAccounts, StoredAccount } from '../ports'
 import { isLauncherError, LauncherError } from '@shared/errors'
 import type { WorldAccount } from '@shared/session'
 import { SERVER_STATUS_INTERVAL_MS } from '@shared/servers'
 
 const REFRESH_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000
+const WARDROBE_SCOPE = 'launcher:wardrobe'
+const WARDROBE_SCOPES = `launcher:profile ${WARDROBE_SCOPE}`
 type PlayerNames = Record<string, string[]>
 
 interface Access {
@@ -137,6 +139,69 @@ export class McWorldAccounts {
   }
 
   cancelSignIn(): void { this.login?.abort(new LauncherError('CANCELLED')) }
+
+  /**
+   * Ask the site for wardrobe access for a saved account: a new PKCE authorization with its own consent page. The old grant
+   * stays until the new one is confirmed to belong to the same account (`/me` with the new token, then the account key or the
+   * nickname). Denial, cancellation, another account or any failure keep the old sign-in and revoke the new grant.
+   */
+  async grantWardrobe(id: string): Promise<void> {
+    if (this.login) throw new LauncherError('ACCOUNT_LOGIN_FAILED')
+    this.find(id)
+    const attempt = new AbortController()
+    this.login = attempt
+    let tokens: AccountTokens | undefined
+    try {
+      await this.store.checkAvailable()
+      tokens = await this.api.authorize(attempt.signal, WARDROBE_SCOPES)
+      attempt.signal.throwIfAborted()
+      if (tokens.scope !== undefined && !tokens.scope.split(' ').includes(WARDROBE_SCOPE)) {
+        throw new LauncherError('WARDROBE_CONSENT_REQUIRED', { details: 'the site granted no wardrobe scope' })
+      }
+      const profile = await this.api.me(tokens.access_token)
+      const accountKey = this.api.accountKey(tokens.refresh_token)
+      attempt.signal.throwIfAborted()
+      if (!this.sameAccount(this.find(id), accountKey, profile)) throw new LauncherError('WARDROBE_ACCOUNT_MISMATCH')
+      const encryptedRefreshToken = await this.store.encrypt(tokens.refresh_token)
+      // A rotation of the old grant writes its token when it ends; let it finish so it cannot overwrite the new pair.
+      for (let pending = this.refreshing.get(id); pending; pending = this.refreshing.get(id)) await pending.catch(() => undefined)
+      attempt.signal.throwIfAborted()
+      const latest = this.find(id)
+      if (!this.sameAccount(latest, accountKey, profile)) throw new LauncherError('WARDROBE_ACCOUNT_MISMATCH')
+      const record: StoredAccount = { ...latest, profile, encryptedRefreshToken, refreshExpiresAt: this.now() + REFRESH_LIFETIME_MS, refreshUncertain: false }
+      if (accountKey !== null) record.accountKey = accountKey
+      this.replace(record)
+      this.cacheAccess(id, tokens)
+      tokens = undefined
+      if (this.playerPoll?.id === id) this.playerPoll = undefined
+      if (latest.encryptedRefreshToken) {
+        void this.store.decrypt(latest).then((token) => this.api.revoke(token)).catch(() => undefined)
+      }
+    } finally {
+      if (tokens) void this.api.revoke(tokens.refresh_token).catch(() => undefined)
+      this.login = undefined
+    }
+  }
+
+  /**
+   * Run a request for the selected account with its access token. Rejects with CANCELLED when that account is no longer the
+   * selected one before the request starts or by the time it answers, so a late reply never reaches another account.
+   */
+  async forSelected<T>(id: string, run: (token: string) => Promise<T>): Promise<T> {
+    if (id !== this.selected) throw new LauncherError('CANCELLED')
+    const result = await this.authorized(id, (token) => {
+      if (id !== this.selected) throw new LauncherError('CANCELLED')
+      return run(token)
+    })
+    if (id !== this.selected || this.closing.has(id)) throw new LauncherError('CANCELLED')
+    return result
+  }
+
+  private sameAccount(account: StoredAccount, accountKey: string | null, profile: AccountProfile): boolean {
+    if (account.accountKey !== undefined && accountKey !== null) return account.accountKey === accountKey
+    // Without a stable key (an older or non-Google grant), require the same site nickname.
+    return account.accountKey === undefined && profile.nickname !== null && profile.nickname === account.profile.nickname
+  }
 
   openProfile(): Promise<void> { return this.api.openProfile() }
 

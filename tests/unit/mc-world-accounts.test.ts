@@ -415,3 +415,76 @@ describe('saved MC World accounts', () => {
     expect(f.request).toHaveBeenCalledTimes(calls + 1)
   })
 })
+
+describe('wardrobe consent for a saved account', () => {
+  const revoked = (f: ReturnType<typeof fixture>) => f.request.mock.calls
+    .map(([, init]) => init?.body instanceof URLSearchParams ? init.body.get('token') : null)
+    .filter((token): token is string => token !== null)
+
+  it('replaces the pair after /me confirms the same account and revokes the old grant', async () => {
+    const f = fixture()
+    const old = providerGrant('12345', 'old')
+    f.browser('old')
+    f.request.mockResolvedValueOnce(json(old)).mockResolvedValueOnce(json(alex))
+    await f.accounts.signIn(null)
+    const id = f.accounts.selected!
+    const upgraded = { ...providerGrant('12345', 'wardrobe'), scope: 'launcher:profile launcher:wardrobe' }
+    f.browser('wardrobe')
+    f.request.mockResolvedValueOnce(json(upgraded)).mockResolvedValueOnce(json(alex)).mockResolvedValueOnce(new Response(null, { status: 200 }))
+    await f.accounts.grantWardrobe(id)
+    expect(new URL(f.open.mock.lastCall![0]).searchParams.get('scope')).toBe('launcher:profile launcher:wardrobe')
+    // /me was asked with the NEW access token.
+    expect(new Headers(f.request.mock.calls[3]![1]!.headers).get('Authorization')).toBe(`Bearer ${upgraded.access_token}`)
+    expect(f.accounts.selected).toBe(id)
+    expect(await f.store.decrypt(f.store.read().accounts[0]!)).toBe(upgraded.refresh_token)
+    await vi.waitFor(() => expect(revoked(f)).toEqual([old.refresh_token]))
+  })
+
+  it('keeps the old sign-in and revokes the new grant for another account or a grant without the wardrobe scope', async () => {
+    const f = fixture()
+    const old = providerGrant('12345', 'old')
+    f.browser('old')
+    f.request.mockResolvedValueOnce(json(old)).mockResolvedValueOnce(json(alex))
+    await f.accounts.signIn(null)
+    const id = f.accounts.selected!
+    const saved = readFileSync(f.file, 'utf8')
+
+    const stranger = providerGrant('67890', 'stranger')
+    f.browser('stranger')
+    f.request.mockResolvedValueOnce(json(stranger)).mockResolvedValueOnce(json(alex)).mockResolvedValue(new Response(null, { status: 200 }))
+    await expect(f.accounts.grantWardrobe(id)).rejects.toMatchObject({ code: 'WARDROBE_ACCOUNT_MISMATCH' })
+    expect(readFileSync(f.file, 'utf8')).toBe(saved)
+
+    const narrowed = { ...providerGrant('12345', 'narrow'), scope: 'launcher:profile' }
+    f.browser('narrow')
+    f.request.mockResolvedValueOnce(json(narrowed))
+    await expect(f.accounts.grantWardrobe(id)).rejects.toMatchObject({ code: 'WARDROBE_CONSENT_REQUIRED' })
+    expect(readFileSync(f.file, 'utf8')).toBe(saved)
+    await vi.waitFor(() => expect(revoked(f)).toEqual([stranger.refresh_token, narrowed.refresh_token]))
+  })
+
+  it('without an account key accepts only the same site nickname', async () => {
+    const f = fixture()
+    await f.signIn(f)
+    const id = f.accounts.selected!
+    f.browser('other')
+    f.request.mockResolvedValueOnce(json(grant('other'))).mockResolvedValueOnce(json(steve)).mockResolvedValue(new Response(null, { status: 200 }))
+    await expect(f.accounts.grantWardrobe(id)).rejects.toMatchObject({ code: 'WARDROBE_ACCOUNT_MISMATCH' })
+    f.browser('same')
+    f.request.mockResolvedValueOnce(json(grant('same'))).mockResolvedValueOnce(json(alex))
+    await f.accounts.grantWardrobe(id)
+    expect(await f.store.decrypt(f.store.read().accounts[0]!)).toBe('refresh-same')
+  })
+
+  it('answers wardrobe calls only for the selected account', async () => {
+    const f = fixture()
+    const id = await f.signIn(f)
+    await expect(f.accounts.forSelected('336edf2f-5440-3042-a4c9-f112227e3de9', async () => 'x')).rejects.toMatchObject({ code: 'CANCELLED' })
+    await expect(f.accounts.forSelected(id, async (token) => token)).resolves.toBe('access-alex')
+    const late = f.accounts.forSelected(id, async (token) => {
+      f.accounts.select(null)
+      return token
+    })
+    await expect(late).rejects.toMatchObject({ code: 'CANCELLED' })
+  })
+})

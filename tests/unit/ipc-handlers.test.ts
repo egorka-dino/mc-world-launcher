@@ -72,6 +72,41 @@ describe('IPC handlers: no new game work while an update is handed over', () => 
   })
 })
 
+describe('IPC handlers: wardrobe', () => {
+  const account = '336edf2f-5440-3042-a4c9-f112227e3de9'
+  const item = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
+  it('validates every payload before the wardrobe service sees it and passes the account through', async () => {
+    const wardrobe = {
+      list: vi.fn(async () => ({ accountId: account })),
+      texture: vi.fn(async () => ({ accountId: account })),
+      select: vi.fn(async () => ({ accountId: account })),
+      authorize: vi.fn(async () => undefined),
+    }
+    const focus = vi.fn()
+    const { handlers } = deps({ wardrobe: wardrobe as never, focusAfterLogin: focus })
+    for (const bad of [{ accountId: 'x', kind: 'skins', cursor: null }, { accountId: account, kind: 'hats', cursor: null }, { accountId: account, kind: 'skins' }, { accountId: account, kind: 'skins', cursor: 'c'.repeat(513) }]) {
+      expect(await handlers['wardrobe:list'](bad)).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
+    }
+    expect(await handlers['wardrobe:select']({ accountId: account, kind: 'capes', id: 'nope', previousId: null })).toMatchObject({ ok: false })
+    expect(await handlers['wardrobe:texture']({ accountId: account, kind: 'skins', id: item, revision: -1 })).toMatchObject({ ok: false })
+    expect(wardrobe.list).not.toHaveBeenCalled()
+
+    expect(await handlers['wardrobe:list']({ accountId: account, kind: 'skins', cursor: 'abc' })).toMatchObject({ ok: true })
+    expect(wardrobe.list).toHaveBeenCalledWith(account, 'skins', 'abc')
+    await handlers['wardrobe:texture']({ accountId: account, kind: 'capes', id: item, revision: 2 })
+    expect(wardrobe.texture).toHaveBeenCalledWith(account, 'capes', item, 2)
+    await handlers['wardrobe:select']({ accountId: account, kind: 'capes', id: null, previousId: item })
+    expect(wardrobe.select).toHaveBeenCalledWith(account, 'capes', null, item)
+    expect(await handlers['wardrobe:authorize']({ accountId: account })).toMatchObject({ ok: true })
+    expect(focus).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a public error when accounts are unavailable', async () => {
+    const { handlers } = deps()
+    expect(await handlers['wardrobe:list']({ accountId: account, kind: 'skins', cursor: null })).toMatchObject({ ok: false, error: { code: 'ACCOUNT_STORAGE_FAILED' } })
+  })
+})
+
 describe('IPC handlers: MC-World servers', () => {
   it('game:playServer validates the id and starts the server launch; servers:* read and refresh the list', async () => {
     const { handlers, spies } = deps()
@@ -308,6 +343,10 @@ describe('preload bridge', () => {
     await b.game.playServer('srv-1'); await b.servers.state(); await b.servers.refresh(); await b.servers.refreshStatuses()
     await b.world.takeLink(); await b.world.play({ seed: '-9223372036854775808', version: '26.3' })
     await b.servers.cancelWake(); await b.servers.players('336edf2f-5440-3042-a4c9-f112227e3de9')
+    const account = '336edf2f-5440-3042-a4c9-f112227e3de9'
+    const item = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
+    await b.wardrobe.list(account, 'skins', null); await b.wardrobe.texture(account, 'capes', item, 3)
+    await b.wardrobe.select(account, 'capes', null, item); await b.wardrobe.authorize(account)
   }
 
   it('uses exactly the contract channels, with the right payload shapes', async () => {
@@ -321,11 +360,15 @@ describe('preload bridge', () => {
     expect(payload['diag:recentLog']).toEqual({ lines: 5 })
     expect(payload['game:playServer']).toEqual({ serverId: 'srv-1' })
     expect(payload['game:primary']).toBeUndefined()
+    expect(payload['wardrobe:list']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'skins', cursor: null })
+    expect(payload['wardrobe:texture']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', revision: 3 })
+    expect(payload['wardrobe:select']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: null, previousId: '7c9e6679-7425-40de-944b-e07fc1f90ae7' })
+    expect(payload['wardrobe:authorize']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9' })
   })
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'world'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 
