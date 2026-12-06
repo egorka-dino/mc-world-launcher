@@ -5,6 +5,7 @@ import type { PublicError } from '@shared/errors'
 import { INVOKE_CHANNELS, ipcPayloadSchemas } from '@shared/ipc'
 import type { AppInfo, InvokeChannel, IpcPayloadChannel, IpcResult } from '@shared/ipc'
 import type { SettingsPatch } from '@shared/settings'
+import type { SeedWorld, SeedWorldLink } from '@shared/seedWorld'
 import type { UpdateController } from '@shared/update'
 import type { GameController, DiagnosticsService, JavaService, ServerService, SessionService, SettingsService, VersionService } from '@core/services/types'
 import type { McWorldAccounts } from '@core/services/McWorldAccounts'
@@ -35,6 +36,7 @@ export interface IpcDeps {
   redact: (text: string) => string
   /** Remember a Java the player chose in the native dialog (the only way a custom Java becomes runnable). */
   approveJava: (path: string) => void
+  takeSeedWorldLink(): SeedWorldLink | null
 }
 
 export type IpcHandler = (payload: unknown) => Promise<IpcResult<unknown>>
@@ -101,8 +103,10 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'settings:get': plain(() => d.settings.get()),
     'settings:update': guarded('settings:update', (patch: SettingsPatch) => {
       // Settings that decide what is installed or launched cannot change underneath a running install or game.
+      const state = d.controller.state()
       const busy = d.servers.state().join?.kind === 'waking' ||
-        ['installing', 'launching', 'running', 'stopping'].includes(d.controller.state().kind)
+        ['installing', 'launching', 'running', 'stopping'].includes(state.kind) ||
+        (state.kind === 'checking' && state.thenPlay)
       const locked = (['gameDir', 'java', 'selectedVersion'] as const).find((k) => patch[k] !== undefined)
       if (busy && locked) throw new LauncherError('SETTINGS_INVALID', { params: { field: locked, reason: 'busy' } })
       return d.settings.update(patch)
@@ -134,7 +138,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       const state = d.controller.state()
       const selected = d.settings.get().selectedVersion
       // The controller knows the real install status of the selected version; other versions stay `unknown`.
-      return { ...list, items: list.items.map((i) => (i.id === selected && state.kind === 'idle' ? { ...i, install: state.install } : i)) }
+      return { ...list, items: list.items.map((i) => (i.id === selected && state.kind === 'idle' && !state.seedWorld ? { ...i, install: state.install } : i)) }
     }),
     'game:state': plain(() => d.controller.state()),
     'game:primary': plain(() => notWhileUpdating(() => d.controller.primary())),
@@ -144,6 +148,8 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'game:retry': plain(() => notWhileUpdating(() => d.controller.retry())),
     'game:refresh': plain(() => d.controller.refresh()),
     'game:playServer': guarded('game:playServer', (p: { serverId: string }) => notWhileUpdating(() => d.controller.playOnServer(p.serverId))),
+    'world:takeLink': plain(d.takeSeedWorldLink),
+    'world:play': guarded('world:play', (world: SeedWorld) => notWhileUpdating(() => d.controller.playSeedWorld(world))),
     'servers:state': plain(() => d.servers.state()),
     'servers:refresh': plain(() => d.servers.refresh()),
     'servers:refreshStatuses': plain(() => d.servers.refreshStatuses()),

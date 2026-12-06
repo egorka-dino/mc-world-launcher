@@ -65,6 +65,10 @@ export function reduce(state: GameState, event: GameEvent): Transition {
       if (state.kind === 'error') return ok(checking(true, false)) // install status after a failure is unknown: re-check, then play
       return ignored(state, event) // checking
 
+    case 'PLAY_WORLD':
+      if (isBusy(state) || (state.kind === 'checking' && state.thenPlay)) return rejected(state)
+      return ok(checking(true, false))
+
     case 'PROGRESS':
       // Late progress after CANCEL / FAIL must not resurrect the installing state.
       return state.kind === 'installing' ? ok({ ...event.progress, kind: 'installing', thenPlay: state.thenPlay }) : ignored(state, event)
@@ -89,7 +93,7 @@ export function reduce(state: GameState, event: GameEvent): Transition {
         const params = event.code === null ? undefined : { code: event.code }
         const error = publicError('GAME_CRASHED', params)
         if (event.code === null) error.details = 'The game process ended without an exit code'
-        return ok({ kind: 'error', error, retry: 'play' })
+        return ok({ kind: 'error', error, retry: event.retryable === false ? null : 'play' })
       }
       return ignored(state, event)
     }

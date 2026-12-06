@@ -3,12 +3,14 @@ import { Toaster } from 'sonner'
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
 import type { GameState } from '@shared/lifecycle'
-import { launcherBridge, preview } from './bridge'
+import type { SeedWorldLink } from '@shared/seedWorld'
+import { invoke, launcherBridge, preview } from './bridge'
 import { Hero } from './components/Hero'
 import { LogScreen } from './screens/LogScreen'
 import type { LogSource } from './screens/LogScreen'
 import type { Destination } from './components/Navigation'
 import { NicknameDialog } from './components/NicknameDialog'
+import { SeedWorldDialog } from './components/SeedWorldDialog'
 import { TopBar } from './components/TopBar'
 import {
   useAppInfo,
@@ -51,6 +53,8 @@ function Launcher({
   const { versions, versionsError } = useVersions(bridge, settings?.showUnverified ?? false, versionRevision)
 
   const [nickname, setNickname] = useState<{ draft: string; play: boolean; serverId?: string | undefined }>()
+  const [seedLink, setSeedLink] = useState<{ link: SeedWorldLink; revision: number }>()
+  const seedLinkRevision = useRef(0)
   const [playFailure, setPlayFailure] = useState<{ game: GameState | undefined; error: PublicError }>()
   const playState =
     playFailure && playFailure.game === game && game?.kind !== 'error'
@@ -85,6 +89,25 @@ function Launcher({
   function editNickname() {
     setNickname({ draft: session?.nickname ?? '', play: false })
   }
+
+  useEffect(() => {
+    let active = true
+    async function readLink() {
+      const result = await invoke(bridge.world.takeLink)
+      if (active && result.ok && result.value) {
+        setNickname(undefined)
+        setSeedLink({ link: result.value, revision: ++seedLinkRevision.current })
+      }
+    }
+    const unsubscribe = bridge.on.worldLink(() => void readLink())
+    // Let StrictMode replay the effect before consuming the cold-start link.
+    const initial = setTimeout(() => void readLink(), 0)
+    return () => {
+      active = false
+      clearTimeout(initial)
+      unsubscribe()
+    }
+  }, [bridge])
 
   useEffect(() => {
     function shortcuts(event: KeyboardEvent) {
@@ -163,6 +186,16 @@ function Launcher({
           saveNickname={saveNickname}
           onDismiss={() => setNickname(undefined)}
           onPlayFailure={(error) => setPlayFailure({ game, error })}
+        />
+      )}
+      {seedLink && (
+        <SeedWorldDialog
+          key={seedLink.revision}
+          link={seedLink.link}
+          bridge={bridge}
+          game={game}
+          waking={waking}
+          onDismiss={() => setSeedLink(undefined)}
         />
       )}
       <Toaster

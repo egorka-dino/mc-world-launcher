@@ -25,7 +25,7 @@ export type RetryAction = 'check' | 'install' | 'play'
  * - `thenPlay`: launch the game when the work finishes (the user pressed Play).
  * - `verify`: this check follows an install, so anything but `installed` is INSTALL_INCOMPLETE.
  */
-export type GameState =
+type GamePhase =
   | { kind: 'idle'; install: InstallStatus }
   | { kind: 'checking'; thenPlay: boolean; verify: boolean }
   | ({ kind: 'installing'; thenPlay: boolean } & InstallProgress)
@@ -33,6 +33,9 @@ export type GameState =
   | { kind: 'running'; pid: number; startedAt: number }
   | { kind: 'stopping' }
   | { kind: 'error'; error: PublicError; retry: RetryAction | null }
+
+/** Seed launches use their requested version without updating the selected version's install status. */
+export type GameState = GamePhase & { seedWorld?: true }
 
 export type GameStateKind = GameState['kind']
 
@@ -44,12 +47,13 @@ export type GameEvent =
   | { type: 'CHECKED'; status: InstallStatus }
   | { type: 'INSTALL' }
   | { type: 'PLAY' }
+  | { type: 'PLAY_WORLD' }
   | { type: 'PROGRESS'; progress: InstallProgress }
   | { type: 'INSTALLED' }
   | { type: 'CANCEL' }
   | { type: 'STARTED'; pid: number; startedAt: number }
   | { type: 'STOP' }
-  | { type: 'EXITED'; code: number | null }
+  | { type: 'EXITED'; code: number | null; retryable?: false }
   | { type: 'FAIL'; error: PublicError; retry: RetryAction | null }
   | { type: 'RETRY' }
 

@@ -4,6 +4,8 @@ import type { JavaProbe } from './java'
 import type { GameState } from './lifecycle'
 import type { ServerListState } from './servers'
 import type { SessionSummary } from './session'
+import { seedWorldSchema } from './seedWorld'
+import type { SeedWorld, SeedWorldLink } from './seedWorld'
 import type { Settings, SettingsPatch } from './settings'
 import type { UpdateState } from './update'
 import { absolutePathSchema, settingsPatchSchema, usernameSchema } from './settings'
@@ -46,6 +48,8 @@ export const INVOKE_CHANNELS = [
   'game:retry',
   'game:refresh',
   'game:playServer',
+  'world:takeLink',
+  'world:play',
   'servers:state',
   'servers:refresh',
   'servers:refreshStatuses',
@@ -70,7 +74,7 @@ export const INVOKE_CHANNELS = [
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
 
 /** Push channels (main → renderer). */
-export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed', 'update:state', 'servers:state'] as const
+export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link'] as const
 export type PushChannel = (typeof PUSH_CHANNELS)[number]
 
 export const MAX_LOG_LINES = 2000
@@ -85,6 +89,7 @@ export const ipcPayloadSchemas = {
   'servers:players': z.object({ id: z.uuid() }).strict(),
   'versions:list': z.object({ includeUnverified: z.boolean() }).strict(),
   'game:playServer': z.object({ serverId: z.string().min(1).max(128) }).strict(),
+  'world:play': seedWorldSchema,
   'wardrobe:list': wardrobeListPayloadSchema,
   'wardrobe:texture': wardrobeTexturePayloadSchema,
   'wardrobe:select': wardrobeSelectPayloadSchema,
@@ -129,6 +134,10 @@ export interface LauncherBridge {
     openProfile(): Promise<IpcResult<void>>
   }
   versions: { list(opts: { includeUnverified: boolean }): Promise<IpcResult<VersionList>> }
+  world: {
+    takeLink(): Promise<IpcResult<SeedWorldLink | null>>
+    play(world: SeedWorld): Promise<IpcResult<void>>
+  }
   game: {
     state(): Promise<IpcResult<GameState>>
     /** "Установить и играть" / "Играть": install if needed, then launch. */
@@ -194,6 +203,7 @@ export interface LauncherBridge {
     sessionChanged(cb: (session: SessionSummary) => void): Unsubscribe
     updateState(cb: (state: UpdateState) => void): Unsubscribe
     serversState(cb: (state: ServerListState) => void): Unsubscribe
+    worldLink(cb: () => void): Unsubscribe
   }
 }
 

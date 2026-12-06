@@ -1,5 +1,6 @@
 import type { JavaProbe, JavaRequirement } from '@shared/java'
 import type { InstallProgress } from '@shared/lifecycle'
+import type { SeedWorld } from '@shared/seedWorld'
 import type { LaunchSession } from '@shared/session'
 import type { JoinTarget, ServerList } from '@shared/servers'
 import type { WardrobeKind, WardrobePage, WardrobeSelection } from '@shared/wardrobe'
@@ -133,6 +134,7 @@ export interface LaunchRequest {
   session: LaunchSession
   /** Connect to this server right after the game starts (quick play). */
   server?: JoinTarget | undefined
+  seedWorld?: SeedWorld
 }
 
 export interface GameProcessHandle {

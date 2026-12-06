@@ -1,7 +1,7 @@
 {
   "name": "mc-world-launcher",
   "productName": "MC World Launcher",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "MC World launcher for Minecraft Java Edition",
   "private": true,
   "type": "module",

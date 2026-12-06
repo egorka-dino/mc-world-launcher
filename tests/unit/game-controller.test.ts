@@ -30,6 +30,27 @@ const ready = async (c: GameControllerImpl) => { await c.refresh(); await c.sett
 beforeEach(() => make())
 
 describe('GameController', () => {
+  it('installs and launches the exact seeded release with an offline player, independent of the selected version', async () => {
+    const c = make()
+    session.nickname = null
+    const install = vi.spyOn(installation, 'install')
+    const world = { seed: '-4214222208109204676', version: '26.3' }
+    await c.playSeedWorld(world)
+    await expect(c.playSeedWorld(world)).rejects.toMatchObject({ code: 'ALREADY_RUNNING' })
+    await c.settled()
+    expect(install.mock.calls[0]?.[0]).toBe('26.3')
+    expect(launch.requests).toMatchObject([{ versionId: '26.3', seedWorld: world, session: { name: 'Player', userType: 'legacy' } }])
+    expect(settings.get().selectedVersion).toBe('1.21.1')
+    expect(c.state()).toMatchObject({ kind: 'running', seedWorld: true })
+  })
+
+  it('rejects a version outside the seed world support list before installation', async () => {
+    const c = make()
+    await expect(c.playSeedWorld({ seed: '0', version: '1.21.1' })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    expect(installation.installCalls).toBe(0)
+    expect(launch.requests).toEqual([])
+  })
+
   it('refresh diagnoses the selected version (checking → idle with the real status)', async () => {
     const c = make()
     await ready(c)

@@ -57,6 +57,7 @@ function deps(over: Partial<IpcDeps> = {}) {
     update: { state: () => ({ kind: 'idle' as const }), check: spies.updateCheck, apply: spies.updateApply, subscribe: () => () => undefined, isApplying: () => false },
     redact: (s) => s.replaceAll('/Users/kid', '~'),
     approveJava: spies.approveJava,
+    takeSeedWorldLink: () => null,
     ...over,
   }
   return { d, handlers: createIpcHandlers(d), spies, setState: (s: GameState) => (state = s) }
@@ -340,6 +341,7 @@ describe('preload bridge', () => {
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
     await b.update.state(); await b.update.check(); await b.update.apply()
     await b.game.playServer('srv-1'); await b.servers.state(); await b.servers.refresh(); await b.servers.refreshStatuses()
+    await b.world.takeLink(); await b.world.play({ seed: '-9223372036854775808', version: '26.3' })
     await b.servers.cancelWake(); await b.servers.players('336edf2f-5440-3042-a4c9-f112227e3de9')
     const account = '336edf2f-5440-3042-a4c9-f112227e3de9'
     const item = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
@@ -366,7 +368,7 @@ describe('preload bridge', () => {
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 
@@ -374,7 +376,7 @@ describe('preload bridge', () => {
     const { ipc, listeners } = fakeIpc()
     const b = createBridge(ipc)
     const got: unknown[] = []
-    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s))]
+    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world'))]
     expect([...listeners.keys()].sort()).toEqual([...PUSH_CHANNELS].sort())
     for (const l of listeners.get('game:log')!) l({}, ['a'] as never)
     expect(got).toEqual([['a']])

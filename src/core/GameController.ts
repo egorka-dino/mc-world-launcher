@@ -5,9 +5,12 @@ import { INITIAL_GAME_STATE } from '@shared/lifecycle'
 import type { GameEvent, GameState, InstallProgress, InstallStatus, RetryAction } from '@shared/lifecycle'
 import { DEFAULT_MINECRAFT_PORT } from '@shared/servers'
 import type { JoinTarget, LauncherServer } from '@shared/servers'
+import { SEED_WORLD_VERSION, seedWorldSchema } from '@shared/seedWorld'
+import type { SeedWorld } from '@shared/seedWorld'
 import type { Clock, GameProcessHandle, Logger } from './ports'
 import { reduce } from './lifecycle'
 import type { ServerWakeResult } from './services/waitForServer'
+import { offlineLaunchSession } from './services/SessionService'
 import type {
   DiagnosticsService,
   GameController,
@@ -69,6 +72,7 @@ export class GameControllerImpl implements GameController {
   private watched: { version: string; gameDir: string; java: string }
   /** Server of the last play request; kept for "Повторить"/"Играть" after an error, replaced by every new request. */
   private join: JoinTarget | undefined
+  private seedWorld: SeedWorld | undefined
   private wake: AbortController | undefined
 
   constructor(private readonly d: GameControllerDeps) {
@@ -112,6 +116,14 @@ export class GameControllerImpl implements GameController {
 
   async primary(): Promise<void> {
     this.play(undefined)
+  }
+
+  async playSeedWorld(world: SeedWorld): Promise<void> {
+    if (!seedWorldSchema.safeParse(world).success || world.version !== SEED_WORLD_VERSION) throw new LauncherError('INVALID_INPUT')
+    if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
+    this.join = undefined
+    this.seedWorld = world
+    this.accept('PLAY_WORLD')
   }
 
   async playOnServer(serverId: string): Promise<void> {
@@ -191,11 +203,12 @@ export class GameControllerImpl implements GameController {
   }
 
   private isBusy(): boolean {
-    return this.wake !== undefined || ['installing', 'launching', 'running', 'stopping'].includes(this.current.kind)
+    return this.wake !== undefined || ['installing', 'launching', 'running', 'stopping'].includes(this.current.kind) ||
+      (this.current.kind === 'checking' && this.current.thenPlay)
   }
 
   /** Feed a user request to the reducer; a rejection (busy) throws ALREADY_RUNNING, the state stays as it is. */
-  private accept(type: 'PLAY' | 'INSTALL' | 'RETRY' | 'CHECK'): void {
+  private accept(type: 'PLAY' | 'PLAY_WORLD' | 'INSTALL' | 'RETRY' | 'CHECK'): void {
     if (this.wake) {
       if (type === 'CHECK') return
       throw new LauncherError('ALREADY_RUNNING')
@@ -215,8 +228,9 @@ export class GameControllerImpl implements GameController {
 
   private commit(next: GameState): void {
     if (next === this.current) return
-    this.current = next
-    for (const cb of [...this.listeners]) cb(next)
+    const state = this.seedWorld ? { ...next, seedWorld: true as const } : next
+    this.current = state
+    for (const cb of [...this.listeners]) cb(state)
   }
 
   private kick(): void {
@@ -247,6 +261,10 @@ export class GameControllerImpl implements GameController {
   }
 
   private fail(e: unknown, retry: RetryAction | null): void {
+    if (this.seedWorld) {
+      retry = null
+      this.seedWorld = undefined
+    }
     const error: PublicError = toPublicError(e, undefined, this.d.redact)
     this.d.logger.error('lifecycle failure', { code: error.code, retry, details: error.details })
     this.dispatch({ type: 'FAIL', error, retry })
@@ -259,18 +277,24 @@ export class GameControllerImpl implements GameController {
    */
   private async doCheck(): Promise<void> {
     for (let attempt = 0; ; attempt++) {
+      const state = this.current
+      const world = this.seedWorld
       const before = JSON.stringify(this.watchKey())
       try {
-        const id = this.d.settings.get().selectedVersion
+        const id = world?.version ?? this.d.settings.get().selectedVersion
         let status: InstallStatus = await this.d.installation.status(id)
+        if (state !== this.current) return // an explicit world launch replaced a normal background check
         if (status === 'installed') {
           const java = await this.d.java.resolve(id).catch(() => null)
           // A broken custom Java is not an install problem: it is reported when launching, with its own message.
           if (java && 'missing' in java) status = 'partial'
         }
+        if (state !== this.current) return
         if (JSON.stringify(this.watchKey()) !== before && attempt < 5) continue // stale: settings changed meanwhile
+        if (world && state.kind === 'checking' && state.verify && status !== 'installed') throw new LauncherError('INSTALL_INCOMPLETE')
         this.dispatch({ type: 'CHECKED', status })
       } catch (e) {
+        if (state !== this.current) return
         if (JSON.stringify(this.watchKey()) !== before && attempt < 5) continue
         this.fail(e, 'check')
       }
@@ -279,7 +303,7 @@ export class GameControllerImpl implements GameController {
   }
 
   private async doInstall(thenPlay: boolean): Promise<void> {
-    const id = this.d.settings.get().selectedVersion
+    const id = this.seedWorld?.version ?? this.d.settings.get().selectedVersion
     const ac = (this.abort = new AbortController())
     const onProgress = (progress: InstallProgress): void => this.dispatch({ type: 'PROGRESS', progress })
     try {
@@ -287,35 +311,43 @@ export class GameControllerImpl implements GameController {
       await this.d.installation.install(id, onProgress, ac.signal)
       // XMCL can finish successfully when the abort arrives after the last file: the user's cancel still wins and must
       // never turn into an automatic launch.
-      if (ac.signal.aborted) this.dispatch({ type: 'CANCEL' })
+      if (ac.signal.aborted) this.cancelInstall()
       else this.dispatch({ type: 'INSTALLED' })
     } catch (e) {
-      if (ac.signal.aborted || toPublicError(e).code === 'CANCELLED') this.dispatch({ type: 'CANCEL' })
+      if (ac.signal.aborted || toPublicError(e).code === 'CANCELLED') this.cancelInstall()
       else this.fail(e, thenPlay ? 'play' : 'install')
     } finally {
       this.abort = null
     }
   }
 
+  private cancelInstall(): void {
+    this.seedWorld = undefined
+    this.dispatch({ type: 'CANCEL' })
+  }
+
   private async doLaunch(): Promise<void> {
-    const id = this.d.settings.get().selectedVersion
+    const world = this.seedWorld
+    const id = world?.version ?? this.d.settings.get().selectedVersion
     try {
       // The state may be minutes old (files moved or deleted since the last check): verify right before starting.
       if ((await this.d.installation.status(id)) !== 'installed') throw new LauncherError('INSTALL_INCOMPLETE')
       const java = await this.d.java.ensure(id, () => undefined, new AbortController().signal)
-      if (this.d.servers) await this.d.servers.syncGameDir().catch((e: unknown) => this.d.logger.warn('could not update servers.dat', { error: e instanceof Error ? e.message : String(e) }))
-      const session = await this.d.session.launchSession()
-      const launchId = this.d.skins ? (await this.d.skins.prepare(id)).versionId : id
+      if (!world && this.d.servers) await this.d.servers.syncGameDir().catch((e: unknown) => this.d.logger.warn('could not update servers.dat', { error: e instanceof Error ? e.message : String(e) }))
+      const session = world ? offlineLaunchSession('Player') : await this.d.session.launchSession()
+      const launchId = !world && this.d.skins ? (await this.d.skins.prepare(id)).versionId : id
       this.d.diagnostics.startGameLog(id)
       const server = this.join
-      const handle = await this.d.launch.start({ versionId: launchId, java, session, server })
+      const handle = await this.d.launch.start({ versionId: launchId, java, session, server, ...(world ? { seedWorld: world } : {}) })
       if (server) this.d.logger.info('joining a server on start', { server: `${server.host}:${server.port}` })
       this.dispatch({ type: 'STARTED', pid: handle.pid, startedAt: this.d.clock.now() })
       // Registered after STARTED: both handles buffer, so nothing that happened in between is lost.
       handle.onOutput((stream, line) => this.d.diagnostics.appendGameLine(stream, line))
       handle.onExit((code, signal) => {
         this.d.logger.info('game process ended', { code, signal })
-        this.dispatch({ type: 'EXITED', code })
+        this.dispatch(world ? { type: 'EXITED', code, retryable: false } : { type: 'EXITED', code })
+        this.seedWorld = undefined
+        if (world && this.current.kind === 'idle') void this.refresh()
       })
     } catch (e) {
       this.fail(e, 'play')
