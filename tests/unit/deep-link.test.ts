@@ -2,6 +2,16 @@ import { describe, expect, it, vi } from 'vitest'
 import { SCHEME, createDeepLinkHandler, parseDeepLink } from '../../src/main/deepLink'
 
 describe('parseDeepLink', () => {
+  it.each(['0', '-9223372036854775808', '9223372036854775807', '-4214222208109204676'])('keeps the exact signed seed %s', (seed) => {
+    expect(parseDeepLink(`mcworld-launcher://seed-world?seed=${seed}&version=26.3`)).toEqual({
+      action: 'seed-world', world: { seed, version: '26.3' },
+    })
+  })
+
+  it.each(['9223372036854775808', '-9223372036854775809', '1e10', 'foo', '01', '-0', '%2B1', '1&seed=2', '1&gameDir=%2Ftmp'])('shows an invalid-link state for %s', (seed) => {
+    expect(parseDeepLink(`mcworld-launcher://seed-world?seed=${seed}&version=26.3`)).toEqual({ action: 'seed-world', world: null })
+  })
+
   it('maps any mcworld-launcher URL to open, ignoring host, path and query', () => {
     for (const raw of ['mcworld-launcher://open', 'mcworld-launcher:open', 'mcworld-launcher://x/y?z=1#f', 'MCWORLD-LAUNCHER://play?version=26.3&server=evil']) {
       expect(parseDeepLink(raw), raw).toEqual({ action: 'open' })
@@ -28,7 +38,8 @@ describe('createDeepLinkHandler', () => {
     const state = { ready }
     const reveal = vi.fn()
     const log = vi.fn()
-    return { state, reveal, log, h: createDeepLinkHandler({ ready: () => state.ready, reveal, log }) }
+    const showSeedWorld = vi.fn()
+    return { state, reveal, log, showSeedWorld, h: createDeepLinkHandler({ ready: () => state.ready, reveal, log, showSeedWorld }) }
   }
 
   it('reveals the window and logs only the action when the app is ready', () => {
@@ -61,5 +72,17 @@ describe('createDeepLinkHandler', () => {
     const { h, reveal } = make(true)
     h.onReady()
     expect(reveal).not.toHaveBeenCalled()
+  })
+
+  it('displays the seed once after a cold start and keeps it when a generic link follows', () => {
+    const { h, state, showSeedWorld, log } = make(false)
+    h.onUrl('mcworld-launcher://seed-world?seed=-9223372036854775808&version=26.3')
+    h.onUrl('mcworld-launcher://open')
+    expect(showSeedWorld).not.toHaveBeenCalled()
+    state.ready = true
+    h.onReady()
+    h.onReady()
+    expect(showSeedWorld).toHaveBeenCalledExactlyOnceWith({ world: { seed: '-9223372036854775808', version: '26.3' } })
+    expect(log).toHaveBeenCalledExactlyOnceWith('seed-world')
   })
 })

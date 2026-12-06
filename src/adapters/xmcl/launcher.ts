@@ -5,6 +5,7 @@ import type { LaunchOption, ResolvedVersion } from '@xmcl/core'
 import { LauncherError } from '@shared/errors'
 import type { GameProcessHandle, GameProcessLauncher, LaunchRequest, Logger } from '@core/ports'
 import { GameLogLineParser } from './gameLog'
+import { prepareSeedWorld } from '../minecraft/seedWorld'
 
 export const LAUNCHER_NAME = 'mc-world-launcher'
 export const LAUNCHER_BRAND = 'MC World'
@@ -96,7 +97,7 @@ export function spawnGameProcess(command: string, args: string[], cwd?: string):
 }
 
 const SAFE_JVM = [/^-Xm[sx]\d+[KMGkmg]?$/, /^-XX:/, /^-XstartOnFirstThread$/, /^-Xdock:name=/, /^-Dminecraft\.launcher\./]
-const SAFE_GAME_ARGS = new Set(['--username', '--version', '--gameDir', '--assetsDir', '--assetIndex', '--uuid', '--userType', '--versionType', '--quickPlayMultiplayer', '--server', '--port'])
+const SAFE_GAME_ARGS = new Set(['--username', '--version', '--gameDir', '--assetsDir', '--assetIndex', '--uuid', '--userType', '--versionType', '--quickPlayMultiplayer', '--quickPlaySingleplayer', '--server', '--port'])
 
 /**
  * What goes into the launcher log about a started game: an allow-list (Java, memory and GC flags, main class and the harmless game
@@ -122,11 +123,26 @@ export class XmclGameLauncher implements GameProcessLauncher {
   constructor(private readonly deps: { logger: Logger; redact: (text: string) => string }) {}
 
   async start(req: LaunchRequest): Promise<GameProcessHandle> {
+    let options: LaunchOption
+    if (req.seedWorld) {
+      const version = await Version.parse(req.gameDir, req.versionId).catch((cause: unknown) => {
+        throw new LauncherError('INSTALL_INCOMPLETE', { cause })
+      })
+      if (req.server || req.versionId !== req.seedWorld.version || version.id !== req.seedWorld.version ||
+          version.inheritances.length !== 1 || !JSON.stringify(version.arguments.game).includes('is_quick_play_singleplayer')) {
+        throw new LauncherError('INSTALL_INCOMPLETE', { details: 'Expected the exact vanilla release with singleplayer Quick Play' })
+      }
+      const worldId = await prepareSeedWorld(req.gameDir, req.seedWorld)
+      options = { ...buildLaunchOptions(req, process.platform, version), quickPlaySingleplayer: worldId }
+    } else {
+      // Joining a server needs to know which argument the version understands; otherwise XMCL resolves the version itself.
+      options = buildLaunchOptions(req, process.platform, req.server ? await Version.parse(req.gameDir, req.versionId).catch((cause: unknown) => {
+        throw new LauncherError('LAUNCH_FAILED', { cause })
+      }) : req.versionId)
+    }
     let child: ChildProcess
     try {
-      // Joining a server needs to know which argument the version understands; otherwise XMCL resolves the version itself.
-      const version = req.server ? await Version.parse(req.gameDir, req.versionId) : req.versionId
-      child = await launch(buildLaunchOptions(req, process.platform, version))
+      child = await launch(options)
     } catch (e) {
       throw new LauncherError('LAUNCH_FAILED', { cause: e, details: e instanceof Error ? e.message : String(e) })
     }

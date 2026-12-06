@@ -9,6 +9,10 @@ import type { McWorldAccounts } from './McWorldAccounts'
 /** Offline servers and single player do not validate the token. It is a fixed placeholder, not a secret, and is never stored. */
 export const OFFLINE_ACCESS_TOKEN = 'offline-placeholder-token'
 
+export function offlineLaunchSession(name: string): LaunchSession {
+  return { name, uuid: offlineUuid(name), accessToken: OFFLINE_ACCESS_TOKEN, userType: 'legacy' }
+}
+
 /** Minecraft identity always follows the current nickname (ARCHITECTURE §6.1). */
 export class SessionServiceImpl implements SessionService {
   private readonly listeners = new Set<(s: SessionSummary) => void>()
@@ -41,7 +45,7 @@ export class SessionServiceImpl implements SessionService {
       ? (await this.accounts?.recheck(selected, true))?.profile.nickname
       : this.get().nickname
     if (!nickname) throw new LauncherError(selected ? 'ACCOUNT_NICKNAME_REQUIRED' : 'NICKNAME_REQUIRED')
-    return { name: nickname, uuid: offlineUuid(nickname), accessToken: OFFLINE_ACCESS_TOKEN, userType: 'legacy' }
+    return offlineLaunchSession(nickname)
   }
 
   publish(): SessionSummary {

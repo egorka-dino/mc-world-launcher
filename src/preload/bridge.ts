@@ -33,6 +33,10 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       openProfile: () => call('session:openProfile'),
     },
     versions: { list: (opts) => call('versions:list', { includeUnverified: opts.includeUnverified }) },
+    world: {
+      takeLink: () => call('world:takeLink'),
+      play: (world) => call('world:play', world),
+    },
     game: {
       state: () => call('game:state'),
       primary: () => call('game:primary'),
@@ -64,6 +68,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       sessionChanged: (cb) => subscribe('session:changed', cb),
       updateState: (cb) => subscribe('update:state', cb),
       serversState: (cb) => subscribe('servers:state', cb),
+      worldLink: (cb) => subscribe('world:link', cb),
     },
   }
 }

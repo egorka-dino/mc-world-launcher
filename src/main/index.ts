@@ -9,6 +9,7 @@ import { errorCodeSchema } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { INVOKE_CHANNELS } from '@shared/ipc'
 import { DOWNLOAD_PAGE_URL } from '@shared/release'
+import type { SeedWorldLink } from '@shared/seedWorld'
 import { createDeepLinkHandler, parseDeepLink } from './deepLink'
 import { createContainer } from './container'
 import type { Container } from './container'
@@ -41,6 +42,7 @@ let mainWindow: BrowserWindow | null = null
 let container: Container | null = null
 let ipcRegistered = false
 let updateService: UpdateService | null = null
+let seedWorldLink: SeedWorldLink | null = null
 
 /** Dev only. The whole branch (and the variable name) is removed from production bundles. */
 function devFakeError(): ErrorCode | undefined {
@@ -168,6 +170,11 @@ function registerIpc(c: Container, update: UpdateService): void {
     update,
     redact: c.redact,
     approveJava: c.approveJava,
+    takeSeedWorldLink: () => {
+      const link = seedWorldLink
+      seedWorldLink = null
+      return link
+    },
     platform: {
       async pickJava() {
         const opts = {
@@ -251,6 +258,10 @@ const deepLinks = createDeepLinkHandler({
   ready: () => container !== null,
   reveal: revealMainWindow,
   log: (action) => container?.logger.info('deep link received', { action }),
+  showSeedWorld: (link) => {
+    seedWorldLink = link
+    mainWindow?.webContents.send('world:link')
+  },
 })
 
 // Registered at module top level: macOS delivers the URL that launched the app before `ready`.
@@ -297,6 +308,7 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     const c = buildContainer()
     await c.session.accounts?.restoreAccountKeys().catch(() => c.logger.warn('could not migrate saved accounts'))
+    const adopted = await c.controller.adoptRunning()
     container = c
     updateService = new UpdateService({
       enabled: app.isPackaged,
@@ -329,7 +341,11 @@ if (!app.requestSingleInstanceLock()) {
                 logger: c.logger,
               })
             : manualUpdater,
-      gameKind: () => c.servers.state().join?.kind === 'waking' ? 'waking' : c.controller.state().kind,
+      gameKind: () => {
+        if (c.servers.state().join?.kind === 'waking') return 'waking'
+        const state = c.controller.state()
+        return state.kind === 'checking' && state.thenPlay ? 'launching' : state.kind
+      },
       quit: () => app.quit(),
       logger: c.logger,
     })
@@ -347,9 +363,6 @@ if (!app.requestSingleInstanceLock()) {
     deepLinks.onReady()
     void updateService.start()
     void c.servers.refresh()
-    void container.controller
-      .adoptRunning()
-      .then((adopted) => (adopted ? undefined : container?.controller.refresh()))
-      .catch(() => undefined)
+    if (!adopted) void c.controller.refresh().catch(() => undefined)
   })
 }
