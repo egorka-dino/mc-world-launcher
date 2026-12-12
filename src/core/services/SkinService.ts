@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { SKIN_PINS } from '@shared/skins'
-import type { SkinPins } from '@shared/skins'
-import type { KeyValueStore, Logger, PinnedDownload, SkinFiles } from '../ports'
+import type { PinnedSkinMod, SkinPins } from '@shared/skins'
+import type { KeyValueStore, Logger, PinnedDownload, PinnedResource, SkinFiles } from '../ports'
 import { CSL_CONFIG, CSL_DIR, cslConfig, fabricVersionJson, ownModFileName, planMods } from '../skins'
 
 /** Per game folder: the jars this launcher put into `mods/` (only these are ever removed). */
@@ -45,9 +45,10 @@ export class SkinService {
     }
     const timeout = AbortSignal.timeout(this.d.timeoutMs ?? PREPARE_TIMEOUT_MS)
     const sig = signal ? AbortSignal.any([signal, timeout]) : timeout
+    const mod = this.pins.profiles[versionId]!.customSkinLoader ?? this.pins.customSkinLoader
     try {
-      await this.install(versionId, fabric, gameDir, sig)
-      this.d.logger.info('skins: ready', { versionId: fabric.id, mod: this.pins.customSkinLoader.version })
+      await this.install(versionId, fabric, mod, gameDir, sig)
+      this.d.logger.info('skins: ready', { versionId: fabric.id, mod: mod.version })
       return { versionId: fabric.id, skins: 'on' }
     } catch (e) {
       this.d.logger.warn('skins: setup failed, starting vanilla', { versionId, error: e instanceof Error ? e.message : String(e) })
@@ -55,26 +56,32 @@ export class SkinService {
     }
   }
 
-  private async install(gameVersion: string, fabric: { id: string; json: string }, gameDir: string, signal: AbortSignal): Promise<void> {
+  private async install(gameVersion: string, fabric: { id: string; json: string }, mod: PinnedSkinMod, gameDir: string, signal: AbortSignal): Promise<void> {
     const { files } = this.d
     const modsDir = join(gameDir, 'mods')
-    const want = ownModFileName(this.pins)
+    const want = ownModFileName(mod)
     const managedAll = this.managedMap()
     const plan = planMods(await files.list(modsDir), managedAll[gameDir] ?? [], want)
     if (plan.playerCopy) this.d.logger.info('skins: the player has their own CustomSkinLoader; ours is not added', { file: plan.playerCopy })
 
-    const downloads: PinnedDownload[] = this.pins.profiles[gameVersion]!.libraries.map((name) => {
+    const downloads: (PinnedDownload | PinnedResource)[] = this.pins.profiles[gameVersion]!.libraries.map((name) => {
       const lib = this.pins.libraries[name]!
       return { path: join(gameDir, 'libraries', ...lib.path.split('/')), url: lib.url, size: lib.size, sha256: lib.sha256 }
     })
-    const mod = this.pins.customSkinLoader
-    if (plan.install) downloads.push({ path: join(modsDir, want), url: mod.url, size: mod.size, sha256: mod.sha256 })
+    if (plan.install) {
+      downloads.push({
+        path: join(modsDir, want),
+        size: mod.size,
+        sha256: mod.sha256,
+        ...(mod.url ? { url: mod.url } : { resource: mod.fileName }),
+      })
+    }
     await files.ensure(downloads, signal)
 
     // Only after every file is valid: a version JSON whose libraries are missing would start a broken game.
     await files.write(join(gameDir, 'versions', fabric.id, `${fabric.id}.json`), fabric.json)
     const configPath = join(gameDir, CSL_DIR, CSL_CONFIG)
-    await files.write(configPath, cslConfig(await files.read(configPath), this.pins))
+    await files.write(configPath, cslConfig(await files.read(configPath), mod))
     for (const name of plan.remove) await files.remove(join(modsDir, name))
     this.d.store.set(MANAGED_KEY, { ...managedAll, [gameDir]: plan.managed })
   }

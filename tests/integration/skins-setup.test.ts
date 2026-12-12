@@ -9,6 +9,7 @@ import { Version } from '@xmcl/core'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { FileSkinFiles, xmclDownloader } from '../../src/adapters/skins/fileSkinFiles'
 import { SkinService } from '../../src/core/services/SkinService'
+import { SKIN_PINS } from '../../src/shared/skins'
 import type { KeyValueStore } from '../../src/core/ports'
 import type { SkinPins } from '../../src/shared/skins'
 import { spyLogger } from '../helpers/testDeps'
@@ -132,6 +133,32 @@ describe('skin setup in a game folder', () => {
     store.set('managedMods', { [gameDir]: [old] })
     await service().prepare('test-1.0', gameDir)
     expect(readdirSync(modsDir()).sort()).toEqual([ourJar, 'mc-world-something-else.jar'])
+  })
+
+  it('switches between a bundled compatibility jar and the default jar without loading both', async () => {
+    const compat = SKIN_PINS.profiles['26.4']!.customSkinLoader!
+    const bundled = new URL('../../resources/bundled/skin-mods/', import.meta.url)
+    const compatible = new SkinService({
+      files: new FileSkinFiles(xmclDownloader({ retryBaseDelay: 5 }), bundled),
+      store,
+      logger: spyLogger(),
+      pins: {
+        ...pins,
+        profiles: {
+          ...pins.profiles,
+          '26.4': { ...pins.profiles['test-1.0']!, id: 'fabric-loader-9.9-26.4', customSkinLoader: compat },
+        },
+      },
+    })
+    const bundledJar = `mc-world-${compat.fileName}`
+    await compatible.prepare('test-1.0', gameDir)
+    requests = []
+    expect((await compatible.prepare('26.4', gameDir)).skins).toBe('on')
+    expect(requests).toEqual([])
+    expect(readdirSync(modsDir())).toEqual([bundledJar])
+    expect(sha('sha256', readFileSync(join(modsDir(), bundledJar)))).toBe(compat.sha256)
+    expect((await compatible.prepare('test-1.0', gameDir)).skins).toBe('on')
+    expect(readdirSync(modsDir())).toEqual([ourJar])
   })
 
   it('does not add a second copy when the player has their own CustomSkinLoader', async () => {

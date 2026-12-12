@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createDefaultNodeInstallRuntime, executeInstallManifest } from '@xmcl/installer'
 import type { InstallFile } from '@xmcl/installer'
-import type { PinnedDownload, SkinFiles } from '@core/ports'
+import type { PinnedDownload, PinnedResource, SkinFiles } from '@core/ports'
 
 export type Downloader = (files: readonly PinnedDownload[], signal: AbortSignal) => Promise<void>
 
@@ -28,21 +29,36 @@ async function sha256(path: string): Promise<string | null> {
 }
 
 /** Valid = right size and SHA-256. The skin files are a few MB, so they are simply hashed before every launch. */
-export async function isValid(f: PinnedDownload): Promise<boolean> {
+export async function isValid(f: PinnedDownload | PinnedResource): Promise<boolean> {
   const s = await stat(f.path).catch(() => null)
   if (!s?.isFile() || s.size !== f.size) return false
   return (await sha256(f.path)) === f.sha256
 }
 
 export class FileSkinFiles implements SkinFiles {
-  constructor(private readonly download: Downloader = xmclDownloader()) {}
+  constructor(
+    private readonly download: Downloader = xmclDownloader(),
+    private readonly resources = new URL('./skin-mods/', import.meta.url),
+  ) {}
 
-  async ensure(files: readonly PinnedDownload[], signal: AbortSignal): Promise<void> {
+  async ensure(files: readonly (PinnedDownload | PinnedResource)[], signal: AbortSignal): Promise<void> {
     const missing: PinnedDownload[] = []
-    for (const f of files) if (!(await isValid(f))) missing.push(f)
-    if (missing.length === 0) return
-    await this.download(missing, signal)
+    const resources: PinnedResource[] = []
+    for (const f of files) {
+      if (await isValid(f)) continue
+      if ('resource' in f) resources.push(f)
+      else missing.push(f)
+    }
+    if (missing.length > 0) await this.download(missing, signal)
     for (const f of missing) if (!(await isValid(f))) throw new Error(`downloaded file does not match its pinned hash: ${f.url}`)
+    for (const f of resources) {
+      const source = fileURLToPath(new URL(encodeURIComponent(f.resource), this.resources))
+      const bytes = await readFile(source, { signal })
+      if (bytes.length !== f.size || createHash('sha256').update(bytes).digest('hex') !== f.sha256) {
+        throw new Error(`bundled file does not match its pinned hash: ${f.resource}`)
+      }
+      await this.writeAtomically(f.path, bytes)
+    }
   }
 
   async list(dir: string): Promise<string[]> {
@@ -65,11 +81,19 @@ export class FileSkinFiles implements SkinFiles {
 
   async write(path: string, text: string): Promise<boolean> {
     if ((await this.read(path)) === text) return false
+    await this.writeAtomically(path, text)
+    return true
+  }
+
+  private async writeAtomically(path: string, data: string | Buffer): Promise<void> {
     await mkdir(dirname(path), { recursive: true })
     const tmp = `${path}.${process.pid}.tmp`
-    await writeFile(tmp, text, 'utf8')
-    await rename(tmp, path)
-    return true
+    try {
+      await writeFile(tmp, data)
+      await rename(tmp, path)
+    } finally {
+      await rm(tmp, { force: true })
+    }
   }
 
   async remove(path: string): Promise<void> {
