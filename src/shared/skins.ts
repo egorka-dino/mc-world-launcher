@@ -27,11 +27,20 @@ export interface PinnedFabricProfile {
   game: string[]
   /** Keys of `SkinPins.libraries`, in class path order. */
   libraries: string[]
+  /** Local compatibility build when the default release cannot run on this Minecraft version. */
+  customSkinLoader?: PinnedSkinMod
+}
+
+export interface PinnedSkinMod extends Omit<PinnedFile, 'url'> {
+  version: string
+  fileName: string
+  /** Omitted for a jar bundled with the launcher. */
+  url?: string
 }
 
 export interface SkinPins {
   fabricLoader: string
-  customSkinLoader: PinnedFile & { version: string; fileName: string }
+  customSkinLoader: PinnedSkinMod & { url: string }
   libraries: Record<string, PinnedLibrary>
   /** Minecraft version → its Fabric profile. A version without an entry runs vanilla, without skins. */
   profiles: Record<string, PinnedFabricProfile>

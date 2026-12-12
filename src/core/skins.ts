@@ -14,8 +14,8 @@ export const CSL_LOADLIST = [
   { name: 'Mojang', type: 'MojangAPI' },
 ] as const
 
-export function ownModFileName(pins: SkinPins): string {
-  return `${OWN_MOD_PREFIX}${pins.customSkinLoader.fileName}`
+export function ownModFileName(mod: { fileName: string }): string {
+  return `${OWN_MOD_PREFIX}${mod.fileName}`
 }
 
 /**
@@ -48,7 +48,7 @@ export function fabricVersionJson(gameVersion: string, pins: SkinPins): { id: st
  * CustomSkinLoader's config with our load list. The player's other settings are kept; the load list is always ours
  * (the mod rewrites the file on every start, so it is set again before every launch). An unreadable file starts fresh.
  */
-export function cslConfig(existing: string | null, pins: SkinPins): string {
+export function cslConfig(existing: string | null, mod: { version: string }): string {
   let base: Record<string, unknown> = {}
   if (existing !== null) {
     try {
@@ -60,7 +60,7 @@ export function cslConfig(existing: string | null, pins: SkinPins): string {
   }
   const config = {
     ...base,
-    version: typeof base['version'] === 'string' ? base['version'] : pins.customSkinLoader.version,
+    version: typeof base['version'] === 'string' ? base['version'] : mod.version,
     buildNumber: typeof base['buildNumber'] === 'number' ? base['buildNumber'] : 0,
     loadlist: CSL_LOADLIST,
   }

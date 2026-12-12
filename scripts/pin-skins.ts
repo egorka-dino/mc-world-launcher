@@ -5,16 +5,16 @@
  *
  *   pnpm pin:skins
  *
- * To support a new Minecraft version: add it to GAME_VERSIONS (it must be listed by the CustomSkinLoader release on
- * Modrinth and by Fabric), run the script, review the diff, then check it in game (docs/ARCHITECTURE.md §16).
+ * To support a new Minecraft version: add it to GAME_VERSIONS (it must have a Fabric profile and either be listed
+ * by the CustomSkinLoader release on Modrinth or have a bundled compatible build), then regenerate and test in game.
  */
 import { createHash } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 const FABRIC_LOADER = '0.20.1'
 const GAME_VERSIONS = [
-  '26.3', '26.2', '26.1.2', '26.1.1', '26.1',
+  '26.4', '26.3', '26.2', '26.1.2', '26.1.1', '26.1',
   '1.21.11', '1.21.10', '1.21.9', '1.21.8', '1.21.7', '1.21.6', '1.21.5', '1.21.4', '1.21.3', '1.21.2', '1.21.1', '1.21',
 ]
 const CSL_MODRINTH_VERSION = 'yyYvYfZI' // CustomSkinLoader 15.1-Universal (Fabric, Forge, NeoForge, Quilt)
@@ -28,6 +28,23 @@ async function download(url: string): Promise<Buffer> {
 }
 
 const hash = (alg: string, b: Buffer): string => createHash(alg).update(b).digest('hex')
+
+// Upstream PR #407 supports the renamed 26.4 texture classes. Remove this override once a release covers 26.4.
+const bundledFile = 'CustomSkinLoader_Universal-15.1-SNAPSHOT-132.jar'
+const bundledJar = await readFile(resolve(import.meta.dirname, '../resources/bundled/skin-mods', bundledFile))
+const bundledHash = hash('sha256', bundledJar)
+if (bundledHash !== 'e7c533b86dfe0384392beefd78f19c01be6157d110497fe1735833f38a237e4b') {
+  throw new Error('Bundled CustomSkinLoader does not match the reviewed upstream artifact')
+}
+const bundled: Record<string, unknown> = {
+  '26.4': {
+    version: '15.1-SNAPSHOT-132',
+    fileName: bundledFile,
+    size: bundledJar.length,
+    sha1: hash('sha1', bundledJar),
+    sha256: bundledHash,
+  },
+}
 
 function mavenPath(name: string): string {
   const [group, artifact, version] = name.split(':') as [string, string, string]
@@ -50,7 +67,14 @@ for (const game of GAME_VERSIONS) {
   const p = (await res.json()) as { id: string; inheritsFrom: string; mainClass: string; arguments?: { game?: string[]; jvm?: string[] }; libraries: { name: string; url: string }[] }
   if (p.inheritsFrom !== game) throw new Error(`${game}: unexpected inheritsFrom ${p.inheritsFrom}`)
   for (const l of p.libraries) await pinLib(l.name, l.url)
-  profiles[game] = { id: p.id, mainClass: p.mainClass, jvm: p.arguments?.jvm ?? [], game: p.arguments?.game ?? [], libraries: p.libraries.map((l) => l.name) }
+  profiles[game] = {
+    id: p.id,
+    mainClass: p.mainClass,
+    jvm: p.arguments?.jvm ?? [],
+    game: p.arguments?.game ?? [],
+    libraries: p.libraries.map((l) => l.name),
+    ...(Object.hasOwn(bundled, game) ? { customSkinLoader: bundled[game] } : {}),
+  }
   console.log(`${game}: ${p.id}, ${p.libraries.length} libraries`)
 }
 
@@ -60,7 +84,7 @@ const cslMeta = (await (await fetch(`https://api.modrinth.com/v2/version/${CSL_M
   loaders: string[]
   files: { url: string; filename: string; primary: boolean; hashes: { sha1: string } }[]
 }
-const missing = GAME_VERSIONS.filter((v) => !cslMeta.game_versions.includes(v))
+const missing = GAME_VERSIONS.filter((v) => !Object.hasOwn(bundled, v) && !cslMeta.game_versions.includes(v))
 if (missing.length || !cslMeta.loaders.includes('fabric')) throw new Error(`CustomSkinLoader ${cslMeta.version_number} does not list Fabric ${missing.join(', ')}`)
 const file = cslMeta.files.find((f) => f.primary) ?? cslMeta.files[0]!
 const jar = await download(file.url)
