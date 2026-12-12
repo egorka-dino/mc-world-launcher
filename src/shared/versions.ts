@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { InstallStatus } from './lifecycle'
 
 /** Versions validated on real hardware. Only these are advertised as supported (spec FR-02). */
-export const SUPPORTED_VERSIONS: readonly string[] = ['26.3', '1.21.1']
+export const SUPPORTED_VERSIONS: readonly string[] = ['26.4', '26.3', '1.21.1']
 /** Default for new installs (MC World commands need 1.21.5+). A saved choice is never changed when this moves. */
 export const DEFAULT_VERSION = '26.3'
 
@@ -10,7 +10,7 @@ export const DEFAULT_VERSION = '26.3'
  * Java major version of each verified version, for display only (Settings → Java). The real requirement still
  * comes from the version JSON (JavaService); an unknown version has no entry and shows no detected Java.
  */
-export const VERIFIED_JAVA_MAJOR: Readonly<Record<string, number>> = { '26.3': 25, '1.21.1': 21 }
+export const VERIFIED_JAVA_MAJOR: Readonly<Record<string, number>> = { '26.4': 25, '26.3': 25, '1.21.1': 21 }
 
 export const MINECRAFT_VERSION_ID = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/
 export const versionIdSchema = z.string().regex(MINECRAFT_VERSION_ID)
