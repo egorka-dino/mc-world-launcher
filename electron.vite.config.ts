@@ -1,3 +1,4 @@
+import { cp } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -25,6 +26,12 @@ const devCsp = {
 export default defineConfig(({ mode }) => ({
   main: {
     resolve: { alias },
+    plugins: [{
+      name: 'bundle-skin-mods',
+      async writeBundle({ dir }) {
+        await cp('resources/bundled/skin-mods', resolve(dir!, 'skin-mods'), { recursive: true })
+      },
+    }],
     // True only for the local update test build (`--mode e2e`); see src/main/update/feedUrl.ts.
     define: { __MCWL_E2E__: JSON.stringify(mode === 'e2e') },
     build: { rollupOptions: { output: { format: 'es' } } },

@@ -27,25 +27,25 @@ function make(opts: { fetch?: () => Promise<RawVersionManifest>; cache?: MemCach
 const offline = async (): Promise<RawVersionManifest> => { throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }) }
 
 describe('VersionService.list', () => {
-  it('excludes snapshots; default list is only the supported 26.3 and 1.21.1', async () => {
+  it('excludes snapshots; default list is only the supported 26.4, 26.3 and 1.21.1', async () => {
     const { items, source } = await make().svc.list({ includeUnverified: false })
-    expect(items.map((i) => i.id)).toEqual(['26.3', '1.21.1'])
+    expect(items.map((i) => i.id)).toEqual(['26.4', '26.3', '1.21.1'])
     expect(items[0]).toMatchObject({ supported: true, install: 'unknown' })
     expect(source).toBe('network')
   })
 
-  it('with includeUnverified lists all releases newest first; only 26.3 and 1.21.1 are supported', async () => {
+  it('with includeUnverified lists all releases newest first; only 26.4, 26.3 and 1.21.1 are supported', async () => {
     const { items } = await make().svc.list({ includeUnverified: true })
-    expect(items.map((i) => i.id)).toEqual(['26.3', '26.2', '26.1.2', '26.1.1', '26.1', '1.21.1', '1.20.4', '1.16.5'])
+    expect(items.map((i) => i.id)).toEqual(['26.4', '26.3', '26.2', '26.1.2', '26.1.1', '26.1', '1.21.1', '1.20.4', '1.16.5'])
     expect(items.some((i) => i.id.includes('pre') || i.id.includes('snapshot') || i.id.includes('rc'))).toBe(false)
-    expect(items.filter((i) => i.supported).map((i) => i.id)).toEqual(['26.3', '1.21.1'])
+    expect(items.filter((i) => i.supported).map((i) => i.id)).toEqual(['26.4', '26.3', '1.21.1'])
   })
 
   it('network failure with a cache returns the cached copy (source cache, original fetchedAt)', async () => {
     const cache = new MemCache({ fetchedAt: 42, manifest: fixture })
     const res = await make({ fetch: offline, cache }).svc.list({ includeUnverified: false })
     expect(res).toMatchObject({ source: 'cache', fetchedAt: 42 })
-    expect(res.items.map((i) => i.id)).toEqual(['26.3', '1.21.1'])
+    expect(res.items.map((i) => i.id)).toEqual(['26.4', '26.3', '1.21.1'])
   })
 
   it('network failure without a cache → MANIFEST_UNAVAILABLE', async () => {
@@ -88,7 +88,7 @@ describe('VersionService concurrency', () => {
     const [a, b, c] = await Promise.all([svc.list({ includeUnverified: false }), svc.list({ includeUnverified: true }), svc.getMeta('1.21.1')])
     expect(fetches).toBe(1)
     expect(writes).toBe(1)
-    expect(a.items).toHaveLength(2)
+    expect(a.items).toHaveLength(3)
     expect(b.items.length).toBeGreaterThan(1)
     expect(c.id).toBe('1.21.1')
   })

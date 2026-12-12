@@ -63,7 +63,7 @@ describe('fabricVersionJson', () => {
 
 describe('cslConfig', () => {
   it('a new config asks MC-World first, then Mojang', () => {
-    const c = JSON.parse(cslConfig(null, SKIN_PINS))
+    const c = JSON.parse(cslConfig(null, SKIN_PINS.customSkinLoader))
     expect(c.loadlist).toEqual([
       { name: 'MCWorld', type: 'CustomSkinAPI', root: 'https://mc-world.egorka.fun/api/skins/csl/' },
       { name: 'Mojang', type: 'MojangAPI' },
@@ -75,18 +75,18 @@ describe('cslConfig', () => {
 
   it('keeps the player\'s other settings and the mod\'s own version, replaces the load list', () => {
     const existing = JSON.stringify({ version: '15.1', buildNumber: 41, enableCape: false, cacheExpiry: 60, loadlist: [{ name: 'LittleSkin', type: 'CustomSkinAPI', root: 'https://littleskin.cn/csl/' }] })
-    const c = JSON.parse(cslConfig(existing, SKIN_PINS))
+    const c = JSON.parse(cslConfig(existing, SKIN_PINS.customSkinLoader))
     expect(c).toMatchObject({ version: '15.1', buildNumber: 41, enableCape: false, cacheExpiry: 60 })
     expect(c.loadlist).toEqual(CSL_LOADLIST)
   })
 
   it('a broken or non-object file starts fresh', () => {
-    for (const bad of ['{not json', '[]', 'null', '"x"']) expect(JSON.parse(cslConfig(bad, SKIN_PINS)).loadlist).toEqual(CSL_LOADLIST)
+    for (const bad of ['{not json', '[]', 'null', '"x"']) expect(JSON.parse(cslConfig(bad, SKIN_PINS.customSkinLoader)).loadlist).toEqual(CSL_LOADLIST)
   })
 })
 
 describe('planMods', () => {
-  const want = ownModFileName(SKIN_PINS)
+  const want = ownModFileName(SKIN_PINS.customSkinLoader)
 
   it('our file has our prefix', () => {
     expect(want).toBe(`${OWN_MOD_PREFIX}CustomSkinLoader_Universal-15.1.jar`)

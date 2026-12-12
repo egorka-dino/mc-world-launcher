@@ -177,10 +177,14 @@ export interface PinnedDownload {
   sha256: string
 }
 
+export interface PinnedResource extends Omit<PinnedDownload, 'url'> {
+  resource: string
+}
+
 /** File operations for setting up skins in a game folder. Paths are absolute. */
 export interface SkinFiles {
-  /** Download the files that are missing or do not match their hash; valid files are kept. Rejects when one stays invalid. */
-  ensure(files: readonly PinnedDownload[], signal: AbortSignal): Promise<void>
+  /** Install missing or invalid files; keep valid files and reject when one stays invalid. */
+  ensure(files: readonly (PinnedDownload | PinnedResource)[], signal: AbortSignal): Promise<void>
   /** File names in a directory; `[]` when it does not exist. */
   list(dir: string): Promise<string[]>
   /** File contents, or null when the file does not exist. */

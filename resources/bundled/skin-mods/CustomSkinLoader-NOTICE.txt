@@ -1,0 +1,9 @@
+CustomSkinLoader by xfl03 and contributors is distributed under GPL-3.0.
+The launcher installs this unmodified jar as a separate Minecraft mod for 26.4.
+
+Upstream compatibility change: https://github.com/xfl03/MCCustomSkinLoader/pull/407
+Build: https://github.com/xfl03/MCCustomSkinLoader/actions/runs/48470493710
+The accompanying CustomSkinLoader-source-497e406.tar.gz contains the corresponding
+source and license from the upstream pull request merge commit 497e4064eff878e63e68be66de0a9b0a7399f7f6.
+
+Upstream builds the jar with Java 25 and ./gradlew clean build -Pbuild_type=pull_request.
