@@ -1,20 +1,20 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Play, RotateCw, Server, Users, X } from 'lucide-react'
+import { CircleHelp, LoaderCircle, Moon, Play, RotateCw, Server, Sun, Sunrise, Sunset, Users, X } from 'lucide-react'
 import { minecraftVersionOf } from '@shared/servers'
 import type { LauncherServer, ServerJoinState, ServerListState, ServerStatus } from '@shared/servers'
 import { t } from '../i18n/t'
 import { PlayerHead } from './PlayerHead'
-import { Status } from './Status'
+import { Status, StatusIcon } from './Status'
 import { Button, IconButton } from './ui/Button'
 import { AnchoredPopover } from './ui/AnchoredPopover'
 
 const statusCopy = {
-  online: { tone: 'ok', key: 'servers.online' },
-  starting: { tone: 'busy', key: 'servers.starting' },
-  offline: { tone: 'idle', key: 'servers.offline' },
-  stopping: { tone: 'idle', key: 'servers.stopping' },
-  unknown: { tone: 'idle', key: 'servers.unknown' },
-} as const satisfies Record<ServerStatus, { tone: 'ok' | 'busy' | 'idle'; key: string }>
+  online: { tone: 'ok', key: 'servers.online', icon: Sun },
+  starting: { tone: 'busy', key: 'servers.starting', icon: Sunrise },
+  offline: { tone: 'idle', key: 'servers.offline', icon: Moon },
+  stopping: { tone: 'idle', key: 'servers.stopping', icon: Sunset },
+  unknown: { tone: 'idle', key: 'servers.unknown', icon: CircleHelp },
+} as const satisfies Record<ServerStatus, { tone: 'ok' | 'busy' | 'idle'; key: string; icon: unknown }>
 
 export interface ServersPanelProps {
   state: ServerListState | undefined
@@ -118,7 +118,7 @@ export function PlayerCount({
             <p className="px-2 pb-2">{t('servers.namesAccount')}</p>
           ) : loading ? (
             <p className="px-2 pb-2" role="status">
-              {t('servers.namesLoading')}
+              <StatusIcon icon={LoaderCircle} spin tone="busy" size={18} label={t('servers.namesLoading')} />
             </p>
           ) : names ? (
             <ul aria-label={t('servers.playerNames')}>
@@ -189,7 +189,7 @@ function ServerRow({
             </>
           ) : (
             <>
-              <Status tone={status.tone}>{t(status.key)}</Status>
+              <StatusIcon icon={status.icon} tone={status.tone} size={13} label={t(status.key)} />
               {serverVersion && <span className="truncate">{serverVersion}</span>}
             </>
           )}
@@ -289,7 +289,9 @@ export function ServersPanel({
                 </Button>
               </>
             ) : (
-              <Status tone="busy">{t('servers.loading')}</Status>
+              <span role="status">
+                <StatusIcon icon={LoaderCircle} spin tone="busy" size={20} label={t('servers.loading')} />
+              </span>
             )}
           </div>
         ) : (

@@ -32,6 +32,7 @@ Taken from MC World `origin/main` (`style.css` `:root`, `app/components/ui/ui.cs
 - Status dot: 10 × 10 px square, radius 2 px, in the tone color, followed by text (`.ui-status`).
 - Progress: 8 px bar, track `--panel-3`, fill `--accent`, radius 4 px (`.ui-progress`).
 - Icons: Lucide, 16–20 px, `aria-hidden` when next to a text label.
+- Icon over text (owner, 2026-12-13): where a familiar icon carries the meaning (open log, folder, copy diagnostics, sign out, edit, check updates, install and server status, loading), show only the icon. The former word stays as the tooltip on hover and keyboard focus and as the accessible name (`IconButton`, `StatusIcon`). Words stay for the Play button, recovery and consequence actions, form labels, content (nicknames, server names, versions) and errors. Screens: [icon pass](../design/verification/icon-pass/).
 - The MC-Launcher button on the site draws a pixel landscape (grass top, dirt bottom) with CSS gradients and a pink glow. The launcher hero reuses that grass/dirt palette so the button and the app feel like one product. The pink glow is the button's identity on the site; the app does not repeat it (spec: "limited decorative effects").
 
 ## 3. Design tokens

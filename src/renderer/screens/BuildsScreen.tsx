@@ -1,7 +1,8 @@
-import { Check, RotateCw } from 'lucide-react'
+import { Check, LoaderCircle, RotateCw } from 'lucide-react'
 import type { ErrorCode } from '@shared/errors'
 import type { InstallStatus } from '@shared/lifecycle'
 import type { VersionList } from '@shared/versions'
+import { StatusIcon } from '../components/Status'
 import { Button } from '../components/ui/Button'
 import { InstallStatusLabel, VersionIcon, versionLoader } from '../components/VersionSelect'
 import { t } from '../i18n/t'
@@ -36,7 +37,7 @@ export function BuildsScreen({
         </div>
       ) : !versions ? (
         <p className="workspace-state" role="status">
-          {t('builds.loading')}
+          <StatusIcon icon={LoaderCircle} spin tone="busy" size={22} label={t('builds.loading')} />
         </p>
       ) : versions.items.length === 0 ? (
         <p className="workspace-state">{t('builds.empty')}</p>
@@ -59,12 +60,8 @@ export function BuildsScreen({
                   <span className="min-w-0 flex-1">
                     <strong className="block truncate">{item.id}</strong>
                     <small>
-                      {versionLoader(item.id)} ·{' '}
-                      {item.supported ? (
-                        <InstallStatusLabel install={active ? install : item.install} />
-                      ) : (
-                        t('version.unverified')
-                      )}
+                      {versionLoader(item.id)}{' '}
+                      <InstallStatusLabel install={active ? install : item.install} unverified={!item.supported} />
                     </small>
                   </span>
                   {active && <Check size={18} aria-hidden />}

@@ -69,6 +69,7 @@ export function SkinModel({
   zoom,
   label,
   describedBy,
+  hint,
   onYaw,
 }: {
   skin: PreviewTexture
@@ -78,6 +79,8 @@ export function SkinModel({
   zoom: number
   label: string
   describedBy?: string
+  /** How to turn the model, shown as the hover tooltip. */
+  hint?: string
   onYaw(next: number): void
 }) {
   const drag = useRef<{ x: number; yaw: number; pointer: number }>(undefined)
@@ -110,6 +113,7 @@ export function SkinModel({
       tabIndex={0}
       aria-label={label}
       aria-describedby={describedBy}
+      title={hint}
       onPointerDown={pointerDown}
       onPointerMove={pointerMove}
       onPointerUp={pointerUp}

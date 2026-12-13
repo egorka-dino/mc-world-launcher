@@ -2,9 +2,9 @@ import { useId, useRef, useState } from 'react'
 import type { InstallStatus } from '@shared/lifecycle'
 import type { VersionItem } from '@shared/versions'
 import { skinsSupported } from '@shared/skins'
-import { Check, ChevronUp, Layers, LoaderCircle, X } from 'lucide-react'
+import { Check, ChevronUp, CircleAlert, CircleArrowDown, CircleCheck, CircleHelp, Layers, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { t } from '../i18n/t'
-import { Status } from './Status'
+import { StatusIcon } from './Status'
 import { Button, IconButton } from './ui/Button'
 import { AnchoredPopover } from './ui/AnchoredPopover'
 
@@ -16,9 +16,15 @@ export const installLabels = {
 } as const
 
 const installTones = { installed: 'ok', missing: 'idle', partial: 'warn', unknown: 'idle' } as const
+const installIcons = { installed: CircleCheck, missing: CircleArrowDown, partial: CircleAlert, unknown: CircleHelp } as const
 
-export function InstallStatusLabel({ install }: { install: InstallStatus }) {
-  return <Status tone={installTones[install]}>{t(installLabels[install])}</Status>
+/** Install state (or "not verified") of a version as an icon; the words are its tooltip and accessible text. */
+export function InstallStatusLabel({ install, unverified = false }: { install: InstallStatus; unverified?: boolean }) {
+  return unverified ? (
+    <StatusIcon icon={TriangleAlert} tone="warn" size={13} label={t('version.unverified')} />
+  ) : (
+    <StatusIcon icon={installIcons[install]} tone={installTones[install]} size={13} label={t(installLabels[install])} />
+  )
 }
 
 export function versionLoader(id: string) {
@@ -91,7 +97,13 @@ export function VersionSelect({
           <strong>{label}</strong>
           <small className={error ? 'version-error' : unverified && !checking ? 'version-unverified' : undefined}>
             {checking && !error && <LoaderCircle size={12} className="animate-spin" aria-hidden />}
-            {meta}
+            {error || checking || !available ? (
+              meta
+            ) : (
+              <>
+                {versionLoader(selected)} <InstallStatusLabel install={install} unverified={unverified} />
+              </>
+            )}
           </small>
         </span>
         <ChevronUp size={16} aria-hidden />
@@ -123,12 +135,8 @@ export function VersionSelect({
                     <span className="bottom-label flex-1">
                       <strong>{item.id}</strong>
                       <small>
-                        {versionLoader(item.id)} ·{' '}
-                        {t(
-                          item.supported
-                            ? installLabels[active ? install : item.install]
-                            : 'version.unverified',
-                        )}
+                        {versionLoader(item.id)}{' '}
+                        <InstallStatusLabel install={active ? install : item.install} unverified={!item.supported} />
                       </small>
                     </span>
                     {active && <Check size={16} aria-hidden />}
