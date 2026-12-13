@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
-import { CircleAlert, X } from 'lucide-react'
+import { CircleAlert, ClipboardCopy, SquareTerminal, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { invoke } from '../bridge'
 import { errorCopy, t } from '../i18n/t'
@@ -53,20 +53,21 @@ export function ErrorBanner({
             {action}
           </Button>
         )}
-        <Button className="px-3 text-sm" onClick={onDetails}>
-          {t('error.details')}
-        </Button>
-        <Button
-          className="px-3 text-sm"
+        <IconButton label={t('error.details')} tooltip="top" onClick={onDetails}>
+          <SquareTerminal size={18} strokeWidth={1.8} aria-hidden />
+        </IconButton>
+        <IconButton
+          label={t('diag.copy')}
+          tooltip="top"
           onClick={async () => {
             const result = await copyDiagnostics(bridge)
             setCopyFailed(!result?.ok)
           }}
         >
-          {t('diag.copy')}
-        </Button>
+          <ClipboardCopy size={18} strokeWidth={1.8} aria-hidden />
+        </IconButton>
         {onDismiss && (
-          <IconButton label={t('common.close')} onClick={onDismiss}>
+          <IconButton label={t('common.close')} tooltip="top" onClick={onDismiss}>
             <X size={18} aria-hidden />
           </IconButton>
         )}

@@ -11,6 +11,7 @@ import defaultSkinUrl from '../assets/default-skin.png'
 import { invoke } from '../bridge'
 import { McWorldSignInDialog } from '../components/McWorldSignInDialog'
 import { HeadImage } from '../components/PlayerHead'
+import { StatusIcon } from '../components/Status'
 import { Button, IconButton } from '../components/ui/Button'
 import { BACK_YAW, CapeThumb, FRONT_YAW, MAX_ZOOM, MIN_ZOOM, SkinModel, SkinThumb } from '../components/wardrobe/SkinModel'
 import type { PreviewTexture } from '../components/wardrobe/SkinModel'
@@ -193,6 +194,7 @@ function WardrobeView({
               zoom={zoom}
               label={modelLabel}
               describedBy={hintId}
+              hint={t('wardrobe.modelHint')}
               onYaw={setYaw}
             />
           ) : (
@@ -247,7 +249,7 @@ function WardrobeView({
               )}
             </div>
           )}
-          <p id={hintId} className={pendingKinds.length > 0 || notice ? 'sr-only' : 'wardrobe-hint'}>{t('wardrobe.modelHint')}</p>
+          <p id={hintId} className="sr-only">{t('wardrobe.modelHint')}</p>
           {!skinsSupported(selected) && <p className="wardrobe-hint">{t('skins.unsupported')}</p>}
         </section>
 
@@ -342,8 +344,7 @@ function CollectionView({
   if (collection.status === 'loading') {
     return (
       <p className="workspace-state" role="status">
-        <LoaderCircle className="animate-spin" size={22} aria-hidden />
-        {t('wardrobe.loading')}
+        <StatusIcon icon={LoaderCircle} spin tone="busy" size={22} label={t('wardrobe.loading')} />
       </p>
     )
   }

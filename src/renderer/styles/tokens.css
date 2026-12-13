@@ -1001,3 +1001,9 @@ button.workspace-option:hover:enabled {
     font-size: 9px;
   }
 }
+.status-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  vertical-align: -2px;
+}

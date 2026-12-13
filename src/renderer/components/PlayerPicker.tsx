@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { Check, ChevronUp, Pencil, X } from 'lucide-react'
+import { Check, ChevronUp, LogOut, Pencil, X } from 'lucide-react'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { SessionSummary, WorldAccount } from '@shared/session'
 import logo from '../assets/logo.png'
@@ -190,13 +190,16 @@ export function PlayerPicker({
                   </Button>
                 </>
               )}
-              <Button
-                variant="ghost"
-                disabled={Boolean(busy) || disabled}
-                onClick={() => void run(() => bridge.session.signOut(active.id), 'change', false)}
-              >
-                {t('accounts.signOut')}
-              </Button>
+              <div className="flex justify-end">
+                <IconButton
+                  label={t('accounts.signOut')}
+                  tooltip="top"
+                  disabled={Boolean(busy) || disabled}
+                  onClick={() => void run(() => bridge.session.signOut(active.id), 'change', false)}
+                >
+                  <LogOut size={17} strokeWidth={1.8} aria-hidden />
+                </IconButton>
+              </div>
             </div>
           )}
           {busy !== 'login' && !hasMcWorldSession(session) && (

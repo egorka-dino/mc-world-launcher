@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CircleCheck, ClipboardCopy, Folder, LoaderCircle, Pencil, RotateCw, SquareTerminal } from 'lucide-react'
 import { publicError } from '@shared/errors'
 import type { ErrorCode, PublicError } from '@shared/errors'
 import type { AppInfo, IpcResult, LauncherBridge } from '@shared/ipc'
@@ -13,7 +14,8 @@ import { GameDirectorySetting } from '../components/settings/GameDirectorySettin
 import { JavaSetting } from '../components/settings/JavaSetting'
 import { MemorySetting } from '../components/settings/MemorySetting'
 import { SettingError } from '../components/settings/SettingError'
-import { Button } from '../components/ui/Button'
+import { StatusIcon } from '../components/Status'
+import { Button, IconButton } from '../components/ui/Button'
 import { t } from '../i18n/t'
 
 interface SettingsScreenProps {
@@ -186,18 +188,24 @@ export default function SettingsScreen({
       </section>
       <section className="workspace-panel">
         <h2 className="mb-2 text-lg font-semibold">{t('settings.diagnostics')}</h2>
-        <div className="flex flex-wrap gap-2">
-          {onOpenLogs && <Button onClick={onOpenLogs}>{t('logs.title')}</Button>}
-          <Button
+        <div className="flex flex-wrap items-center gap-1">
+          {onOpenLogs && (
+            <IconButton label={t('logs.title')} onClick={onOpenLogs}>
+              <SquareTerminal size={18} strokeWidth={1.8} aria-hidden />
+            </IconButton>
+          )}
+          <IconButton
+            label={t('settings.openLogs')}
             onClick={async () => {
               setDiagnosticsIssue(undefined)
               const result = await invoke(bridge.shell.openLogsDir)
               if (!result.ok) setDiagnosticsIssue(result.error)
             }}
           >
-            {t('settings.openLogs')}
-          </Button>
-          <Button
+            <Folder size={18} strokeWidth={1.8} aria-hidden />
+          </IconButton>
+          <IconButton
+            label={t('diag.copy')}
             onClick={async () => {
               setDiagnosticsIssue(undefined)
               const result = await copyDiagnostics(bridge)
@@ -205,8 +213,8 @@ export default function SettingsScreen({
               if (result && !result.ok) setDiagnosticsIssue(result.error)
             }}
           >
-            {t('diag.copy')}
-          </Button>
+            <ClipboardCopy size={18} strokeWidth={1.8} aria-hidden />
+          </IconButton>
           <SettingError error={diagnosticsIssue} />
           {copyFailed && (
             <p role="alert" className="text-sm text-danger-text">
@@ -220,9 +228,9 @@ export default function SettingsScreen({
         <dd className="flex flex-wrap items-center gap-3">
           <span>{session?.nickname ?? t('common.empty')}</span>
           {!session?.activeAccountId && (
-            <Button variant="ghost" aria-label={t('error.editNickname')} onClick={onEditNickname}>
-              {t('settings.change')}
-            </Button>
+            <IconButton label={t('error.editNickname')} onClick={onEditNickname}>
+              <Pencil size={17} strokeWidth={1.8} aria-hidden />
+            </IconButton>
           )}
         </dd>
         <dt className="font-semibold">{t('settings.launcher')}</dt>
@@ -231,7 +239,13 @@ export default function SettingsScreen({
             {t('app.title')} {appInfo.version}
           </span>
           <span role="status" className={update?.kind === 'error' ? 'text-danger-text' : undefined}>
-            {updateStatus(update)}
+            {update?.kind === 'checking' ? (
+              <StatusIcon icon={LoaderCircle} spin tone="busy" size={16} label={updateStatus(update)} />
+            ) : update?.kind === 'idle' || update?.kind === undefined ? (
+              <StatusIcon icon={CircleCheck} tone="ok" size={16} label={updateStatus(update)} />
+            ) : (
+              updateStatus(update)
+            )}
           </span>
           {update?.kind === 'ready' ? (
             <Button
@@ -246,13 +260,13 @@ export default function SettingsScreen({
               {t('update.download')}
             </Button>
           ) : (
-            <Button
-              variant="ghost"
+            <IconButton
+              label={t('update.check')}
               disabled={update?.kind === 'checking' || update?.kind === 'downloading'}
               onClick={() => void invoke(bridge.update.check)}
             >
-              {t('update.check')}
-            </Button>
+              <RotateCw size={17} strokeWidth={1.8} aria-hidden />
+            </IconButton>
           )}
           {update?.kind === 'ready' && !update.canApplyNow && (
             <span className="basis-full text-[13px]">{t('update.busy')}</span>

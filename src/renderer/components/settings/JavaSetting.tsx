@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react'
+import { FolderOpen } from 'lucide-react'
 import type { PublicError } from '@shared/errors'
 import type { AppInfo, IpcResult, LauncherBridge } from '@shared/ipc'
 import type { JavaProbe } from '@shared/java'
@@ -8,7 +9,7 @@ import { toast } from 'sonner'
 import { invoke } from '../../bridge'
 import { t } from '../../i18n/t'
 import { Status } from '../Status'
-import { Button } from '../ui/Button'
+import { IconButton } from '../ui/Button'
 import { Input } from '../ui/Input'
 import { SettingError } from './SettingError'
 
@@ -129,9 +130,9 @@ export function JavaSetting({
             readOnly
             disabled={disabled || pending}
           />
-          <Button className="shrink-0" disabled={disabled || pending} onClick={() => void pick()}>
-            {t('settings.choose')}
-          </Button>
+          <IconButton label={t('settings.choose')} disabled={disabled || pending} onClick={() => void pick()}>
+            <FolderOpen size={18} aria-hidden />
+          </IconButton>
         </div>
       )}
       <div id={`${id}-summary`} className="text-[13px] text-text-soft">

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { ArrowDown, Copy, Download, Pin, X } from 'lucide-react'
+import { ArrowDown, ClipboardCopy, Copy, Download, Folder, LoaderCircle, Pin, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { PublicError } from '@shared/errors'
 import { MAX_LOG_LINES } from '@shared/ipc'
@@ -8,6 +8,7 @@ import type { LauncherBridge } from '@shared/ipc'
 import { invoke } from '../bridge'
 import { errorCopy, t } from '../i18n/t'
 import { copyDiagnostics } from '../components/ErrorBanner'
+import { StatusIcon } from '../components/Status'
 import { Button, IconButton } from '../components/ui/Button'
 
 export type LogSource = 'game' | 'launcher'
@@ -183,8 +184,8 @@ function LogPanel({
           }}
         >
           {loading && (
-            <p role="status" className="font-sans text-text-soft">
-              {t('logs.load')}
+            <p role="status" className="font-sans">
+              <StatusIcon icon={LoaderCircle} spin tone="busy" size={20} label={t('logs.load')} />
             </p>
           )}
           {error && (
@@ -224,9 +225,9 @@ function LogPanel({
           )}
         </div>
         {paused && (
-          <Button className="log-bottom" onClick={resume}>
-            {t('logs.toBottom')} <ArrowDown size={16} aria-hidden />
-          </Button>
+          <IconButton label={t('logs.toBottom')} tooltip="top" variant="default" wrapperClassName="log-bottom" onClick={resume}>
+            <ArrowDown size={17} aria-hidden />
+          </IconButton>
         )}
       </div>
     </div>
@@ -271,8 +272,30 @@ export function LogScreen({
 
   return (
     <section className="workspace-page log-page" aria-labelledby={`${id}-title`}>
-      <div className="flex shrink-0 items-center justify-between">
-        <h1 id={`${id}-title`}>{t('logs.title')}</h1>
+      <div className="flex shrink-0 items-center gap-1">
+        <h1 id={`${id}-title`} className="mr-auto">{t('logs.title')}</h1>
+        <IconButton
+          label={t('diag.copy')}
+          onClick={async () => {
+            setIssue(undefined)
+            const result = await copyDiagnostics(bridge)
+            setCopyFailed(result === null)
+            if (result && !result.ok) setIssue(result.error)
+          }}
+        >
+          <ClipboardCopy size={18} strokeWidth={1.8} aria-hidden />
+        </IconButton>
+        <IconButton
+          label={t('settings.openLogs')}
+          onClick={async () => {
+            setIssue(undefined)
+            setCopyFailed(false)
+            const result = await invoke(bridge.shell.openLogsDir)
+            if (!result.ok) setIssue(result.error)
+          }}
+        >
+          <Folder size={18} strokeWidth={1.8} aria-hidden />
+        </IconButton>
         <IconButton label={t('common.close')} onClick={onDismiss}>
           <X size={20} aria-hidden />
         </IconButton>
@@ -330,40 +353,20 @@ export function LogScreen({
           </>
         }
       />
-      <footer className="shrink-0">
-        <div className="flex flex-wrap gap-2">
-          <Button
-            onClick={async () => {
-              setIssue(undefined)
-              const result = await copyDiagnostics(bridge)
-              setCopyFailed(result === null)
-              if (result && !result.ok) setIssue(result.error)
-            }}
-          >
-            {t('diag.copy')}
-          </Button>
-          <Button
-            onClick={async () => {
-              setIssue(undefined)
-              setCopyFailed(false)
-              const result = await invoke(bridge.shell.openLogsDir)
-              if (!result.ok) setIssue(result.error)
-            }}
-          >
-            {t('settings.openLogs')}
-          </Button>
-        </div>
-        {copyFailed && (
-          <p role="alert" className="mt-2 text-sm text-danger-text">
-            {t('diag.failed')}
-          </p>
-        )}
-        {issue && (
-          <p role="alert" className="mt-2 text-sm text-danger-text">
-            {errorCopy(issue).title}. {errorCopy(issue).hint}
-          </p>
-        )}
-      </footer>
+      {(copyFailed || issue) && (
+        <footer className="shrink-0">
+          {copyFailed && (
+            <p role="alert" className="text-sm text-danger-text">
+              {t('diag.failed')}
+            </p>
+          )}
+          {issue && (
+            <p role="alert" className="text-sm text-danger-text">
+              {errorCopy(issue).title}. {errorCopy(issue).hint}
+            </p>
+          )}
+        </footer>
+      )}
     </section>
   )
 }
