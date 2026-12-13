@@ -50,6 +50,42 @@ function updateStatus(update: UpdateState | undefined): string {
   }
 }
 
+function SettingsSwitch({ label, title, checked, disabled, onChange }: {
+  label: string
+  title?: string
+  checked: boolean
+  disabled: boolean
+  onChange(checked: boolean): Promise<void>
+}) {
+  const [saving, setSaving] = useState(false)
+  return (
+    <label className="flex min-h-11 items-center gap-3" title={title}>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        disabled={disabled || saving}
+        className="peer sr-only"
+        onChange={async (event) => {
+          setSaving(true)
+          try {
+            await onChange(event.target.checked)
+          } finally {
+            setSaving(false)
+          }
+        }}
+      />
+      <span
+        aria-hidden
+        className="relative h-6 w-10 shrink-0 rounded-full bg-panel-3 outline-offset-2 transition-colors peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-accent-3 peer-checked:[&>i]:translate-x-4 peer-disabled:opacity-50"
+      >
+        <i className="absolute top-1 left-1 size-4 rounded-full bg-text transition-transform" />
+      </span>
+      {label}
+    </label>
+  )
+}
+
 export default function SettingsScreen({
   bridge,
   settings,
@@ -69,7 +105,6 @@ export default function SettingsScreen({
   const [settingsIssue, setSettingsIssue] = useState<PublicError>()
   const [diagnosticsIssue, setDiagnosticsIssue] = useState<PublicError>()
   const [copyFailed, setCopyFailed] = useState(false)
-  const [savingFilter, setSavingFilter] = useState(false)
 
   useEffect(() => {
     function back(event: KeyboardEvent) {
@@ -133,30 +168,19 @@ export default function SettingsScreen({
           onSave={(gameDir) => updateSettings({ gameDir })}
         />
         <section className="settings-field">
-          <label className="flex min-h-11 items-center gap-3" title={t('settings.unverifiedHint')}>
-            <input
-              type="checkbox"
-              role="switch"
-              checked={settings.showUnverified}
-              disabled={savingFilter}
-              className="peer sr-only"
-              onChange={async (event) => {
-                setSavingFilter(true)
-                try {
-                  await saveSetting({ showUnverified: event.target.checked })
-                } finally {
-                  setSavingFilter(false)
-                }
-              }}
-            />
-            <span
-              aria-hidden
-              className="relative h-6 w-10 shrink-0 rounded-full bg-panel-3 outline-offset-2 transition-colors peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-accent-3 peer-checked:[&>i]:translate-x-4"
-            >
-              <i className="absolute top-1 left-1 size-4 rounded-full bg-text transition-transform" />
-            </span>
-            {t('settings.unverified')}
-          </label>
+          <SettingsSwitch
+            label={t('settings.workshopPack')}
+            checked={settings.workshopPack}
+            disabled={locked}
+            onChange={async (workshopPack) => { await saveSetting({ workshopPack }) }}
+          />
+          <SettingsSwitch
+            label={t('settings.unverified')}
+            title={t('settings.unverifiedHint')}
+            checked={settings.showUnverified}
+            disabled={false}
+            onChange={async (showUnverified) => { await saveSetting({ showUnverified }) }}
+          />
           <SettingError error={settingsIssue} />
         </section>
       </section>

@@ -13,6 +13,7 @@ import { XmclJavaRuntime, managedJavaPath } from '@adapters/xmcl/javaRuntime'
 import { XmclGameLauncher } from '@adapters/xmcl/launcher'
 import { FileRunningGameRegistry, adoptGameProcess, inspectProcess } from '@adapters/xmcl/runningGame'
 import { FileServersDat } from '@adapters/minecraft/serversDat'
+import { WorkshopPack } from '@adapters/minecraft/workshopPack'
 import { FileServerListCache, HttpServerListSource } from '@adapters/servers/serverList'
 import { HttpServerWakeSource } from '@adapters/servers/serverWake'
 import { FileManifestCache, HttpVersionManifestSource, createJavaRequirementFetcher } from '@adapters/xmcl/versionManifest'
@@ -190,6 +191,7 @@ export function createContainer(input: ContainerInput): Container {
   })
 
   const skins = new SkinService({ files: new FileSkinFiles(), store: input.store, logger })
+  const workshopPack = new WorkshopPack(logger, input.siteOrigin)
 
   const controller = new GameControllerImpl({
     settings,
@@ -211,6 +213,12 @@ export function createContainer(input: ContainerInput): Container {
     },
     // The game folder is re-checked (guardedSettings) before Fabric and the skin mod are written into it.
     skins: { prepare: (versionId) => skins.prepare(versionId, guardedSettings.get().gameDir) },
+    workshopPack: {
+      prepare: (versionId) => {
+        const { gameDir, workshopPack: enabled } = guardedSettings.get()
+        return workshopPack.prepare(gameDir, versionId, enabled)
+      },
+    },
   })
   return {
     paths,

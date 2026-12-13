@@ -69,6 +69,7 @@ const baseSettingsShape = {
   memoryMb: z.int().min(MEMORY_MIN_MB).max(MEMORY_ABSOLUTE_MAX_MB),
   java: javaPreferenceSchema,
   gameDir: absolutePathSchema,
+  workshopPack: z.boolean().default(false),
   showUnverified: z.boolean(),
   window: windowPrefsSchema,
 }
@@ -96,6 +97,7 @@ export const settingsPatchSchema = z
     memoryMb: baseSettingsShape.memoryMb,
     java: javaPreferenceSchema,
     gameDir: absolutePathSchema,
+    workshopPack: z.boolean(),
     showUnverified: z.boolean(),
     window: windowPrefsSchema.partial(),
   })
@@ -120,6 +122,7 @@ export function defaultSettings({ totalMemoryMb, gameDir }: SettingsDefaultsInpu
     memoryMb: settingsLimits(totalMemoryMb).recommendedMb,
     java: { mode: 'auto' },
     gameDir,
+    workshopPack: false,
     showUnverified: false,
     window: { ...DEFAULT_WINDOW },
   }

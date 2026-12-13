@@ -156,6 +156,7 @@ export const ru = {
   'settings.javaOk': 'Java {major} · {arch} подходит',
   'settings.choose': 'Выбрать…',
   'settings.gameDir': 'Папка игры',
+  'settings.workshopPack': 'Ресурспак Мастерской',
   'settings.gameDirHint': 'Миры и скриншоты хранятся здесь. Лаунчер их не удаляет.',
   'settings.change': 'Изменить…',
   'settings.openFolder': 'Открыть папку',

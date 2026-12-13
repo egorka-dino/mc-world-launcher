@@ -76,7 +76,8 @@ it('locks settings that affect the game while running and supports Esc to go bac
     true,
   )
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Папка игры' }).disabled).toBe(true)
-  expect(screen.getByRole<HTMLInputElement>('switch').disabled).toBe(false)
+  expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Показывать непроверенные версии' }).disabled).toBe(false)
+  expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Ресурспак Мастерской' }).disabled).toBe(true)
   await user.keyboard('{Escape}')
   expect(onBack).toHaveBeenCalledOnce()
 })
@@ -112,9 +113,9 @@ it('Java display follows the selected version: 26.3 shows Java 25 and never Java
   expect(screen.queryByText(/21\.0\.1/)).toBeNull()
 })
 
-it('anchors the visually hidden switch input within the settings page', () => {
+it('anchors the visually hidden switch inputs within the settings page', () => {
   show(16384)
-  expect(screen.getByRole('switch').closest('.settings-page')).toBeTruthy()
+  for (const toggle of screen.getAllByRole('switch')) expect(toggle.closest('.settings-page')).toBeTruthy()
 })
 
 it('keeps helper captions out of the page and offers them as tooltips; only the memory warning stays inline', () => {
