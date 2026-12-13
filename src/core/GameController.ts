@@ -3,7 +3,7 @@ import type { ErrorCode, ErrorParams, PublicError } from '@shared/errors'
 import type { Unsubscribe } from '@shared/ipc'
 import { INITIAL_GAME_STATE } from '@shared/lifecycle'
 import type { GameEvent, GameState, InstallProgress, InstallStatus, RetryAction } from '@shared/lifecycle'
-import { DEFAULT_MINECRAFT_PORT } from '@shared/servers'
+import { DEFAULT_MINECRAFT_PORT, minecraftVersionOf } from '@shared/servers'
 import type { JoinTarget, LauncherServer } from '@shared/servers'
 import { SEED_WORLD_VERSION, seedWorldSchema } from '@shared/seedWorld'
 import type { SeedWorld } from '@shared/seedWorld'
@@ -49,6 +49,8 @@ export interface GameControllerDeps {
   /** MC-World skins (ARCHITECTURE §16): Fabric + skin mod for the version; returns the version id to start. Setup failures fall back to vanilla (they do not reject). */
   skins?: { prepare(versionId: string): Promise<{ versionId: string }> } | undefined
   workshopPack?: { prepare(versionId: string): Promise<void> } | undefined
+  /** Whether a version can be started or installed (a release in the manifest, or already installed). Server play uses it. */
+  versionAvailable?: ((id: string) => Promise<boolean>) | undefined
 }
 
 export interface ServerJoin {
@@ -75,6 +77,11 @@ export class GameControllerImpl implements GameController {
   private join: JoinTarget | undefined
   private seedWorld: SeedWorld | undefined
   private wake: AbortController | undefined
+  /**
+   * A server's version that the current play request starts instead of the selected one. The selected version is never
+   * changed for it; kept for "Повторить" after an error, dropped by any other request and when the game ends.
+   */
+  private playVersion: string | undefined
 
   constructor(private readonly d: GameControllerDeps) {
     this.fakeError = d.fakeError
@@ -123,6 +130,7 @@ export class GameControllerImpl implements GameController {
     if (!seedWorldSchema.safeParse(world).success || world.version !== SEED_WORLD_VERSION) throw new LauncherError('INVALID_INPUT')
     if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
     this.join = undefined
+    this.playVersion = undefined
     this.seedWorld = world
     this.accept('PLAY_WORLD')
   }
@@ -133,10 +141,12 @@ export class GameControllerImpl implements GameController {
     if (!server) throw new LauncherError('INVALID_INPUT', { details: `unknown server ${serverId}` })
     if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
     const target = { host: server.address, port: server.port ?? DEFAULT_MINECRAFT_PORT }
+    // Looked up while the server wakes; no lookup at all when the server already runs the selected version.
+    const version = this.serverVersion(server)
     const session = this.d.session.get()
     const needsLogin = session.accounts?.some((account) => account.id === session.activeAccountId && account.needsLogin && !account.offlineFallback)
     if (!servers?.prepareJoin || session.nickname === null || needsLogin || this.fakeError) {
-      this.play(target)
+      this.play(target, await version)
       return
     }
     const wake = new AbortController()
@@ -144,19 +154,30 @@ export class GameControllerImpl implements GameController {
     let result: ServerWakeResult
     try {
       result = await servers.prepareJoin(server, wake.signal)
+      await version
     } finally {
       this.wake = undefined
     }
-    if (!wake.signal.aborted && (result === 'online' || result === 'fallback')) this.play(target)
+    if (!wake.signal.aborted && (result === 'online' || result === 'fallback')) this.play(target, await version)
+  }
+
+  /** The server's Minecraft version when it differs from the selected one and can be installed; otherwise none (selected). */
+  private async serverVersion(server: LauncherServer): Promise<string | undefined> {
+    const version = minecraftVersionOf(server.version)
+    if (!version || version === this.d.settings.get().selectedVersion || !this.d.versionAvailable) return undefined
+    const available = await this.d.versionAvailable(version).catch(() => false)
+    if (!available) this.d.logger.warn('server version is not available; starting the selected version', { server: server.id, version })
+    return available ? version : undefined
   }
 
   cancelWake(): void {
     this.wake?.abort()
   }
 
-  private play(target: JoinTarget | undefined): void {
+  private play(target: JoinTarget | undefined, version?: string): void {
     if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
     this.join = target
+    this.playVersion = version
     if (this.fakeError) {
       const code = this.fakeError
       this.fakeError = undefined
@@ -175,7 +196,7 @@ export class GameControllerImpl implements GameController {
   }
 
   async install(): Promise<void> {
-    this.accept('INSTALL')
+    this.accept('INSTALL', true)
   }
 
   cancel(): void {
@@ -193,7 +214,7 @@ export class GameControllerImpl implements GameController {
   }
 
   async refresh(): Promise<void> {
-    this.accept('CHECK')
+    this.accept('CHECK', true)
   }
 
   // --- internals -------------------------------------------------------------------------------------------------
@@ -209,13 +230,15 @@ export class GameControllerImpl implements GameController {
   }
 
   /** Feed a user request to the reducer; a rejection (busy) throws ALREADY_RUNNING, the state stays as it is. */
-  private accept(type: 'PLAY' | 'PLAY_WORLD' | 'INSTALL' | 'RETRY' | 'CHECK'): void {
+  private accept(type: 'PLAY' | 'PLAY_WORLD' | 'INSTALL' | 'RETRY' | 'CHECK', selected = false): void {
     if (this.wake) {
       if (type === 'CHECK') return
       throw new LauncherError('ALREADY_RUNNING')
     }
     const t = reduce(this.current, { type })
     if (t.effect?.type === 'REJECTED') throw new LauncherError(t.effect.code)
+    // A check or install of its own is about the selected version again.
+    if (selected && t.state !== this.current) this.playVersion = undefined
     this.commit(t.state)
     this.kick()
   }
@@ -229,7 +252,11 @@ export class GameControllerImpl implements GameController {
 
   private commit(next: GameState): void {
     if (next === this.current) return
-    const state = this.seedWorld ? { ...next, seedWorld: true as const } : next
+    const state = this.seedWorld
+      ? { ...next, seedWorld: true as const }
+      : this.playVersion
+        ? { ...next, serverVersion: this.playVersion }
+        : next
     this.current = state
     for (const cb of [...this.listeners]) cb(state)
   }
@@ -282,7 +309,7 @@ export class GameControllerImpl implements GameController {
       const world = this.seedWorld
       const before = JSON.stringify(this.watchKey())
       try {
-        const id = world?.version ?? this.d.settings.get().selectedVersion
+        const id = this.versionId()
         let status: InstallStatus = await this.d.installation.status(id)
         if (state !== this.current) return // an explicit world launch replaced a normal background check
         if (status === 'installed') {
@@ -304,7 +331,7 @@ export class GameControllerImpl implements GameController {
   }
 
   private async doInstall(thenPlay: boolean): Promise<void> {
-    const id = this.seedWorld?.version ?? this.d.settings.get().selectedVersion
+    const id = this.versionId()
     const ac = (this.abort = new AbortController())
     const onProgress = (progress: InstallProgress): void => this.dispatch({ type: 'PROGRESS', progress })
     try {
@@ -322,14 +349,21 @@ export class GameControllerImpl implements GameController {
     }
   }
 
+  /** The version the current work is about: a seed world's, a server's, or the selected one. */
+  private versionId(): string {
+    return this.seedWorld?.version ?? this.playVersion ?? this.d.settings.get().selectedVersion
+  }
+
   private cancelInstall(): void {
     this.seedWorld = undefined
+    this.playVersion = undefined
     this.dispatch({ type: 'CANCEL' })
   }
 
   private async doLaunch(): Promise<void> {
     const world = this.seedWorld
-    const id = world?.version ?? this.d.settings.get().selectedVersion
+    const id = this.versionId()
+    const own = this.playVersion
     try {
       // The state may be minutes old (files moved or deleted since the last check): verify right before starting.
       if ((await this.d.installation.status(id)) !== 'installed') throw new LauncherError('INSTALL_INCOMPLETE')
@@ -350,7 +384,9 @@ export class GameControllerImpl implements GameController {
         this.d.logger.info('game process ended', { code, signal })
         this.dispatch(world ? { type: 'EXITED', code, retryable: false } : { type: 'EXITED', code })
         this.seedWorld = undefined
-        if (world && this.current.kind === 'idle') void this.refresh()
+        // A server's own version ran: back to the selected version's real install status.
+        if (own && this.playVersion === own && this.current.kind === 'idle') this.playVersion = undefined
+        if ((world || own) && this.current.kind === 'idle') void this.refresh()
       })
     } catch (e) {
       this.fail(e, 'play')

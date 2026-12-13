@@ -34,8 +34,11 @@ type GamePhase =
   | { kind: 'stopping' }
   | { kind: 'error'; error: PublicError; retry: RetryAction | null }
 
-/** Seed launches use their requested version without updating the selected version's install status. */
-export type GameState = GamePhase & { seedWorld?: true }
+/**
+ * Seed launches and server plays on the server's own version (`serverVersion`) use that version without updating the
+ * selected version's install status.
+ */
+export type GameState = GamePhase & { seedWorld?: true; serverVersion?: string }
 
 export type GameStateKind = GameState['kind']
 

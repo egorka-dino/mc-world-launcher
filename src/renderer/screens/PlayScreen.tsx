@@ -38,6 +38,8 @@ interface PlayScreenProps {
   gameError: ErrorCode | undefined
   lastInstall: InstallStatus
   versions: VersionList | undefined
+  /** Every release the launcher can install (servers start their own version). */
+  releases?: VersionList | undefined
   versionsError: ErrorCode | undefined
   updateSettings(patch: SettingsPatch): Promise<IpcResult<Settings>>
   refreshVersions(): void
@@ -81,6 +83,7 @@ export default function PlayScreen({
   gameError,
   lastInstall,
   versions,
+  releases,
   versionsError,
   updateSettings,
   refreshVersions,
@@ -270,11 +273,10 @@ export default function PlayScreen({
             namesEnabled={Boolean(namesAccountId)}
             onRefreshNames={playerNames.refresh}
             gameVersion={selected}
-            versions={versions?.items.map((item) => item.id) ?? []}
+            versions={releases?.items.map((item) => item.id)}
             disabled={accountBlocked || launchLocked}
             onRefresh={() => refreshServers?.()}
             onPlay={(server) => void playServer(server)}
-            onVersion={changeVersion}
             onCancelWake={() => void perform(bridge.servers.cancelWake, false)}
           />
         )}
