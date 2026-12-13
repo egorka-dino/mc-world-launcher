@@ -341,7 +341,7 @@ describe('GameController', () => {
 
 describe('GameController: MC-World servers', () => {
   const server = { id: 'survival', name: 'MC', address: 'play.mc-world.example', port: null, version: '26.3', status: 'online' as const, players: null }
-  function withServers(sync: () => Promise<void> = async () => undefined) {
+  function withServers(sync: () => Promise<void> = async () => undefined, versionAvailable?: (id: string) => Promise<boolean>) {
     settings = new FakeSettings(); installation = new FakeInstallation(); java = new FakeJava(); launch = new FakeLaunch()
     session = new FakeSession(); diagnostics = new FakeDiagnostics()
     installation.state = 'installed'; java.installed = true
@@ -350,7 +350,10 @@ describe('GameController: MC-World servers', () => {
     const c = new GameControllerImpl({
       settings, installation, java, launch, session, diagnostics, logger, clock: { now: () => 1 },
       servers: { find: (id) => (id === server.id ? server : undefined), syncGameDir },
+      versionAvailable,
     })
+    seen = []
+    c.subscribe((s) => seen.push(s))
     return { c, syncGameDir, logger }
   }
 
@@ -387,6 +390,59 @@ describe('GameController: MC-World servers', () => {
     await c.playOnServer('survival'); await c.settled()
     expect(c.state().kind).toBe('running')
     expect(logger.entries.some((e) => e.msg === 'could not update servers.dat')).toBe(true)
+  })
+
+  it("starts the server's version (installing it first) without changing the selected version", async () => {
+    const { c } = withServers(undefined, async (id) => id === '26.3')
+    installation.state = 'missing'
+    await ready(c)
+    const status = vi.spyOn(installation, 'status')
+    const install = vi.spyOn(installation, 'install')
+    await c.playOnServer('survival'); await c.settled()
+    expect(install.mock.calls.map((call) => call[0])).toEqual(['26.3'])
+    expect(status.mock.calls.every((call) => call[0] === '26.3')).toBe(true)
+    expect(launch.requests).toMatchObject([{ versionId: '26.3', server: { host: 'play.mc-world.example', port: 25565 } }])
+    expect(diagnostics.started).toEqual(['26.3'])
+    expect(c.state()).toMatchObject({ kind: 'running', serverVersion: '26.3' })
+    expect(seen.filter((s) => s.kind === 'installing').every((s) => s.serverVersion === '26.3')).toBe(true)
+    expect(settings.get().selectedVersion).toBe('1.21.1')
+
+    status.mockClear()
+    launch.handle.exit(0); await c.settled()
+    expect(status.mock.calls.at(-1)?.[0]).toBe('1.21.1')
+    expect(c.state()).toEqual({ kind: 'idle', install: 'installed' })
+  })
+
+  it("Retry after a crash on the server's version starts that version again; plain Play uses the selected one", async () => {
+    const { c } = withServers(undefined, async () => true)
+    await ready(c)
+    await c.playOnServer('survival'); await c.settled()
+    launch.handle.exit(1); await c.settled()
+    expect(c.state()).toMatchObject({ kind: 'error', retry: 'play', serverVersion: '26.3' })
+    await c.retry(); await c.settled()
+    launch.handle.exit(1); await c.settled()
+    await c.primary(); await c.settled()
+    expect(launch.requests.map((r) => r.versionId)).toEqual(['26.3', '26.3', '1.21.1'])
+    expect(c.state()).not.toHaveProperty('serverVersion')
+  })
+
+  it('a server version that cannot be installed falls back to the selected version', async () => {
+    const { c, logger } = withServers(undefined, async () => false)
+    await ready(c)
+    await c.playOnServer('survival'); await c.settled()
+    expect(launch.requests).toMatchObject([{ versionId: '1.21.1' }])
+    expect(c.state()).not.toHaveProperty('serverVersion')
+    expect(logger.entries.some((e) => e.msg === 'server version is not available; starting the selected version')).toBe(true)
+  })
+
+  it('a server on the selected version needs no lookup', async () => {
+    const versionAvailable = vi.fn(async () => true)
+    const { c } = withServers(undefined, versionAvailable)
+    settings.update({ selectedVersion: '26.3' })
+    await ready(c)
+    await c.playOnServer('survival'); await c.settled()
+    expect(versionAvailable).not.toHaveBeenCalled()
+    expect(launch.requests).toMatchObject([{ versionId: '26.3' }])
   })
 
   it('while the game runs a server join is refused (ALREADY_RUNNING)', async () => {

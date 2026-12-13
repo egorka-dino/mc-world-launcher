@@ -70,7 +70,7 @@ export class FakeInstallation implements InstallationService {
     { step: 'game', phase: 'libraries', doneBytes: 50, totalBytes: 100, doneFiles: 5, totalFiles: 10 },
     { step: 'game', phase: 'assets', doneBytes: 90, totalBytes: 100, doneFiles: 9, totalFiles: 10 },
   ]
-  async status() { return this.state }
+  async status(version?: string) { void version; return this.state }
   async install(_v: string, onProgress: (p: InstallProgress) => void, signal: AbortSignal) {
     this.installCalls++
     for (const p of this.progress) onProgress(p)

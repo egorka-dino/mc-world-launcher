@@ -228,8 +228,7 @@ export const ru = {
   'servers.playersMany': '{online} из {max} играют',
   'servers.nobody': 'Никого нет',
   'servers.playerNames': 'Кто играет',
-  'servers.versionMismatch': 'Сервер на версии {server}, а у тебя {game}. Может не пустить.',
-  'servers.switchVersion': 'Выбрать {version}',
+  'servers.versionUnavailable': 'Версию сервера {server} не скачать, запустится {game}.',
 } as const
 
 export const errorsRu = {

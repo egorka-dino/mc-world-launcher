@@ -23,7 +23,7 @@ const list: ServerListState = {
 }
 
 function panel(state: ServerListState | undefined, over: Partial<Parameters<typeof ServersPanel>[0]> = {}) {
-  const props = { state, gameVersion: '26.3', versions: ['26.3', '1.21.1'], disabled: false, onRefresh: vi.fn(), onPlay: vi.fn(), onVersion: vi.fn(), onCancelWake: vi.fn(), ...over }
+  const props = { state, gameVersion: '26.3', versions: ['26.3', '1.21.1'], disabled: false, onRefresh: vi.fn(), onPlay: vi.fn(), onCancelWake: vi.fn(), ...over }
   render(<ServersPanel {...props} />)
   return props
 }
@@ -95,28 +95,28 @@ describe('ServersPanel', () => {
     expect(within(row).getByRole<HTMLButtonElement>('button', { name: 'Играть на сервере Мини-игры' }).disabled).toBe(false)
   })
 
-  it('warns when the server runs another version and offers to switch to it', async () => {
+  it('no version warning or switch link when the server runs another installable version: Play starts it', async () => {
     const user = userEvent.setup()
     const props = panel(list)
-    expect(screen.getByText(/Сервер на версии 1\.21\.1, а у тебя 26\.3/)).toBeTruthy()
-    expect(screen.queryByText(/Сервер на версии 26\.3/)).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Выбрать 1.21.1' }))
-    expect(props.onVersion).toHaveBeenCalledExactlyOnceWith('1.21.1')
+    expect(screen.queryByText(/Сервер на версии|Версию сервера/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Выбрать/ })).toBeNull()
+    expect(screen.getAllByRole('listitem')[1]!.textContent).toContain('1.21.1')
+    await user.click(screen.getByRole('button', { name: 'Играть на сервере Креатив' }))
+    expect(props.onPlay).toHaveBeenCalledExactlyOnceWith(list.servers[1])
   })
 
-  it('reads the Minecraft version out of texts like "26.3 (0.20.1)": no warning for those', () => {
-    const servers = list.servers.map((s, i) => ({ ...s, version: ['26.3 (0.20.1)', '26.3 (273)', 'Paper'][i]! }))
-    panel({ ...list, servers })
-    expect(screen.queryByText(/Сервер на версии/)).toBeNull()
+  it('warns only about a server version the launcher cannot install, read out of texts like "1.21.1 (Paper 133)"', () => {
+    panel({ ...list, servers: [{ ...list.servers[0]!, version: '1.21.1 (Paper 133)' }] }, { versions: ['26.3'] })
+    expect(screen.getByText('Версию сервера 1.21.1 не скачать, запустится 26.3.')).toBeTruthy()
     cleanup()
-    panel({ ...list, servers: [{ ...list.servers[0]!, version: '1.21.1 (Paper 133)' }] })
-    expect(screen.getByText(/Сервер на версии 1\.21\.1, а у тебя 26\.3/)).toBeTruthy()
+    const servers = list.servers.map((s, i) => ({ ...s, version: ['26.3 (0.20.1)', '26.3 (273)', 'Paper'][i]! }))
+    panel({ ...list, servers }, { versions: ['26.3'] })
+    expect(screen.queryByText(/Версию сервера/)).toBeNull()
   })
 
-  it('no switch link for a version the launcher does not offer', () => {
-    panel(list, { versions: ['26.3'] })
-    expect(screen.getByText(/Сервер на версии 1\.21\.1/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Выбрать 1.21.1' })).toBeNull()
+  it('no warning while the version list is still loading', () => {
+    panel(list, { versions: undefined })
+    expect(screen.queryByText(/Версию сервера/)).toBeNull()
   })
 
   it('loading, failed without a saved list (with retry), saved list after a failure, empty list', async () => {
@@ -202,7 +202,7 @@ it('distinguishes loading names, a failed read with retry, and an empty answer',
   const user = userEvent.setup()
   const common = {
     state: list, gameVersion: '26.3', versions: ['26.3'], disabled: false, namesEnabled: true,
-    onRefresh: vi.fn(), onPlay: vi.fn(), onVersion: vi.fn(), onCancelWake: vi.fn(), onRefreshNames: vi.fn(),
+    onRefresh: vi.fn(), onPlay: vi.fn(), onCancelWake: vi.fn(), onRefreshNames: vi.fn(),
   }
   const view = render(<ServersPanel {...common} />)
   await user.click(screen.getByRole('button', { name: '3 из 20 играют' }))
