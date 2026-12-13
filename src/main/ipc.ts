@@ -138,7 +138,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       const state = d.controller.state()
       const selected = d.settings.get().selectedVersion
       // The controller knows the real install status of the selected version; other versions stay `unknown`.
-      return { ...list, items: list.items.map((i) => (i.id === selected && state.kind === 'idle' && !state.seedWorld ? { ...i, install: state.install } : i)) }
+      return { ...list, items: list.items.map((i) => (i.id === selected && state.kind === 'idle' && !state.seedWorld && !state.serverVersion ? { ...i, install: state.install } : i)) }
     }),
     'game:state': plain(() => d.controller.state()),
     'game:primary': plain(() => notWhileUpdating(() => d.controller.primary())),

@@ -42,7 +42,7 @@ function useBridgeValue<T>(
 export function useGameState(bridge: LauncherBridge) {
   const [lastInstall, setLastInstall] = useState<InstallStatus>('unknown')
   const remember = useCallback((state: GameState) => {
-    if (state.seedWorld) return
+    if (state.seedWorld || state.serverVersion) return
     if (state.kind === 'idle') setLastInstall(state.install)
     else if (state.kind === 'launching' || state.kind === 'running') setLastInstall('installed')
   }, [])

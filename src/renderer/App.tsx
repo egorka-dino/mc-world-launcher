@@ -51,6 +51,8 @@ function Launcher({
   // The X on the ready banner hides it until the next start (the update still installs on quit).
   const [updateDismissed, setUpdateDismissed] = useState(false)
   const { versions, versionsError } = useVersions(bridge, settings?.showUnverified ?? false, versionRevision)
+  // Every installable release: a server on any of them is played on its own version.
+  const { versions: releases } = useVersions(bridge, true, versionRevision)
 
   const [nickname, setNickname] = useState<{ draft: string; play: boolean; serverId?: string | undefined }>()
   const [seedLink, setSeedLink] = useState<{ link: SeedWorldLink; revision: number }>()
@@ -141,6 +143,7 @@ function Launcher({
         settings={settings}
         session={session}
         versions={versions}
+        releases={releases}
         versionsError={versionsError}
         updateSettings={updateSettings}
         refreshVersions={refreshVersions}

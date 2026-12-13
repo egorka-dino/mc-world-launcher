@@ -205,6 +205,10 @@ export function createContainer(input: ContainerInput): Container {
     fakeError: input.fakeError,
     redact,
     recover: () => launch.recover(),
+    // A server's version: any release the manifest lists (installed on Play), or one already installed (offline start).
+    versionAvailable: async (id) =>
+      (await versions.list({ includeUnverified: true }).then((list) => list.items.some((item) => item.id === id), () => false)) ||
+      (await installation.status(id).catch(() => 'missing')) === 'installed',
     // The game folder is re-checked (guardedSettings) before servers.dat in it is written.
     servers: {
       find: (id) => servers.find(id),

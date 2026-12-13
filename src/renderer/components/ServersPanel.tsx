@@ -21,15 +21,14 @@ export interface ServersPanelProps {
   playerNames?: Record<string, string[]> | undefined
   namesEnabled?: boolean | undefined
   onRefreshNames?: (() => void) | undefined
-  /** The version the launcher will start (the version select). */
+  /** The selected version: Play on a server starts the server's own version instead when it can be installed. */
   gameVersion: string
-  /** Versions the player can switch to from a version warning. */
-  versions: readonly string[]
+  /** Every version the launcher can install; `undefined` while the list is loading (no warning then). */
+  versions: readonly string[] | undefined
   /** Game busy, or another request is pending: no new launch. */
   disabled: boolean
   onRefresh(): void
   onPlay(server: LauncherServer): void
-  onVersion(version: string): void
   onCancelWake(): void
 }
 
@@ -152,7 +151,6 @@ function ServerRow({
   versions,
   disabled,
   onPlay,
-  onVersion,
   onCancelWake,
   join,
   names,
@@ -168,8 +166,8 @@ function ServerRow({
   const id = useId()
   const status = statusCopy[server.status]
   const serverVersion = minecraftVersionOf(server.version)
-  const mismatch = serverVersion !== null && serverVersion !== gameVersion
-  const canSwitch = mismatch && versions.includes(serverVersion)
+  // Play starts the server's version itself; only a version the launcher cannot install is worth a word.
+  const unavailable = serverVersion !== null && serverVersion !== gameVersion && versions !== undefined && !versions.includes(serverVersion)
   return (
     <li className="server-row">
       <span className={`launcher-tile server-tile ${status.tone}`} aria-hidden>
@@ -218,22 +216,9 @@ function ServerRow({
       >
         {join?.kind === 'waking' ? t('servers.cancelWake') : <Play size={15} strokeWidth={1.8} aria-hidden />}
       </Button>
-      {mismatch && (
+      {unavailable && (
         <p className="server-note text-accent-2">
-          {t('servers.versionMismatch', { server: serverVersion, game: gameVersion })}
-          {canSwitch && (
-            <>
-              {' '}
-              <button
-                type="button"
-                className="text-link underline underline-offset-2 hover:text-link-hover disabled:opacity-50"
-                disabled={disabled}
-                onClick={() => onVersion(serverVersion)}
-              >
-                {t('servers.switchVersion', { version: serverVersion })}
-              </button>
-            </>
-          )}
+          {t('servers.versionUnavailable', { server: serverVersion, game: gameVersion })}
         </p>
       )}
       {join?.kind === 'timeout' && (
@@ -261,7 +246,6 @@ export function ServersPanel({
   disabled,
   onRefresh,
   onPlay,
-  onVersion,
   onCancelWake,
 }: ServersPanelProps) {
   const loading = state?.loading ?? true
@@ -311,7 +295,6 @@ export function ServersPanel({
                     onRefreshNames={onRefreshNames}
                     disabled={disabled || waking || loading}
                     onPlay={onPlay}
-                    onVersion={onVersion}
                     onCancelWake={onCancelWake}
                     join={state.join?.id === server.id ? state.join : undefined}
                   />
