@@ -30,7 +30,7 @@ describe('settings defaults', () => {
       memoryMb: 4096,
       java: { mode: 'auto' },
       gameDir: '/Users/kid/Library/Application Support/MC World Launcher/game',
-      workshopPack: false,
+      workshopResourcePack: true,
       showUnverified: false,
       window: { width: 1000, height: 650, maximized: false },
     })
@@ -38,10 +38,14 @@ describe('settings defaults', () => {
     expect(defaults(4 * GB).memoryMb).toBe(2048)
   })
 
-  it('keeps existing settings when adding the Workshop preference', () => {
-    const { workshopPack, ...old } = defaults(16 * GB)
+  it('keeps existing settings and turns the Workshop pack on, including the 0.9.0 default that was stored off', () => {
+    const old: Partial<ReturnType<typeof defaults>> = defaults(16 * GB)
+    delete old.workshopResourcePack
     expect(settingsSchema.parse({ ...old, profile: { username: 'Player' } }))
-      .toMatchObject({ workshopPack, profile: { username: 'Player' } })
+      .toMatchObject({ workshopResourcePack: true, profile: { username: 'Player' } })
+    const stored090 = settingsSchema.parse({ ...old, workshopPack: false })
+    expect(stored090.workshopResourcePack).toBe(true)
+    expect(stored090).not.toHaveProperty('workshopPack')
   })
 })
 

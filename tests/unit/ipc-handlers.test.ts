@@ -297,6 +297,7 @@ describe('custom Java approval and busy settings (review findings 1 and 5)', () 
     setState({ kind: 'running', pid: 1, startedAt: 1 })
     expect(await handlers['settings:update']({ memoryMb: 2048 })).toMatchObject({ ok: true })
     expect(await handlers['settings:update']({ showUnverified: true })).toMatchObject({ ok: true })
+    expect(await handlers['settings:update']({ workshopResourcePack: false })).toMatchObject({ ok: true })
   })
 })
 

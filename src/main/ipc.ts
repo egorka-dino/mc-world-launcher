@@ -107,7 +107,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       const busy = d.servers.state().join?.kind === 'waking' ||
         ['installing', 'launching', 'running', 'stopping'].includes(state.kind) ||
         (state.kind === 'checking' && state.thenPlay)
-      const locked = (['gameDir', 'java', 'selectedVersion', 'workshopPack'] as const).find((k) => patch[k] !== undefined)
+      const locked = (['gameDir', 'java', 'selectedVersion'] as const).find((k) => patch[k] !== undefined)
       if (busy && locked) throw new LauncherError('SETTINGS_INVALID', { params: { field: locked, reason: 'busy' } })
       return d.settings.update(patch)
     }),

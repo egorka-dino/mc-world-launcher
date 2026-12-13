@@ -170,9 +170,9 @@ export default function SettingsScreen({
         <section className="settings-field">
           <SettingsSwitch
             label={t('settings.workshopPack')}
-            checked={settings.workshopPack}
-            disabled={locked}
-            onChange={async (workshopPack) => { await saveSetting({ workshopPack }) }}
+            checked={settings.workshopResourcePack}
+            disabled={false}
+            onChange={async (workshopResourcePack) => { await saveSetting({ workshopResourcePack }) }}
           />
           <SettingsSwitch
             label={t('settings.unverified')}

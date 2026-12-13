@@ -69,7 +69,8 @@ const baseSettingsShape = {
   memoryMb: z.int().min(MEMORY_MIN_MB).max(MEMORY_ABSOLUTE_MAX_MB),
   java: javaPreferenceSchema,
   gameDir: absolutePathSchema,
-  workshopPack: z.boolean().default(false),
+  /** Stored under a new key so the 0.9.0 default (off) is dropped and everyone starts with the pack on. */
+  workshopResourcePack: z.boolean().default(true),
   showUnverified: z.boolean(),
   window: windowPrefsSchema,
 }
@@ -97,7 +98,7 @@ export const settingsPatchSchema = z
     memoryMb: baseSettingsShape.memoryMb,
     java: javaPreferenceSchema,
     gameDir: absolutePathSchema,
-    workshopPack: z.boolean(),
+    workshopResourcePack: z.boolean(),
     showUnverified: z.boolean(),
     window: windowPrefsSchema.partial(),
   })
@@ -122,7 +123,7 @@ export function defaultSettings({ totalMemoryMb, gameDir }: SettingsDefaultsInpu
     memoryMb: settingsLimits(totalMemoryMb).recommendedMb,
     java: { mode: 'auto' },
     gameDir,
-    workshopPack: false,
+    workshopResourcePack: true,
     showUnverified: false,
     window: { ...DEFAULT_WINDOW },
   }
