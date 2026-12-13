@@ -215,7 +215,7 @@ export function createContainer(input: ContainerInput): Container {
     skins: { prepare: (versionId) => skins.prepare(versionId, guardedSettings.get().gameDir) },
     workshopPack: {
       prepare: (versionId) => {
-        const { gameDir, workshopPack: enabled } = guardedSettings.get()
+        const { gameDir, workshopResourcePack: enabled } = guardedSettings.get()
         return workshopPack.prepare(gameDir, versionId, enabled)
       },
     },
