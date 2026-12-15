@@ -54,13 +54,13 @@ export function ResourcePackSetting({ list, selection, signedIn, onSave }: {
             }
           }}
         >
+          <option value="none">{t('settings.noResourcePack')}</option>
           {missing && signedIn && (
             <option value={selection} disabled>
               {t('settings.savedResourcePack')}
             </option>
           )}
           {packs.map((pack) => <option key={pack.id} value={pack.id}>{pack.name}</option>)}
-          <option value="none">{t('settings.noResourcePack')}</option>
         </select>
         {current === null && (
           <IconButton label={t('settings.retryResourcePacks')} onClick={() => setAttempt((value) => value + 1)}>
