@@ -13,6 +13,7 @@ import { copyDiagnostics } from '../components/ErrorBanner'
 import { GameDirectorySetting } from '../components/settings/GameDirectorySetting'
 import { JavaSetting } from '../components/settings/JavaSetting'
 import { MemorySetting } from '../components/settings/MemorySetting'
+import { ResourcePackSetting } from '../components/settings/ResourcePackSetting'
 import { SettingError } from '../components/settings/SettingError'
 import { StatusIcon } from '../components/Status'
 import { Button, IconButton } from '../components/ui/Button'
@@ -140,6 +141,9 @@ export default function SettingsScreen({
     return result.ok
   }
 
+  const packAccount = session?.accounts?.find(({ id }) => id === session.activeAccountId)
+  const packAccountKey = packAccount && (!packAccount.needsLogin || packAccount.offlineFallback) ? packAccount.id : null
+
   return (
     <div className="workspace-page settings-page">
       <h1>{t('settings.title')}</h1>
@@ -169,13 +173,14 @@ export default function SettingsScreen({
           disabled={locked}
           onSave={(gameDir) => updateSettings({ gameDir })}
         />
+        <ResourcePackSetting
+          key={`pack:${packAccountKey ?? ''}`}
+          signedIn={packAccountKey !== null}
+          list={bridge.settings.resourcePacks}
+          selection={settings.resourcePack}
+          onSave={(resourcePack) => saveSetting({ resourcePack })}
+        />
         <section className="settings-field">
-          <SettingsSwitch
-            label={t('settings.workshopPack')}
-            checked={settings.workshopResourcePack}
-            disabled={false}
-            onChange={async (workshopResourcePack) => { await saveSetting({ workshopResourcePack }) }}
-          />
           <SettingsSwitch
             label={t('settings.unverified')}
             title={t('settings.unverifiedHint')}

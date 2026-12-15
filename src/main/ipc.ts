@@ -5,6 +5,7 @@ import type { PublicError } from '@shared/errors'
 import { INVOKE_CHANNELS, ipcPayloadSchemas } from '@shared/ipc'
 import type { AppInfo, InvokeChannel, IpcPayloadChannel, IpcResult } from '@shared/ipc'
 import type { SettingsPatch } from '@shared/settings'
+import type { ResourcePackChoice } from '@shared/resourcePacks'
 import type { SeedWorld, SeedWorldLink } from '@shared/seedWorld'
 import type { UpdateController } from '@shared/update'
 import type { GameController, DiagnosticsService, JavaService, ServerService, SessionService, SettingsService, VersionService } from '@core/services/types'
@@ -22,6 +23,7 @@ export interface PlatformApi {
 export interface IpcDeps {
   appInfo: AppInfo
   settings: SettingsService
+  listResourcePacks(): Promise<ResourcePackChoice[]>
   session: SessionService
   accounts?: McWorldAccounts | undefined
   wardrobe?: WardrobeService | undefined
@@ -101,6 +103,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
   const handlers: IpcHandlers = {
     'app:info': plain(() => d.appInfo),
     'settings:get': plain(() => d.settings.get()),
+    'settings:resourcePacks': plain(() => d.listResourcePacks()),
     'settings:update': guarded('settings:update', (patch: SettingsPatch) => {
       // Settings that decide what is installed or launched cannot change underneath a running install or game.
       const state = d.controller.state()

@@ -13,7 +13,7 @@ import { XmclJavaRuntime, managedJavaPath } from '@adapters/xmcl/javaRuntime'
 import { XmclGameLauncher } from '@adapters/xmcl/launcher'
 import { FileRunningGameRegistry, adoptGameProcess, inspectProcess } from '@adapters/xmcl/runningGame'
 import { FileServersDat } from '@adapters/minecraft/serversDat'
-import { WorkshopPack } from '@adapters/minecraft/workshopPack'
+import { ResourcePacks } from '@adapters/minecraft/resourcePacks'
 import { FileServerListCache, HttpServerListSource } from '@adapters/servers/serverList'
 import { HttpServerWakeSource } from '@adapters/servers/serverWake'
 import { FileManifestCache, HttpVersionManifestSource, createJavaRequirementFetcher } from '@adapters/xmcl/versionManifest'
@@ -33,10 +33,11 @@ import { SkinService } from '@core/services/SkinService'
 import { WardrobeService } from '@core/services/WardrobeService'
 import { VersionServiceImpl } from '@core/services/VersionService'
 import type { DiagnosticsService, ServerService, SettingsService, VersionService, JavaService } from '@core/services/types'
-import { LauncherError } from '@shared/errors'
+import { isLauncherError, LauncherError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo } from '@shared/ipc'
 import { createRedactor } from '@shared/redact'
+import type { ResourcePackChoice } from '@shared/resourcePacks'
 import type { UpdateState } from '@shared/update'
 
 export interface ContainerInput {
@@ -67,6 +68,7 @@ export interface Container {
   session: SessionServiceImpl
   /** Present when accounts are available (Electron with secure storage). */
   wardrobe?: WardrobeService | undefined
+  listResourcePacks(): Promise<ResourcePackChoice[]>
   versions: VersionService
   java: JavaService
   servers: ServerService
@@ -191,7 +193,20 @@ export function createContainer(input: ContainerInput): Container {
   })
 
   const skins = new SkinService({ files: new FileSkinFiles(), store: input.store, logger })
-  const workshopPack = new WorkshopPack(logger, input.siteOrigin)
+  const resourcePacks = new ResourcePacks(logger, input.siteOrigin)
+  const loadResourcePacks = async () => {
+    const accountId = accounts?.selected
+    const account = accounts?.summaries().find(({ id }) => id === accountId)
+    if (!accounts || !account || (account.needsLogin && !account.offlineFallback)) return resourcePacks.catalog()
+    // A grant whose rotation was interrupted offline cannot tell us whether the set still exists.
+    if (account.offlineFallback) throw new LauncherError('ACCOUNT_UNAVAILABLE')
+    try {
+      return await accounts.forSelected(account.id, (token) => resourcePacks.catalog(token))
+    } catch (error) {
+      if (isLauncherError(error) && error.code === 'ACCOUNT_REAUTH_REQUIRED') return resourcePacks.catalog()
+      throw error
+    }
+  }
 
   const controller = new GameControllerImpl({
     settings,
@@ -217,10 +232,10 @@ export function createContainer(input: ContainerInput): Container {
     },
     // The game folder is re-checked (guardedSettings) before Fabric and the skin mod are written into it.
     skins: { prepare: (versionId) => skins.prepare(versionId, guardedSettings.get().gameDir) },
-    workshopPack: {
+    resourcePacks: {
       prepare: (versionId) => {
-        const { gameDir, workshopResourcePack: enabled } = guardedSettings.get()
-        return workshopPack.prepare(gameDir, versionId, enabled)
+        const { gameDir, resourcePack } = guardedSettings.get()
+        return resourcePacks.prepare(gameDir, versionId, resourcePack, loadResourcePacks)
       },
     },
   })
@@ -232,6 +247,7 @@ export function createContainer(input: ContainerInput): Container {
     settings,
     session,
     wardrobe,
+    listResourcePacks: async () => (await loadResourcePacks()).map(({ id, name }) => ({ id, name })),
     versions,
     java,
     servers,

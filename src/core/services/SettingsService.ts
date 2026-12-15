@@ -106,10 +106,14 @@ export class SettingsServiceImpl implements SettingsService {
       return d
     }
     const settings = parsed.data
-    const memoryMb = clampMemory(settings.memoryMb, this.limits_)
-    if (memoryMb !== settings.memoryMb) {
-      logger.warn('stored memory is outside this machine limits; clamped', { was: settings.memoryMb, now: memoryMb })
+    const parsedMemory = settings.memoryMb
+    const memoryMb = clampMemory(parsedMemory, this.limits_)
+    if (memoryMb !== parsedMemory) {
+      logger.warn('stored memory is outside this machine limits; clamped', { was: parsedMemory, now: memoryMb })
       settings.memoryMb = memoryMb
+    }
+    if (typeof raw === 'object' && raw !== null &&
+      (!('resourcePack' in raw) || 'workshopResourcePack' in raw || memoryMb !== parsedMemory)) {
       store.set(SETTINGS_KEY, settings)
     }
     return settings

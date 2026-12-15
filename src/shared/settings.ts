@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { resourcePackSelectionSchema } from './resourcePacks'
 import { DEFAULT_VERSION, versionIdSchema } from './versions'
 
 /** Offline nickname rule (A§4): also the Minecraft-compatible username rule. Empty string means "not set". */
@@ -69,14 +70,17 @@ const baseSettingsShape = {
   memoryMb: z.int().min(MEMORY_MIN_MB).max(MEMORY_ABSOLUTE_MAX_MB),
   java: javaPreferenceSchema,
   gameDir: absolutePathSchema,
-  /** Stored under a new key so the 0.9.0 default (off) is dropped and everyone starts with the pack on. */
-  workshopResourcePack: z.boolean().default(true),
+  resourcePack: resourcePackSelectionSchema,
   showUnverified: z.boolean(),
   window: windowPrefsSchema,
 }
 
 /** Machine-independent schema: unknown keys are stripped, memory is bounded by the absolute limits only. */
-export const settingsSchema = z.object(baseSettingsShape)
+export const settingsSchema = z.preprocess((raw) => {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || 'resourcePack' in raw) return raw
+  const disabled = 'workshopResourcePack' in raw && raw.workshopResourcePack === false
+  return { ...raw, resourcePack: disabled ? 'none' : 'workshop' }
+}, z.object(baseSettingsShape))
 
 /** Same schema with the machine's memory ceiling (`settingsLimits(totalMemoryMb).maxMb`) enforced; used by SettingsService. */
 export function settingsSchemaFor(limits: SettingsLimits) {
@@ -98,7 +102,7 @@ export const settingsPatchSchema = z
     memoryMb: baseSettingsShape.memoryMb,
     java: javaPreferenceSchema,
     gameDir: absolutePathSchema,
-    workshopResourcePack: z.boolean(),
+    resourcePack: resourcePackSelectionSchema,
     showUnverified: z.boolean(),
     window: windowPrefsSchema.partial(),
   })
@@ -123,7 +127,7 @@ export function defaultSettings({ totalMemoryMb, gameDir }: SettingsDefaultsInpu
     memoryMb: settingsLimits(totalMemoryMb).recommendedMb,
     java: { mode: 'auto' },
     gameDir,
-    workshopResourcePack: true,
+    resourcePack: 'workshop',
     showUnverified: false,
     window: { ...DEFAULT_WINDOW },
   }

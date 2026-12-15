@@ -7,6 +7,7 @@ import type { SessionSummary } from './session'
 import { seedWorldSchema } from './seedWorld'
 import type { SeedWorld, SeedWorldLink } from './seedWorld'
 import type { Settings, SettingsPatch } from './settings'
+import type { ResourcePackChoice } from './resourcePacks'
 import type { UpdateState } from './update'
 import { absolutePathSchema, settingsPatchSchema, usernameSchema } from './settings'
 import type { VersionList } from './versions'
@@ -31,6 +32,7 @@ export const INVOKE_CHANNELS = [
   'app:info',
   'settings:get',
   'settings:update',
+  'settings:resourcePacks',
   'session:get',
   'session:setNickname',
   'session:selectAccount',
@@ -121,6 +123,7 @@ export interface LauncherBridge {
   settings: {
     get(): Promise<IpcResult<Settings>>
     update(patch: SettingsPatch): Promise<IpcResult<Settings>>
+    resourcePacks(): Promise<IpcResult<ResourcePackChoice[]>>
   }
   session: {
     get(): Promise<IpcResult<SessionSummary>>

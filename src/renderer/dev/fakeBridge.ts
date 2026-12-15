@@ -4,6 +4,7 @@ import { ipcPayloadSchemas } from '@shared/ipc'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { GameEvent, GameState } from '@shared/lifecycle'
 import { EMPTY_SERVER_LIST_STATE } from '@shared/servers'
+import { WORKSHOP_PACK_NAME } from '@shared/resourcePacks'
 import type { ServerListState } from '@shared/servers'
 import type { SessionSummary, WorldAccount } from '@shared/session'
 import { applySettingsPatch, defaultSettings, settingsLimits, settingsSchemaFor } from '@shared/settings'
@@ -234,6 +235,12 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     app: { info: async () => ok({ version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb }) },
     settings: {
       get: async () => ok(settings),
+      resourcePacks: async () => ok([
+        { id: 'workshop', name: WORKSHOP_PACK_NAME },
+        ...(session.accounts?.some((account) => account.id === session.activeAccountId && !account.needsLogin)
+          ? [{ id: 'set:music' as const, name: 'Пластинки и картины' }, { id: 'set:build' as const, name: 'Для строителей' }]
+          : []),
+      ]),
       update: async (patch) => {
         const payload = ipcPayloadSchemas['settings:update'].safeParse(patch)
         if (!payload.success) return invalidSettings(payload.error.issues[0], 'settings:update')
