@@ -30,7 +30,7 @@ describe('settings defaults', () => {
       memoryMb: 4096,
       java: { mode: 'auto' },
       gameDir: '/Users/kid/Library/Application Support/MC World Launcher/game',
-      resourcePack: 'workshop',
+      resourcePack: 'none',
       showUnverified: false,
       window: { width: 1000, height: 650, maximized: false },
     })
@@ -38,18 +38,19 @@ describe('settings defaults', () => {
     expect(defaults(4 * GB).memoryMb).toBe(2048)
   })
 
-  it('migrates the Workshop toggle and preserves an explicit pack selection', () => {
+  it('maps the legacy Workshop toggle to no pack and preserves an explicit pack selection', () => {
     const old: Partial<ReturnType<typeof defaults>> = defaults(16 * GB)
     delete old.resourcePack
     expect(settingsSchema.parse({ ...old, profile: { username: 'Player' } }))
-      .toMatchObject({ resourcePack: 'workshop', profile: { username: 'Player' } })
+      .toMatchObject({ resourcePack: 'none', profile: { username: 'Player' } })
     const disabled = settingsSchema.parse({ ...old, workshopResourcePack: false })
     expect(disabled.resourcePack).toBe('none')
     expect(disabled).not.toHaveProperty('workshopResourcePack')
-    expect(settingsSchema.parse({ ...old, workshopResourcePack: true }).resourcePack).toBe('workshop')
+    expect(settingsSchema.parse({ ...old, workshopResourcePack: true }).resourcePack).toBe('none')
+    expect(settingsSchema.parse({ ...old, resourcePack: 'workshop' }).resourcePack).toBe('workshop')
     expect(settingsSchema.parse({ ...old, workshopResourcePack: false, resourcePack: 'set:paintings' }).resourcePack).toBe('set:paintings')
     const stored090 = settingsSchema.parse({ ...old, workshopPack: false })
-    expect(stored090.resourcePack).toBe('workshop')
+    expect(stored090.resourcePack).toBe('none')
     expect(stored090).not.toHaveProperty('workshopPack')
   })
 })

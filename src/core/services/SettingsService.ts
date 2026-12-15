@@ -15,6 +15,12 @@ import type { Clock, KeyValueStore, Logger, SystemInfo } from '../ports'
 import type { SettingsService } from './types'
 
 export const SETTINGS_KEY = 'settings'
+/**
+ * Set once the one-time "resource pack is opt-in" migration has run. Up to 0.12 the Workshop pack was on for
+ * everyone without asking, so a stored "workshop" from before this marker is reset to "none"; after it, a player
+ * who picks Workshop again keeps it. A separate key, so launchers that predate it keep reading the settings.
+ */
+export const RESOURCE_PACK_OPT_IN_KEY = 'resourcePackOptIn'
 
 export interface SettingsServiceDeps {
   store: KeyValueStore
@@ -87,8 +93,17 @@ export class SettingsServiceImpl implements SettingsService {
     return defaultSettings({ totalMemoryMb: this.deps.system.totalMemoryMb, gameDir: this.deps.defaultGameDir })
   }
 
-  /** Read and repair stored settings; never throws and never discards unreadable data without keeping a copy. */
   private load(): Settings {
+    const { store } = this.deps
+    const optInMigrated = store.get<unknown>(RESOURCE_PACK_OPT_IN_KEY) === true
+    const settings = this.read(optInMigrated)
+    // Marked only after the repaired settings are stored, so an interrupted start retries the migration.
+    if (!optInMigrated) store.set(RESOURCE_PACK_OPT_IN_KEY, true)
+    return settings
+  }
+
+  /** Read and repair stored settings; never throws and never discards unreadable data without keeping a copy. */
+  private read(optInMigrated: boolean): Settings {
     const { store, logger } = this.deps
     const raw = store.get<unknown>(SETTINGS_KEY)
     if (raw === undefined) {
@@ -112,8 +127,14 @@ export class SettingsServiceImpl implements SettingsService {
       logger.warn('stored memory is outside this machine limits; clamped', { was: parsedMemory, now: memoryMb })
       settings.memoryMb = memoryMb
     }
+    let resourcePackReset = false
+    if (!optInMigrated && settings.resourcePack === 'workshop') {
+      logger.info('MC World resource pack is now opt-in; switched the stored Workshop pack off')
+      settings.resourcePack = 'none'
+      resourcePackReset = true
+    }
     if (typeof raw === 'object' && raw !== null &&
-      (!('resourcePack' in raw) || 'workshopResourcePack' in raw || memoryMb !== parsedMemory)) {
+      (!('resourcePack' in raw) || 'workshopResourcePack' in raw || memoryMb !== parsedMemory || resourcePackReset)) {
       store.set(SETTINGS_KEY, settings)
     }
     return settings

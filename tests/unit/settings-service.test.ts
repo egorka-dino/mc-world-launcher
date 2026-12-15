@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MemoryStore } from '../../src/adapters/store/memoryStore'
-import { SETTINGS_KEY, SettingsServiceImpl } from '../../src/core/services/SettingsService'
+import { RESOURCE_PACK_OPT_IN_KEY, SETTINGS_KEY, SettingsServiceImpl } from '../../src/core/services/SettingsService'
 import { LauncherError } from '../../src/shared/errors'
 import { spyLogger, system } from '../helpers/testDeps'
 
@@ -55,16 +55,53 @@ describe('SettingsService', () => {
     expect(store.get(SETTINGS_KEY)).toEqual(svc.get())
   })
 
-  it('persists the Workshop toggle migration immediately and saves set selections across restart', () => {
+  it('installs no resource pack by default and marks the opt-in migration as done', () => {
     const { svc, store } = make()
-    const { resourcePack, ...legacy } = svc.get()
-    expect(resourcePack).toBe('workshop')
-    store.set(SETTINGS_KEY, { ...legacy, workshopResourcePack: false })
-    const migrated = make(16, store).svc
+    expect(svc.get().resourcePack).toBe('none')
+    expect(store.get(RESOURCE_PACK_OPT_IN_KEY)).toBe(true)
+  })
+
+  it('persists the Workshop toggle migration immediately and saves set selections across restart', () => {
+    const { svc } = make()
+    const legacy: Partial<ReturnType<typeof svc.get>> = svc.get()
+    delete legacy.resourcePack
+    for (const workshopResourcePack of [false, true]) {
+      const store = new MemoryStore()
+      store.set(SETTINGS_KEY, { ...legacy, workshopResourcePack })
+      const migrated = make(16, store).svc
+      expect(migrated.get().resourcePack).toBe('none')
+      expect(store.get(SETTINGS_KEY)).toEqual({ ...legacy, resourcePack: 'none' })
+      migrated.update({ resourcePack: 'set:music' })
+      expect(make(16, store).svc.get().resourcePack).toBe('set:music')
+    }
+  })
+
+  it('switches a Workshop pack nobody chose off once, and keeps it when the player picks it again', () => {
+    const { svc } = make()
+    const stored = { ...svc.get(), profile: { username: 'Player' }, resourcePack: 'workshop' }
+    const store = new MemoryStore()
+    store.set(SETTINGS_KEY, stored)
+    const { svc: migrated, logger } = make(16, store)
     expect(migrated.get().resourcePack).toBe('none')
-    expect(store.get(SETTINGS_KEY)).toEqual({ ...legacy, resourcePack: 'none' })
-    migrated.update({ resourcePack: 'set:music' })
-    expect(make(16, store).svc.get().resourcePack).toBe('set:music')
+    expect(store.get(SETTINGS_KEY)).toEqual({ ...stored, resourcePack: 'none' })
+    expect(store.get(RESOURCE_PACK_OPT_IN_KEY)).toBe(true)
+    expect(logger.entries).toContainEqual(expect.objectContaining({ level: 'info', msg: expect.stringContaining('opt-in') }))
+
+    migrated.update({ resourcePack: 'workshop' })
+    const restarted = make(16, store).svc
+    expect(restarted.get()).toMatchObject({ resourcePack: 'workshop', profile: { username: 'Player' } })
+    expect(make(16, store).svc.get().resourcePack).toBe('workshop')
+  })
+
+  it('keeps a chosen set and no pack through the migration', () => {
+    const { svc } = make()
+    for (const resourcePack of ['set:music', 'none'] as const) {
+      const store = new MemoryStore()
+      store.set(SETTINGS_KEY, { ...svc.get(), resourcePack })
+      expect(make(16, store).svc.get().resourcePack).toBe(resourcePack)
+      expect(store.get(SETTINGS_KEY)).toMatchObject({ resourcePack })
+      expect(store.get(RESOURCE_PACK_OPT_IN_KEY)).toBe(true)
+    }
   })
 
   it('update merges, persists and notifies', () => {

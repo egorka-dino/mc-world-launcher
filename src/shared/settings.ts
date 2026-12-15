@@ -78,8 +78,8 @@ const baseSettingsShape = {
 /** Machine-independent schema: unknown keys are stripped, memory is bounded by the absolute limits only. */
 export const settingsSchema = z.preprocess((raw) => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || 'resourcePack' in raw) return raw
-  const disabled = 'workshopResourcePack' in raw && raw.workshopResourcePack === false
-  return { ...raw, resourcePack: disabled ? 'none' : 'workshop' }
+  // Settings from before the selector (the `workshopResourcePack` toggle or nothing): the pack is opt-in, so no pack.
+  return { ...raw, resourcePack: 'none' }
 }, z.object(baseSettingsShape))
 
 /** Same schema with the machine's memory ceiling (`settingsLimits(totalMemoryMb).maxMb`) enforced; used by SettingsService. */
@@ -127,7 +127,7 @@ export function defaultSettings({ totalMemoryMb, gameDir }: SettingsDefaultsInpu
     memoryMb: settingsLimits(totalMemoryMb).recommendedMb,
     java: { mode: 'auto' },
     gameDir,
-    resourcePack: 'workshop',
+    resourcePack: 'none',
     showUnverified: false,
     window: { ...DEFAULT_WINDOW },
   }

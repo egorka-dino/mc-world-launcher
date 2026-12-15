@@ -85,17 +85,18 @@ it('locks settings that affect the game while running and supports Esc to go bac
   expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Показывать непроверенные версии' }).disabled).toBe(false)
   const packs = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Ресурспак' })
   expect(packs.disabled).toBe(false)
-  expect(packs.value).toBe('workshop')
+  expect(packs.value).toBe('none')
   await user.keyboard('{Escape}')
   expect(onBack).toHaveBeenCalledOnce()
 })
 
-it('offers only Workshop and no pack when signed out', async () => {
+it('offers no pack first, then only Workshop when signed out', async () => {
   const { updateSettings } = show(8192)
   const packs = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Ресурспак' })
-  expect([...packs.options].map((option) => option.label)).toEqual(['Пак Мастерской', 'Без пака'])
-  await userEvent.setup().selectOptions(packs, 'none')
-  expect(updateSettings).toHaveBeenLastCalledWith({ resourcePack: 'none' })
+  expect([...packs.options].map((option) => option.label)).toEqual(['Без пака', 'Пак Мастерской'])
+  expect(packs.value).toBe('none')
+  await userEvent.setup().selectOptions(packs, 'workshop')
+  expect(updateSettings).toHaveBeenLastCalledWith({ resourcePack: 'workshop' })
 })
 
 it('loads the selected account’s pack choices and saves the chosen set ID', async () => {

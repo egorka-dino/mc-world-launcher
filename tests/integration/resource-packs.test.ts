@@ -174,3 +174,36 @@ it('requests the selected set ahead of other builds and keeps its verified copy 
     await rm(gameDir, { recursive: true, force: true })
   }
 })
+
+it('takes the MC World packs out of options.txt when no pack is chosen, without the network, and leaves the files', async () => {
+  const gameDir = await mkdtemp(join(tmpdir(), 'mcwl-no-pack-'))
+  const options = join(gameDir, 'options.txt')
+  const setName = 'MC World Set 11111111-1111-4111-8111-111111111111.zip'
+  const zip = join(gameDir, 'resourcepacks', 'MC World Workshop.zip')
+  try {
+    await mkdir(join(gameDir, 'resourcepacks'))
+    await writeFile(zip, 'cached archive')
+    await writeFile(join(gameDir, '.mc-world-resource-packs.json'), JSON.stringify([
+      { id: 'set:music', filename: setName, sha256: 'a'.repeat(64), size: 1, versions: ['26.3'] },
+    ]))
+    await writeFile(options, [
+      'fov:0.25',
+      `resourcePacks:["vanilla","file/MC World Workshop.zip","file/Player.zip","file/${setName}"]`,
+      'incompatibleResourcePacks:["file/MC World Workshop.zip","file/Player.zip"]',
+      'lang:ru_ru',
+      '',
+    ].join('\n'))
+    const load = (): never => { throw new Error('no catalog request expected') }
+    await new ResourcePacks(spyLogger(), 'http://127.0.0.1:9').prepare(gameDir, '26.3', 'none', load)
+    expect(await readFile(options, 'utf8')).toBe([
+      'fov:0.25',
+      'resourcePacks:["vanilla","file/Player.zip"]',
+      'incompatibleResourcePacks:["file/Player.zip"]',
+      'lang:ru_ru',
+      '',
+    ].join('\n'))
+    expect(await readFile(zip, 'utf8')).toBe('cached archive')
+  } finally {
+    await rm(gameDir, { recursive: true, force: true })
+  }
+})
