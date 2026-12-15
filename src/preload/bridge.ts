@@ -21,7 +21,11 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
   }
   return {
     app: { info: () => call('app:info') },
-    settings: { get: () => call('settings:get'), update: (patch) => call('settings:update', patch) },
+    settings: {
+      get: () => call('settings:get'),
+      update: (patch) => call('settings:update', patch),
+      resourcePacks: () => call('settings:resourcePacks'),
+    },
     session: {
       get: () => call('session:get'),
       setNickname: (nickname) => call('session:setNickname', { nickname }),

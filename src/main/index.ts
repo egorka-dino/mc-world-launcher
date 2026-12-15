@@ -157,6 +157,7 @@ function registerIpc(c: Container, update: UpdateService): void {
   const handlers = createIpcHandlers({
     appInfo: c.appInfo,
     settings: c.settings,
+    listResourcePacks: c.listResourcePacks,
     session: c.session,
     accounts: c.session.accounts,
     wardrobe: c.wardrobe,

@@ -50,6 +50,7 @@ function deps(over: Partial<IpcDeps> = {}) {
   const d: IpcDeps = {
     appInfo: { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb: 16384 },
     settings, session, diagnostics, controller,
+    listResourcePacks: async () => [{ id: 'workshop', name: 'Пак Мастерской' }],
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
     servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, refreshStatuses: spies.serversRefreshStatuses, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined } as ServerService,
@@ -297,7 +298,7 @@ describe('custom Java approval and busy settings (review findings 1 and 5)', () 
     setState({ kind: 'running', pid: 1, startedAt: 1 })
     expect(await handlers['settings:update']({ memoryMb: 2048 })).toMatchObject({ ok: true })
     expect(await handlers['settings:update']({ showUnverified: true })).toMatchObject({ ok: true })
-    expect(await handlers['settings:update']({ workshopResourcePack: false })).toMatchObject({ ok: true })
+    expect(await handlers['settings:update']({ resourcePack: 'none' })).toMatchObject({ ok: true })
   })
 })
 
@@ -334,7 +335,8 @@ describe('preload bridge', () => {
     }
   }
   async function exerciseAll(b: ReturnType<typeof createBridge>) {
-    await b.app.info(); await b.settings.get(); await b.settings.update({ memoryMb: 1 }); await b.session.get(); await b.session.setNickname('Steve')
+    await b.app.info(); await b.settings.get(); await b.settings.resourcePacks(); await b.settings.update({ memoryMb: 1 })
+    await b.session.get(); await b.session.setNickname('Steve')
     await b.session.selectAccount(null); await b.session.signIn(null); await b.session.cancelSignIn()
     await b.session.signOut('336edf2f-5440-3042-a4c9-f112227e3de9'); await b.session.recheck(); await b.session.openProfile()
     await b.versions.list({ includeUnverified: false }); await b.game.state(); await b.game.primary(); await b.game.install(); await b.game.cancel()

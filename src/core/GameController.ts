@@ -48,7 +48,7 @@ export interface GameControllerDeps {
   servers?: ServerJoin | undefined
   /** MC-World skins (ARCHITECTURE §16): Fabric + skin mod for the version; returns the version id to start. Setup failures fall back to vanilla (they do not reject). */
   skins?: { prepare(versionId: string): Promise<{ versionId: string }> } | undefined
-  workshopPack?: { prepare(versionId: string): Promise<void> } | undefined
+  resourcePacks?: { prepare(versionId: string): Promise<void> } | undefined
   /** Whether a version can be started or installed (a release in the manifest, or already installed). Server play uses it. */
   versionAvailable?: ((id: string) => Promise<boolean>) | undefined
 }
@@ -371,8 +371,8 @@ export class GameControllerImpl implements GameController {
       if (!world && this.d.servers) await this.d.servers.syncGameDir().catch((e: unknown) => this.d.logger.warn('could not update servers.dat', { error: e instanceof Error ? e.message : String(e) }))
       const session = world ? offlineLaunchSession('Player') : await this.d.session.launchSession()
       const launchId = !world && this.d.skins ? (await this.d.skins.prepare(id)).versionId : id
-      await this.d.workshopPack?.prepare(id).catch((error: unknown) =>
-        this.d.logger.warn('could not apply Workshop resource pack', { error: error instanceof Error ? error.message : String(error) }))
+      await this.d.resourcePacks?.prepare(id).catch((error: unknown) =>
+        this.d.logger.warn('could not apply MC World resource pack', { error: error instanceof Error ? error.message : String(error) }))
       this.d.diagnostics.startGameLog(id)
       const server = this.join
       const handle = await this.d.launch.start({ versionId: launchId, java, session, server, ...(world ? { seedWorld: world } : {}) })

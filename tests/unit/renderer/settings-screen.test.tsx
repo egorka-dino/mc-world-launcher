@@ -2,14 +2,20 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { GameState } from '@shared/lifecycle'
+import type { SessionSummary } from '@shared/session'
 import { defaultSettings } from '@shared/settings'
+import { App } from '@renderer/App'
 import { createFakeBridge } from '@renderer/dev/fakeBridge'
 import SettingsScreen from '@renderer/screens/SettingsScreen'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
-function show(totalMemoryMb: number, game: GameState = { kind: 'idle', install: 'installed' }) {
-  const { bridge } = createFakeBridge()
+function show(totalMemoryMb: number, game: GameState = { kind: 'idle', install: 'installed' }, session?: SessionSummary) {
+  const { bridge, setAccounts } = createFakeBridge()
+  if (session?.accounts) setAccounts(session.accounts, session.activeAccountId ?? null)
   const updateSettings = vi.spyOn(bridge.settings, 'update')
   const onBack = vi.fn()
   const appInfo = { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb } as const
@@ -22,7 +28,7 @@ function show(totalMemoryMb: number, game: GameState = { kind: 'idle', install: 
       appError={undefined}
       settings={settings}
       settingsError={undefined}
-      session={undefined}
+      session={session}
       onBack={onBack}
       onEditNickname={vi.fn()}
       updateSettings={bridge.settings.update}
@@ -77,10 +83,49 @@ it('locks settings that affect the game while running and supports Esc to go bac
   )
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Папка игры' }).disabled).toBe(true)
   expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Показывать непроверенные версии' }).disabled).toBe(false)
-  expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Ресурспак Мастерской' }).disabled).toBe(false)
-  expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Ресурспак Мастерской' }).checked).toBe(true)
+  const packs = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Ресурспак' })
+  expect(packs.disabled).toBe(false)
+  expect(packs.value).toBe('workshop')
   await user.keyboard('{Escape}')
   expect(onBack).toHaveBeenCalledOnce()
+})
+
+it('offers only Workshop and no pack when signed out', async () => {
+  const { updateSettings } = show(8192)
+  const packs = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Ресурспак' })
+  expect([...packs.options].map((option) => option.label)).toEqual(['Пак Мастерской', 'Без пака'])
+  await userEvent.setup().selectOptions(packs, 'none')
+  expect(updateSettings).toHaveBeenLastCalledWith({ resourcePack: 'none' })
+})
+
+it('loads the selected account’s pack choices and saves the chosen set ID', async () => {
+  const { updateSettings } = show(8192, undefined, {
+    nickname: 'Player', uuid: null, activeAccountId: 'player',
+    accounts: [{ id: 'player', nickname: 'Player', displayName: 'Player', avatarUrl: null, needsLogin: false }],
+  })
+  const option = await screen.findByRole('option', { name: 'Пластинки и картины' })
+  await userEvent.setup().selectOptions(screen.getByRole('combobox', { name: 'Ресурспак' }), option)
+  expect(updateSettings).toHaveBeenLastCalledWith({ resourcePack: 'set:music' })
+})
+
+it('reloads the pack catalog when settings reopen so later builds appear', async () => {
+  const { bridge, setAccounts } = createFakeBridge()
+  setAccounts([{ id: 'player', nickname: 'Player', displayName: 'Player', avatarUrl: null, needsLogin: false }], 'player')
+  const catalog = vi.spyOn(bridge.settings, 'resourcePacks').mockResolvedValueOnce({
+    ok: true, value: [{ id: 'workshop', name: 'Пак Мастерской' }],
+  })
+  vi.stubGlobal('launcher', bridge)
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: 'Настройки' }))
+  const picker = await screen.findByRole('combobox', { name: 'Ресурспак' })
+  await waitFor(() => expect(picker.getAttribute('aria-busy')).toBe('false'))
+  expect(screen.queryByRole('option', { name: 'Пластинки и картины' })).toBeNull()
+  expect(catalog).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByRole('button', { name: 'Главная' }))
+  await user.click(screen.getByRole('button', { name: 'Настройки' }))
+  expect(await screen.findByRole('option', { name: 'Пластинки и картины' })).toBeTruthy()
+  expect(catalog).toHaveBeenCalledTimes(2)
 })
 
 it('labels the Java by the origin the service reports, not by a guess from its path (review P3)', async () => {

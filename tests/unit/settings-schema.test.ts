@@ -30,7 +30,7 @@ describe('settings defaults', () => {
       memoryMb: 4096,
       java: { mode: 'auto' },
       gameDir: '/Users/kid/Library/Application Support/MC World Launcher/game',
-      workshopResourcePack: true,
+      resourcePack: 'workshop',
       showUnverified: false,
       window: { width: 1000, height: 650, maximized: false },
     })
@@ -38,13 +38,18 @@ describe('settings defaults', () => {
     expect(defaults(4 * GB).memoryMb).toBe(2048)
   })
 
-  it('keeps existing settings and turns the Workshop pack on, including the 0.9.0 default that was stored off', () => {
+  it('migrates the Workshop toggle and preserves an explicit pack selection', () => {
     const old: Partial<ReturnType<typeof defaults>> = defaults(16 * GB)
-    delete old.workshopResourcePack
+    delete old.resourcePack
     expect(settingsSchema.parse({ ...old, profile: { username: 'Player' } }))
-      .toMatchObject({ workshopResourcePack: true, profile: { username: 'Player' } })
+      .toMatchObject({ resourcePack: 'workshop', profile: { username: 'Player' } })
+    const disabled = settingsSchema.parse({ ...old, workshopResourcePack: false })
+    expect(disabled.resourcePack).toBe('none')
+    expect(disabled).not.toHaveProperty('workshopResourcePack')
+    expect(settingsSchema.parse({ ...old, workshopResourcePack: true }).resourcePack).toBe('workshop')
+    expect(settingsSchema.parse({ ...old, workshopResourcePack: false, resourcePack: 'set:paintings' }).resourcePack).toBe('set:paintings')
     const stored090 = settingsSchema.parse({ ...old, workshopPack: false })
-    expect(stored090.workshopResourcePack).toBe(true)
+    expect(stored090.resourcePack).toBe('workshop')
     expect(stored090).not.toHaveProperty('workshopPack')
   })
 })
@@ -163,6 +168,9 @@ describe('settingsPatchSchema + applySettingsPatch', () => {
     expect(settingsPatchSchema.safeParse({ memoryMb: 4096 }).success).toBe(true)
     expect(settingsPatchSchema.safeParse({ window: { width: 1100 } }).success).toBe(true)
     expect(settingsPatchSchema.safeParse({ profile: { username: 'Steve' } }).success).toBe(true)
+    expect(settingsPatchSchema.safeParse({ resourcePack: 'set:music' }).success).toBe(true)
+    expect(settingsPatchSchema.safeParse({ resourcePack: 'set:' }).success).toBe(false)
+    expect(settingsPatchSchema.safeParse({ resourcePack: false }).success).toBe(false)
     expect(settingsPatchSchema.safeParse({ schemaVersion: 1 }).success).toBe(false)
     expect(settingsPatchSchema.safeParse({ memoryMb: -1 }).success).toBe(false)
     expect(settingsPatchSchema.safeParse({ memoryMb: '4096' }).success).toBe(false)

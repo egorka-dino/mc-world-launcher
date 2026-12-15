@@ -55,6 +55,18 @@ describe('SettingsService', () => {
     expect(store.get(SETTINGS_KEY)).toEqual(svc.get())
   })
 
+  it('persists the Workshop toggle migration immediately and saves set selections across restart', () => {
+    const { svc, store } = make()
+    const { resourcePack, ...legacy } = svc.get()
+    expect(resourcePack).toBe('workshop')
+    store.set(SETTINGS_KEY, { ...legacy, workshopResourcePack: false })
+    const migrated = make(16, store).svc
+    expect(migrated.get().resourcePack).toBe('none')
+    expect(store.get(SETTINGS_KEY)).toEqual({ ...legacy, resourcePack: 'none' })
+    migrated.update({ resourcePack: 'set:music' })
+    expect(make(16, store).svc.get().resourcePack).toBe('set:music')
+  })
+
   it('update merges, persists and notifies', () => {
     const { svc, store } = make()
     const cb = vi.fn()
