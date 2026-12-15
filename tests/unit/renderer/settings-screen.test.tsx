@@ -4,10 +4,14 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { GameState } from '@shared/lifecycle'
 import type { SessionSummary } from '@shared/session'
 import { defaultSettings } from '@shared/settings'
+import { App } from '@renderer/App'
 import { createFakeBridge } from '@renderer/dev/fakeBridge'
 import SettingsScreen from '@renderer/screens/SettingsScreen'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 function show(totalMemoryMb: number, game: GameState = { kind: 'idle', install: 'installed' }, session?: SessionSummary) {
   const { bridge, setAccounts } = createFakeBridge()
@@ -102,6 +106,26 @@ it('loads the selected account’s pack choices and saves the chosen set ID', as
   const option = await screen.findByRole('option', { name: 'Пластинки и картины' })
   await userEvent.setup().selectOptions(screen.getByRole('combobox', { name: 'Ресурспак' }), option)
   expect(updateSettings).toHaveBeenLastCalledWith({ resourcePack: 'set:music' })
+})
+
+it('reloads the pack catalog when settings reopen so later builds appear', async () => {
+  const { bridge, setAccounts } = createFakeBridge()
+  setAccounts([{ id: 'player', nickname: 'Player', displayName: 'Player', avatarUrl: null, needsLogin: false }], 'player')
+  const catalog = vi.spyOn(bridge.settings, 'resourcePacks').mockResolvedValueOnce({
+    ok: true, value: [{ id: 'workshop', name: 'Пак Мастерской' }],
+  })
+  vi.stubGlobal('launcher', bridge)
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: 'Настройки' }))
+  const picker = await screen.findByRole('combobox', { name: 'Ресурспак' })
+  await waitFor(() => expect(picker.getAttribute('aria-busy')).toBe('false'))
+  expect(screen.queryByRole('option', { name: 'Пластинки и картины' })).toBeNull()
+  expect(catalog).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByRole('button', { name: 'Главная' }))
+  await user.click(screen.getByRole('button', { name: 'Настройки' }))
+  expect(await screen.findByRole('option', { name: 'Пластинки и картины' })).toBeTruthy()
+  expect(catalog).toHaveBeenCalledTimes(2)
 })
 
 it('labels the Java by the origin the service reports, not by a guess from its path (review P3)', async () => {

@@ -159,7 +159,6 @@ export const ru = {
   'settings.resourcePack': 'Ресурспак',
   'settings.noResourcePack': 'Без пака',
   'settings.savedResourcePack': 'Выбранный набор',
-  'settings.unavailableResourcePack': 'Набор недоступен',
   'settings.retryResourcePacks': 'Повторить загрузку списка ресурспаков',
   'settings.gameDirHint': 'Миры и скриншоты хранятся здесь. Лаунчер их не удаляет.',
   'settings.change': 'Изменить…',

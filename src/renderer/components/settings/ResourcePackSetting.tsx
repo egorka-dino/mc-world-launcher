@@ -56,7 +56,7 @@ export function ResourcePackSetting({ list, selection, signedIn, onSave }: {
         >
           {missing && signedIn && (
             <option value={selection} disabled>
-              {t(current ? 'settings.unavailableResourcePack' : 'settings.savedResourcePack')}
+              {t('settings.savedResourcePack')}
             </option>
           )}
           {packs.map((pack) => <option key={pack.id} value={pack.id}>{pack.name}</option>)}

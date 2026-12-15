@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { Logger } from '@core/ports'
 import { LauncherError } from '@shared/errors'
 import { resourcePackIdSchema, WORKSHOP_PACK_NAME } from '@shared/resourcePacks'
-import type { ResourcePackSelection } from '@shared/resourcePacks'
+import type { ResourcePackSelection, ResourcePackSetId } from '@shared/resourcePacks'
 import { MC_WORLD_ORIGIN } from '../accounts/mcWorld'
 import { isValid, xmclDownloader } from '../skins/fileSkinFiles'
 
@@ -24,6 +24,7 @@ const cachedPacksSchema = z.array(manifestSchema.extend({
 }))
 type Pack = z.infer<typeof packSchema>
 type CachedPack = z.infer<typeof cachedPacksSchema>[number]
+type LoadCatalog = (selected?: ResourcePackSetId) => Promise<{ packs: Pack[]; legacy: boolean }>
 
 async function regularFile(path: string): Promise<boolean> {
   const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
@@ -65,24 +66,27 @@ export class ResourcePacks {
 
   constructor(private readonly logger: Logger, private readonly origin = MC_WORLD_ORIGIN) {}
 
-  async catalog(token?: string): Promise<Pack[]> {
-    const response = await this.request('/api/launcher/resource-packs', token)
+  async catalog(token?: string, selected?: ResourcePackSetId): ReturnType<LoadCatalog> {
+    const path = '/api/launcher/resource-packs'
+    const query = selected ? `?${new URLSearchParams({ selected })}` : ''
+    const response = await this.request(path + query, token)
     if (response.status !== 404) {
       const { packs } = catalogSchema.parse(await this.json(response, token))
-      return token ? packs : packs.filter(({ id }) => id === 'workshop')
+      return { packs: token ? packs : packs.filter(({ id }) => id === 'workshop'), legacy: false }
     }
 
     await response.body?.cancel()
     const legacy = await this.request('/api/items/resource-packs/current.json')
     if (legacy.status === 404) {
       await legacy.body?.cancel()
-      return []
+      return { packs: [], legacy: true }
     }
     const meta = manifestSchema.parse(await this.json(legacy))
-    return [{ ...meta, id: 'workshop', name: WORKSHOP_PACK_NAME }]
+    return { packs: [{ ...meta, id: 'workshop', name: WORKSHOP_PACK_NAME }], legacy: true }
   }
 
-  async prepare(gameDir: string, versionId: string, selection: ResourcePackSelection, load = () => this.catalog()): Promise<void> {
+  async prepare(gameDir: string, versionId: string, selection: ResourcePackSelection,
+    load: LoadCatalog = (selected) => this.catalog(undefined, selected)): Promise<void> {
     const directory = join(gameDir, 'resourcepacks')
     const index = join(gameDir, '.mc-world-resource-packs.json')
     const cached = await regularFile(index) ? cachedPacksSchema.parse(JSON.parse(await readFile(index, 'utf8'))) : []
@@ -101,15 +105,21 @@ export class ResourcePacks {
   }
 
   private async resolvePack(directory: string, index: string, cached: CachedPack[], versionId: string,
-    selection: Pack['id'], load: () => Promise<Pack[]>): Promise<string | undefined> {
+    selection: Pack['id'], load: LoadCatalog): Promise<string | undefined> {
     let id = selection
     let catalogLoaded = false
     try {
-      const packs = await load()
+      // The unfiltered catalog may omit sets that have not been built yet.
+      const { packs, legacy } = await load(id === 'workshop' ? undefined : id)
       catalogLoaded = true
       let pack = packs.find((entry) => entry.id === id)
       if (!pack && id !== 'workshop') {
-        this.logger.warn('selected resource pack is unavailable; using Workshop', { id })
+        if (legacy) {
+          const cachedFilename = await this.cachedFilename(directory, cached, id, versionId)
+          if (cachedFilename) return cachedFilename
+        } else {
+          this.logger.warn('selected resource pack is unavailable; using Workshop', { id })
+        }
         id = 'workshop'
         pack = packs.find((entry) => entry.id === id)
       }
@@ -126,15 +136,20 @@ export class ResourcePacks {
       return filename
     } catch (error) {
       this.logger.warn('could not refresh MC World resource pack', { id, error: error instanceof Error ? error.message : String(error) })
-      const previous = cached.find((entry) => entry.id === id)
-      if (!previous) {
-        // Versions before the selector cached Workshop without metadata.
-        if (!catalogLoaded && id === 'workshop' && await regularFile(join(directory, workshopFilename))) return workshopFilename
-        return
-      }
-      const pinned = this.pinned(directory, previous.filename, previous)
-      if (previous.versions.includes(versionId) && await regularFile(pinned.path) && await isValid(pinned)) return previous.filename
+      return this.cachedFilename(directory, cached, id, versionId, !catalogLoaded)
     }
+  }
+
+  private async cachedFilename(directory: string, cached: CachedPack[], id: Pack['id'], versionId: string,
+    allowLegacyWorkshop = false): Promise<string | undefined> {
+    const previous = cached.find((entry) => entry.id === id)
+    if (!previous) {
+      // Versions before the selector cached Workshop without metadata.
+      if (allowLegacyWorkshop && id === 'workshop' && await regularFile(join(directory, workshopFilename))) return workshopFilename
+      return
+    }
+    const pinned = this.pinned(directory, previous.filename, previous)
+    if (previous.versions.includes(versionId) && await regularFile(pinned.path) && await isValid(pinned)) return previous.filename
   }
 
   private pinned(directory: string, filename: string, { sha256, size }: Pick<Pack, 'sha256' | 'size'>) {

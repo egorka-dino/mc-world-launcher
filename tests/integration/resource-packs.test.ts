@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import type { ResourcePackSetId } from '@shared/resourcePacks'
 import { ResourcePacks } from '../../src/adapters/minecraft/resourcePacks'
 import { spyLogger } from '../helpers/testDeps'
 
@@ -68,7 +69,7 @@ it('refreshes only changed Workshop downloads and preserves the other Minecraft 
   }
 })
 
-it('lists private sets with a Bearer token, switches packs and verifies the cached selection offline', async () => {
+it('requests the selected set ahead of other builds and keeps its verified copy on catalog failure', async () => {
   const gameDir = await mkdtemp(join(tmpdir(), 'mcwl-packs-'))
   const directory = join(gameDir, 'resourcepacks')
   const options = join(gameDir, 'options.txt')
@@ -82,16 +83,24 @@ it('lists private sets with a Bearer token, switches packs and verifies the cach
     const zip = Buffer.from(pack.name)
     return { zip, entry: { ...pack, sha256: createHash('sha256').update(zip).digest('hex'), size: zip.length } }
   })
-  let mode: 'online' | 'offline' | 'missing' = 'online'
+  let mode: 'online' | 'offline' | 'legacy' | 'missing' = 'online'
   let downloads = 0
+  const priorities: (string | null)[] = []
   const server = createServer((request, response) => {
+    const url = new URL(request.url!, 'http://localhost')
     if (mode === 'offline') {
       request.socket.destroy()
-    } else if (request.url === '/api/launcher/resource-packs') {
+    } else if (url.pathname === '/api/launcher/resource-packs') {
+      const selected = url.searchParams.get('selected')
+      priorities.push(selected)
+      if (mode === 'legacy') return response.writeHead(404).end()
       const entries = request.headers.authorization === 'Bearer test-token'
-        ? packData.filter(({ entry }) => mode !== 'missing' || entry.id !== 'set:music')
+        // The build budget can leave music out of the general catalog. A targeted request builds it first.
+        ? packData.filter(({ entry }) => entry.id !== 'set:music' || (selected === entry.id && mode !== 'missing'))
         : packData.slice(0, 1)
       response.end(JSON.stringify({ packs: entries.map(({ entry }) => entry) }))
+    } else if (url.pathname === '/api/items/resource-packs/current.json') {
+      response.end(JSON.stringify(packData[0]!.entry))
     } else {
       const zip = packData.find(({ entry }) => request.url === `/api/items/resource-packs/${entry.sha256}.zip`)?.zip
       if (!zip || request.headers.authorization) return response.writeHead(404).end()
@@ -106,7 +115,7 @@ it('lists private sets with a Bearer token, switches packs and verifies the cach
     const origin = `http://127.0.0.1:${address.port}`
     const logger = spyLogger()
     const packs = new ResourcePacks(logger, origin)
-    const list = () => packs.catalog('test-token')
+    const list = (selected?: ResourcePackSetId) => packs.catalog('test-token', selected)
     const active = async () => {
       const [line] = (await readFile(options, 'utf8')).split('\n')
       return JSON.parse(line!.slice('resourcePacks:'.length)) as string[]
@@ -115,9 +124,10 @@ it('lists private sets with a Bearer token, switches packs and verifies the cach
     await writeFile(join(directory, playerName), 'player zip')
     await writeFile(options, `resourcePacks:${JSON.stringify(['vanilla', playerId])}\nincompatibleResourcePacks:${JSON.stringify([playerId, 'file/MC World Workshop.zip'])}\n`)
 
-    expect((await packs.catalog()).map(({ id }) => id)).toEqual(['workshop'])
-    expect((await list()).map(({ id }) => id)).toEqual(['workshop', 'set:music', 'set:build'])
+    expect((await packs.catalog()).packs.map(({ id }) => id)).toEqual(['workshop'])
+    expect((await list()).packs.map(({ id }) => id)).toEqual(['workshop', 'set:build'])
     await packs.prepare(gameDir, '26.3', 'set:music', list)
+    expect(priorities).toEqual([null, null, 'set:music'])
     const music = (await readdir(directory)).find((name) => name !== playerName)!
     expect(await readFile(join(directory, music))).toEqual(packData[1]!.zip)
     expect(await active()).toEqual(['vanilla', playerId, `file/${music}`])
@@ -130,9 +140,15 @@ it('lists private sets with a Bearer token, switches packs and verifies the cach
     expect(await active()).toEqual(['vanilla', playerId, `file/${build}`])
     expect(downloads).toBe(2)
 
+    mode = 'legacy'
+    await packs.prepare(gameDir, '26.3', 'set:music', list)
+    expect(await active()).toEqual(['vanilla', playerId, `file/${music}`])
+    expect(downloads).toBe(2)
+    expect(logger.entries.filter(({ level }) => level === 'warn')).toEqual([])
+
     mode = 'offline'
     const restarted = new ResourcePacks(logger, origin)
-    const retryList = () => restarted.catalog('test-token')
+    const retryList = (selected?: ResourcePackSetId) => restarted.catalog('test-token', selected)
     await restarted.prepare(gameDir, '26.3', 'set:music', retryList)
     expect(await active()).toEqual(['vanilla', playerId, `file/${music}`])
     await restarted.prepare(gameDir, '26.4', 'set:music', retryList)
@@ -144,6 +160,7 @@ it('lists private sets with a Bearer token, switches packs and verifies the cach
 
     mode = 'missing'
     await packs.prepare(gameDir, '26.3', 'set:music', list)
+    expect(priorities.at(-1)).toBe('set:music')
     expect(await active()).toEqual(['vanilla', playerId, 'file/MC World Workshop.zip'])
     expect(logger.entries).toContainEqual({
       level: 'warn', msg: 'selected resource pack is unavailable; using Workshop', data: { id: 'set:music' },

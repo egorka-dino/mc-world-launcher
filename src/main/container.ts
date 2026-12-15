@@ -37,7 +37,7 @@ import { isLauncherError, LauncherError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo } from '@shared/ipc'
 import { createRedactor } from '@shared/redact'
-import type { ResourcePackChoice } from '@shared/resourcePacks'
+import type { ResourcePackChoice, ResourcePackSetId } from '@shared/resourcePacks'
 import type { UpdateState } from '@shared/update'
 
 export interface ContainerInput {
@@ -194,16 +194,16 @@ export function createContainer(input: ContainerInput): Container {
 
   const skins = new SkinService({ files: new FileSkinFiles(), store: input.store, logger })
   const resourcePacks = new ResourcePacks(logger, input.siteOrigin)
-  const loadResourcePacks = async () => {
+  const loadResourcePacks = async (selected?: ResourcePackSetId) => {
     const accountId = accounts?.selected
     const account = accounts?.summaries().find(({ id }) => id === accountId)
-    if (!accounts || !account || (account.needsLogin && !account.offlineFallback)) return resourcePacks.catalog()
+    if (!accounts || !account || (account.needsLogin && !account.offlineFallback)) return resourcePacks.catalog(undefined, selected)
     // A grant whose rotation was interrupted offline cannot tell us whether the set still exists.
     if (account.offlineFallback) throw new LauncherError('ACCOUNT_UNAVAILABLE')
     try {
-      return await accounts.forSelected(account.id, (token) => resourcePacks.catalog(token))
+      return await accounts.forSelected(account.id, (token) => resourcePacks.catalog(token, selected))
     } catch (error) {
-      if (isLauncherError(error) && error.code === 'ACCOUNT_REAUTH_REQUIRED') return resourcePacks.catalog()
+      if (isLauncherError(error) && error.code === 'ACCOUNT_REAUTH_REQUIRED') return resourcePacks.catalog(undefined, selected)
       throw error
     }
   }
@@ -247,7 +247,7 @@ export function createContainer(input: ContainerInput): Container {
     settings,
     session,
     wardrobe,
-    listResourcePacks: async () => (await loadResourcePacks()).map(({ id, name }) => ({ id, name })),
+    listResourcePacks: async () => (await loadResourcePacks()).packs.map(({ id, name }) => ({ id, name })),
     versions,
     java,
     servers,
