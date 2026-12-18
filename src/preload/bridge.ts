@@ -37,6 +37,11 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       openProfile: () => call('session:openProfile'),
     },
     versions: { list: (opts) => call('versions:list', { includeUnverified: opts.includeUnverified }) },
+    mods: {
+      search: (request) => call('mods:search', request),
+      list: (version) => call('mods:list', { version }),
+      change: (request) => call('mods:change', request),
+    },
     world: {
       takeLink: () => call('world:takeLink'),
       play: (world) => call('world:play', world),

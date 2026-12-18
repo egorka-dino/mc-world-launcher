@@ -40,6 +40,7 @@ export function buildLaunchOptions(req: LaunchRequest, platform: string = proces
     userType: req.session.userType,
     launcherName: LAUNCHER_NAME,
     launcherBrand: LAUNCHER_BRAND,
+    ...(req.fabricModsFile ? { extraJVMArgs: [`-Dfabric.addMods=@${req.fabricModsFile}`] } : {}),
     // On Windows a non-detached child belongs to a job that ends when the launcher exits.
     extraExecOption: { detached: platform === 'win32', windowsHide: true },
   }

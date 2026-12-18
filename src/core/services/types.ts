@@ -56,7 +56,7 @@ export interface InstallationService {
 
 export interface LaunchService {
   /** Throws ALREADY_RUNNING when a game process is alive, LAUNCH_FAILED when it cannot start. */
-  start(req: { versionId: string; java: ResolvedJava; session: LaunchSession; server?: JoinTarget | undefined; seedWorld?: SeedWorld }): Promise<GameProcessHandle>
+  start(req: { versionId: string; java: ResolvedJava; session: LaunchSession; server?: JoinTarget | undefined; seedWorld?: SeedWorld; fabricModsFile?: string }): Promise<GameProcessHandle>
   stop(): Promise<void>
   isRunning(): boolean
 }

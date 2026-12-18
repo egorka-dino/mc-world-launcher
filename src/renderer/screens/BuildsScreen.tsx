@@ -74,12 +74,3 @@ export function BuildsScreen({
     </div>
   )
 }
-
-export function CatalogScreen() {
-  return (
-    <div className="workspace-page">
-      <h1>{t('nav.catalog')}</h1>
-      <p className="workspace-state">{t('catalog.unavailable')}</p>
-    </div>
-  )
-}

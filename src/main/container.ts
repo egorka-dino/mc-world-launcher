@@ -41,6 +41,9 @@ import { SERVERS_URL } from '@shared/servers'
 import { createRedactor } from '@shared/redact'
 import type { ResourcePackChoice, ResourcePackSetId } from '@shared/resourcePacks'
 import type { UpdateState } from '@shared/update'
+import { ModCatalog } from '@adapters/minecraft/modCatalog'
+import { Modrinth } from '@adapters/minecraft/modrinth'
+import type { ModChange, ModList, ModPage, ModSearch } from '@shared/mods'
 
 export interface ContainerInput {
   /** `app.getPath('userData')` after `app.setName('MC World Launcher')`. */
@@ -71,6 +74,11 @@ export interface Container {
   /** Present when accounts are available (Electron with secure storage). */
   wardrobe?: WardrobeService | undefined
   listResourcePacks(): Promise<ResourcePackChoice[]>
+  mods: {
+    search(request: ModSearch): Promise<ModPage>
+    list(version: string): Promise<ModList>
+    change(request: ModChange): Promise<ModList>
+  }
   versions: VersionService
   java: JavaService
   servers: ServerService
@@ -200,6 +208,7 @@ export function createContainer(input: ContainerInput): Container {
   })
 
   const skins = new SkinService({ files: new FileSkinFiles(), store: input.store, logger })
+  const mods = new ModCatalog(join(paths.userData, 'catalog-mods'), new Modrinth())
   const resourcePacks = new ResourcePacks(logger, input.siteOrigin)
   const loadResourcePacks = async (selected?: ResourcePackSetId) => {
     const accountId = accounts?.selected
@@ -238,7 +247,16 @@ export function createContainer(input: ContainerInput): Container {
       syncGameDir: () => servers.syncGameDir(guardedSettings.get().gameDir),
     },
     // The game folder is re-checked (guardedSettings) before Fabric and the skin mod are written into it.
-    skins: { prepare: (versionId) => skins.prepare(versionId, guardedSettings.get().gameDir) },
+    skins: {
+      prepare: async (versionId) => {
+        const { gameDir } = guardedSettings.get()
+        const catalog = await mods.prepare(gameDir, versionId)
+        const profile = await skins.prepare(versionId, gameDir)
+        if (!catalog) return profile
+        if (profile.versionId !== catalog.fabricId) throw new LauncherError('MOD_UNAVAILABLE')
+        return { versionId: profile.versionId, modsFile: catalog.modsFile }
+      },
+    },
     resourcePacks: {
       prepare: (versionId) => {
         const { gameDir, resourcePack } = guardedSettings.get()
@@ -255,6 +273,17 @@ export function createContainer(input: ContainerInput): Container {
     session,
     wardrobe,
     listResourcePacks: async () => (await loadResourcePacks()).packs.map(({ id, name }) => ({ id, name })),
+    mods: {
+      search: (request) => mods.search(request),
+      list: (version) => mods.list(guardedSettings.get().gameDir, version),
+      change: (request) => {
+        const { gameDir, selectedVersion } = guardedSettings.get()
+        if (selectedVersion !== request.version) throw new LauncherError('INVALID_INPUT')
+        const { kind } = controller.state()
+        if (kind !== 'idle' && kind !== 'error') throw new LauncherError('ALREADY_RUNNING')
+        return mods.change(gameDir, request)
+      },
+    },
     versions,
     java,
     servers,

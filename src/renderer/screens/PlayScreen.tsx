@@ -21,7 +21,8 @@ import { PlayBar } from '../components/PlayBar'
 import { PlayerPicker } from '../components/PlayerPicker'
 import { ServersPanel } from '../components/ServersPanel'
 import { IconButton } from '../components/ui/Button'
-import { BuildsScreen, CatalogScreen } from './BuildsScreen'
+import { BuildsScreen } from './BuildsScreen'
+import { CatalogScreen } from './CatalogScreen'
 import { WardrobeScreen } from './WardrobeScreen'
 import { Navigation } from '../components/Navigation'
 import type { Destination } from '../components/Navigation'
@@ -253,7 +254,7 @@ export default function PlayScreen({
               onSkinChanged={() => setHeadRevision((value) => value + 1)}
             />
           ) : destination === 'catalog' ? (
-            <CatalogScreen />
+            <CatalogScreen key={JSON.stringify([settings?.gameDir, selected])} bridge={bridge.mods} version={selected} locked={launchLocked} />
           ) : (
             <BuildsScreen
               versions={versions}

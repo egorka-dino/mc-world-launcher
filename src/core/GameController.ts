@@ -47,7 +47,7 @@ export interface GameControllerDeps {
   /** MC-World servers (item #61): look one up for quick play, and write the list into the game folder's servers.dat. */
   servers?: ServerJoin | undefined
   /** MC-World skins (ARCHITECTURE §16): Fabric + skin mod for the version; returns the version id to start. Setup failures fall back to vanilla (they do not reject). */
-  skins?: { prepare(versionId: string): Promise<{ versionId: string }> } | undefined
+  skins?: { prepare(versionId: string): Promise<{ versionId: string; modsFile?: string }> } | undefined
   resourcePacks?: { prepare(versionId: string): Promise<void> } | undefined
   /** Whether a version can be started or installed (a release in the manifest, or already installed). Server play uses it. */
   versionAvailable?: ((id: string) => Promise<boolean>) | undefined
@@ -370,12 +370,16 @@ export class GameControllerImpl implements GameController {
       const java = await this.d.java.ensure(id, () => undefined, new AbortController().signal)
       if (!world && this.d.servers) await this.d.servers.syncGameDir().catch((e: unknown) => this.d.logger.warn('could not update servers.dat', { error: e instanceof Error ? e.message : String(e) }))
       const session = world ? offlineLaunchSession('Player') : await this.d.session.launchSession()
-      const launchId = !world && this.d.skins ? (await this.d.skins.prepare(id)).versionId : id
+      const profile = !world && this.d.skins ? await this.d.skins.prepare(id) : { versionId: id }
       await this.d.resourcePacks?.prepare(id).catch((error: unknown) =>
         this.d.logger.warn('could not apply MC World resource pack', { error: error instanceof Error ? error.message : String(error) }))
       this.d.diagnostics.startGameLog(id)
       const server = this.join
-      const handle = await this.d.launch.start({ versionId: launchId, java, session, server, ...(world ? { seedWorld: world } : {}) })
+      const handle = await this.d.launch.start({
+        versionId: profile.versionId, java, session, server,
+        ...(world ? { seedWorld: world } : {}),
+        ...(profile.modsFile ? { fabricModsFile: profile.modsFile } : {}),
+      })
       if (server) this.d.logger.info('joining a server on start', { server: `${server.host}:${server.port}` })
       this.dispatch({ type: 'STARTED', pid: handle.pid, startedAt: this.d.clock.now() })
       // Registered after STARTED: both handles buffer, so nothing that happened in between is lost.
