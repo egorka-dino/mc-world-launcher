@@ -27,6 +27,7 @@ const manifestSchema = z.object({
   size: z.number().int().positive(),
   sha512: z.string().min(1),
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  notesSha256: z.string().regex(/^[0-9a-f]{64}$/).optional().catch(undefined),
 })
 export type Manifest = z.infer<typeof manifestSchema>
 

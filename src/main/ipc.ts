@@ -198,6 +198,8 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'update:state': plain(() => d.update.state()),
     'update:check': plain(() => d.update.check()),
     'update:apply': plain(() => d.update.apply()),
+    'update:whatsNew': plain(() => d.update.whatsNew()),
+    'update:dismissWhatsNew': plain(() => d.update.dismissWhatsNew()),
     'diag:recentLog': guarded('diag:recentLog', (p: { lines: number; source?: 'game' | 'launcher' }) => d.diagnostics.recentLog(p.source ?? 'game', p.lines)),
   }
   // Compile-time/ runtime guard: every channel in the contract has a handler.

@@ -39,6 +39,10 @@ function useBridgeValue<T>(
   return { value, setValue, error }
 }
 
+export function useWhatsNew(bridge: LauncherBridge) {
+  return useBridgeValue(bridge.update.whatsNew)
+}
+
 export function useGameState(bridge: LauncherBridge) {
   const [lastInstall, setLastInstall] = useState<InstallStatus>('unknown')
   const remember = useCallback((state: GameState) => {

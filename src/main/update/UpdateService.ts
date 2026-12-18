@@ -1,9 +1,11 @@
 import type { Logger } from '@core/ports'
 import type { GameState } from '@shared/lifecycle'
-import type { UpdateController, UpdateState } from '@shared/update'
+import type { ReleaseNote, UpdateController, UpdateState, WhatsNew } from '@shared/update'
 import { fetchFeed, isNewer } from './feed'
 import { fetchSignedManifest } from './manifest'
 import type { Feed, FeedFile, UpdatePlatform } from './feed'
+import { fetchReleaseNotes, notesBetween } from './releaseNotes'
+import type { ReleaseNotesHistory } from './releaseNotes'
 
 /** The release the updater should install: the platform file of a newer feed. */
 export interface UpdateEntry extends FeedFile {
@@ -29,7 +31,7 @@ export interface PlatformUpdater {
    * After a start: finish the previous update (clean up, log) and say whether it failed. `failed.attempts` counts the
    * times this version was rolled back.
    */
-  startup(): Promise<{ failed?: { version: string; attempts: number } }>
+  startup(): Promise<{ failed?: { version: string; attempts: number }; previousVersion?: string }>
   /** The window of the running version has loaded and stayed up: a just-installed version confirms its healthy start. */
   confirmHealthy?(): Promise<void>
 }
@@ -44,6 +46,7 @@ export interface UpdateServiceDeps {
   /** Override of the embedded signing key (tests only). */
   publicKey?: string
   updater: PlatformUpdater
+  releaseHistory?: ReleaseNotesHistory
   /** Kind of the game controller state, to decide whether restarting now is fine. */
   gameKind: () => GameState['kind'] | 'waking'
   quit: () => void
@@ -68,6 +71,7 @@ export class UpdateService implements UpdateController {
   private readyVersion: string | undefined
   private applying = false
   private failed: { version: string; attempts: number } | undefined
+  private started: Promise<void> | undefined
 
   constructor(private readonly d: UpdateServiceDeps) {}
 
@@ -81,10 +85,16 @@ export class UpdateService implements UpdateController {
   }
 
   /** Schedule the first check and the periodic ones. Does nothing when not enabled (development). */
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    return this.started ??= this.initialize()
+  }
+
+  private async initialize(): Promise<void> {
     if (!this.d.enabled) return
+    let previousVersion: string | undefined
     try {
-      const { failed } = await this.d.updater.startup()
+      const { failed, previousVersion: previous } = await this.d.updater.startup()
+      previousVersion = previous
       this.failed = failed
       if (failed) {
         this.d.logger.warn('the previous update did not finish', { version: failed.version, attempts: failed.attempts })
@@ -92,6 +102,11 @@ export class UpdateService implements UpdateController {
       }
     } catch (e) {
       this.d.logger.warn('update startup check failed', { error: String(e) })
+    }
+    try {
+      this.d.releaseHistory?.recordStart(previousVersion)
+    } catch (e) {
+      this.d.logger.warn('could not save the launcher release history', { error: String(e) })
     }
     this.first = setTimeout(() => void this.run(false), this.d.firstCheckDelayMs ?? FIRST_CHECK_DELAY_MS)
     this.every = setInterval(() => void this.run(false), this.d.intervalMs ?? CHECK_INTERVAL_MS)
@@ -119,6 +134,22 @@ export class UpdateService implements UpdateController {
     return this.readyVersion !== undefined && !this.applying
   }
 
+  canApplyOnQuit(): boolean {
+    return this.hasReady() && !(this.current.kind === 'ready' && this.current.notes?.length)
+  }
+
+  async whatsNew(): Promise<WhatsNew | null> {
+    if (!this.d.enabled || !this.d.releaseHistory) return null
+    await this.start()
+    return this.d.releaseHistory.unread()
+  }
+
+  async dismissWhatsNew(): Promise<void> {
+    if (!this.d.enabled || !this.d.releaseHistory) return
+    await this.start()
+    this.d.releaseHistory.dismiss()
+  }
+
   /** Restart and update. */
   async apply(): Promise<void> {
     await this.applyNow(true)
@@ -126,7 +157,7 @@ export class UpdateService implements UpdateController {
 
   /** Quit path: install the downloaded update without relaunching. Never throws. */
   async applyOnQuit(): Promise<void> {
-    if (!this.hasReady()) return
+    if (!this.canApplyOnQuit()) return
     try {
       await this.applyNow(false)
     } catch {
@@ -149,7 +180,8 @@ export class UpdateService implements UpdateController {
       if (e instanceof UpdateBlockedError) {
         // Permissions or the location changed since the check: keep the old version usable and offer the manual download.
         this.d.logger.warn('the update cannot be installed in place any more; offering the manual download', { error: e.message })
-        this.set({ kind: 'manual', version, url: this.d.downloadPageUrl })
+        const notes = this.current.kind === 'ready' ? this.current.notes : undefined
+        this.set({ kind: 'manual', version, url: this.d.downloadPageUrl, ...(notes ? { notes } : {}) })
         throw e
       }
       this.d.logger.error('could not start the update', { error: String(e) })
@@ -169,6 +201,7 @@ export class UpdateService implements UpdateController {
   async confirmHealthy(): Promise<void> {
     if (!this.d.enabled) return
     try {
+      await this.start()
       await this.d.updater.confirmHealthy?.()
     } catch (e) {
       this.d.logger.warn('could not confirm the healthy start of the update', { error: String(e) })
@@ -210,30 +243,49 @@ export class UpdateService implements UpdateController {
       this.set({ kind: 'idle' })
       return
     }
-    const manual: UpdateState = { kind: 'manual', version: feed.version, url: this.d.downloadPageUrl }
+    const manual = { kind: 'manual' as const, version: feed.version, url: this.d.downloadPageUrl }
     const file = this.d.updater.pickFile(feed)
-    if (!file || !(await this.d.updater.canUpdateInPlace())) {
+    const inPlace = !!file && await this.d.updater.canUpdateInPlace()
+    if (!inPlace) {
       this.d.logger.info('a newer version exists; this install cannot update itself', { version: feed.version })
+    }
+    if (!file || (!inPlace && this.d.updater.platform !== 'mac')) {
       this.set(manual)
       return
     }
-    if (!forced && this.failed?.version === feed.version && this.failed.attempts >= MAX_AUTO_ATTEMPTS) {
+    if (inPlace && !forced && this.failed?.version === feed.version && this.failed.attempts >= MAX_AUTO_ATTEMPTS) {
       // Rolled back twice: stop retrying by itself until the player asks.
       this.set({ kind: 'error', code: 'UPDATE_APPLY_FAILED' })
       return
     }
     // The feed alone is not trusted: a manifest signed with the release key must describe this exact file before anything is downloaded.
     let entry: UpdateEntry
+    let notesSha256: string | undefined
     try {
       const m = await fetchSignedManifest(this.d.feedUrl, feed, file, {
         ...(this.d.fetch ? { fetch: this.d.fetch } : {}),
         ...(this.d.publicKey ? { publicKey: this.d.publicKey } : {}),
         ...(this.d.updater.platform ? { platform: this.d.updater.platform } : {}),
       })
+      notesSha256 = m.notesSha256
       entry = { url: file.url, sha512: m.sha512, size: m.size, version: m.version, ...(m.sha256 ? { sha256: m.sha256 } : {}) }
     } catch (e) {
       this.d.logger.warn('update refused: the signed manifest is missing or invalid', { version: feed.version, error: e instanceof Error ? e.message : String(e) })
-      this.set({ kind: 'error', code: 'UPDATE_CHECK_FAILED' })
+      this.set(inPlace ? { kind: 'error', code: 'UPDATE_CHECK_FAILED' } : manual)
+      return
+    }
+    let notes: ReleaseNote[] = []
+    if (notesSha256 && this.d.updater.platform === 'mac') {
+      try {
+        const releases = await fetchReleaseNotes(this.d.feedUrl, notesSha256, this.d.fetch)
+        notes = notesBetween(releases, this.d.currentVersion, feed.version)
+      } catch (e) {
+        this.d.logger.warn('could not read the release notes', { error: String(e) })
+      }
+    }
+    const changes = notes.length ? { notes } : {}
+    if (!inPlace) {
+      this.set({ ...manual, ...changes })
       return
     }
     this.set({ kind: 'downloading', version: feed.version, percent: 0 })
@@ -258,6 +310,6 @@ export class UpdateService implements UpdateController {
     }
     this.readyVersion = feed.version
     this.d.logger.info('update downloaded and verified', { version: feed.version })
-    this.set({ kind: 'ready', version: feed.version, canApplyNow: this.canApplyNow() })
+    this.set({ kind: 'ready', version: feed.version, canApplyNow: this.canApplyNow(), ...changes })
   }
 }

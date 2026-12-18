@@ -16,7 +16,7 @@ import { FakeDiagnostics, FakeSession, FakeSettings } from '../helpers/fakeServi
 import type { SettingsService, VersionService, JavaService, GameController, ServerService } from '../../src/core/services/types'
 import { EMPTY_SERVER_LIST_STATE } from '../../src/shared/servers'
 
-function deps(over: Partial<IpcDeps> = {}) {
+function deps(over: Partial<IpcDeps> = {}, applying = false) {
   const gameDir = mkdtempSync(join(tmpdir(), 'mcwl-ipc-'))
   const settings = new FakeSettings()
   settings.value.gameDir = join(gameDir, 'game')
@@ -60,7 +60,15 @@ function deps(over: Partial<IpcDeps> = {}) {
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
     servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, refreshStatuses: spies.serversRefreshStatuses, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined } as ServerService,
     platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, openPath: spies.openPath },
-    update: { state: () => ({ kind: 'idle' as const }), check: spies.updateCheck, apply: spies.updateApply, subscribe: () => () => undefined, isApplying: () => false },
+    update: {
+      state: () => ({ kind: 'idle' }),
+      check: spies.updateCheck,
+      apply: spies.updateApply,
+      subscribe: () => () => undefined,
+      isApplying: () => applying,
+      whatsNew: async () => null,
+      dismissWhatsNew: async () => undefined,
+    },
     redact: (s) => s.replaceAll('/Users/kid', '~'),
     approveJava: spies.approveJava,
     takeSeedWorldLink: () => null,
@@ -71,7 +79,7 @@ function deps(over: Partial<IpcDeps> = {}) {
 
 describe('IPC handlers: no new game work while an update is handed over', () => {
   it('Play, install and retry are refused once the update is applying; stop and cancel still work', async () => {
-    const { handlers, spies } = deps({ update: { state: () => ({ kind: 'idle' as const }), check: async () => undefined, apply: async () => undefined, subscribe: () => () => undefined, isApplying: () => true } })
+    const { handlers, spies } = deps({}, true)
     for (const c of ['game:primary', 'game:install', 'game:retry'] as const) expect(await handlers[c](undefined)).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
     expect(spies.primary).not.toHaveBeenCalled()
     expect(await handlers['game:stop'](undefined)).toMatchObject({ ok: true })
@@ -129,7 +137,7 @@ describe('IPC handlers: MC-World servers', () => {
   })
 
   it('game:playServer is refused while an update is handed over', async () => {
-    const { handlers, spies } = deps({ update: { state: () => ({ kind: 'idle' as const }), check: async () => undefined, apply: async () => undefined, subscribe: () => () => undefined, isApplying: () => true } })
+    const { handlers, spies } = deps({}, true)
     expect(await handlers['game:playServer']({ serverId: 'srv-1' })).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
     expect(spies.playOnServer).not.toHaveBeenCalled()
   })
@@ -351,6 +359,7 @@ describe('preload bridge', () => {
     await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
     await b.update.state(); await b.update.check(); await b.update.apply()
+    await b.update.whatsNew(); await b.update.dismissWhatsNew()
     await b.game.playServer('srv-1'); await b.servers.state(); await b.servers.refresh(); await b.servers.refreshStatuses()
     await b.world.takeLink(); await b.world.play({ seed: '-9223372036854775808', version: '26.3' })
     await b.servers.cancelWake(); await b.servers.players('336edf2f-5440-3042-a4c9-f112227e3de9')

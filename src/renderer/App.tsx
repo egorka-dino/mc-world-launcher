@@ -12,6 +12,7 @@ import type { Destination } from './components/Navigation'
 import { NicknameDialog } from './components/NicknameDialog'
 import { SeedWorldDialog } from './components/SeedWorldDialog'
 import { TopBar } from './components/TopBar'
+import { WhatsNew } from './components/WhatsNew'
 import {
   useAppInfo,
   useGameState,
@@ -20,6 +21,7 @@ import {
   useSettings,
   useUpdateState,
   useVersions,
+  useWhatsNew,
 } from './hooks/useLauncher'
 import { t } from './i18n/t'
 import PlayScreen from './screens/PlayScreen'
@@ -46,9 +48,10 @@ function Launcher({
   const { appInfo, appError } = useAppInfo(bridge)
   const mac = (appInfo?.platform ?? (preview ? 'darwin' : undefined)) === 'darwin'
   const update = useUpdateState(bridge)
+  const { value: whatsNew, setValue: setWhatsNew } = useWhatsNew(bridge)
   const { servers, refreshServers } = useServers(bridge)
   const waking = servers?.join?.kind === 'waking'
-  // The X on the ready banner hides it until the next start (the update still installs on quit).
+  // The X on the ready banner hides it until the next start.
   const [updateDismissed, setUpdateDismissed] = useState(false)
   const { versions, versionsError } = useVersions(bridge, settings?.showUnverified ?? false, versionRevision)
   // Every installable release: a server on any of them is played on its own version.
@@ -180,6 +183,9 @@ function Launcher({
           />
         }
       />
+      {whatsNew && !nickname && !seedLink && (
+        <WhatsNew release={whatsNew} update={bridge.update} onDismiss={() => setWhatsNew(null)} />
+      )}
       {nickname && (
         <NicknameDialog
           initialName={nickname.draft}

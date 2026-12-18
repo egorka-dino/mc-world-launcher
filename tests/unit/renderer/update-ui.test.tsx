@@ -1,10 +1,11 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { defaultSettings } from '@shared/settings'
 import type { UpdateState } from '@shared/update'
 import { createFakeBridge } from '@renderer/dev/fakeBridge'
 import { UpdateBanner } from '@renderer/components/UpdateBanner'
+import { WhatsNew } from '@renderer/components/WhatsNew'
 import { ru } from '@renderer/i18n/ru'
 import PlayScreen from '@renderer/screens/PlayScreen'
 import SettingsScreen from '@renderer/screens/SettingsScreen'
@@ -23,6 +24,17 @@ describe('update copy', () => {
 
 const ready = (canApplyNow = true): UpdateState => ({ kind: 'ready', version: '0.2.1', canApplyNow })
 const manual: UpdateState = { kind: 'manual', version: '0.2.1', url: 'https://mc-world.egorka.fun/launcher' }
+const notes = [
+  { version: '0.14.0', changes: ['Можно посмотреть изменения.'] },
+  { version: '0.13.0', changes: ['Ресурс-пак включается в настройках.'] },
+]
+
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+  })
+})
 
 function banner(update: Extract<UpdateState, { kind: 'ready' | 'manual' }>) {
   const onApply = vi.fn()
@@ -33,6 +45,16 @@ function banner(update: Extract<UpdateState, { kind: 'ready' | 'manual' }>) {
 }
 
 describe('UpdateBanner', () => {
+  it('opens the offer with changes from both versions before installing', async () => {
+    const { onApply } = banner({ kind: 'ready', version: '0.14.0', canApplyNow: true, notes })
+    await userEvent.click(screen.getByRole('button', { name: 'Посмотреть обновление' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Обновление лаунчера' }))
+    expect(dialog.getAllByRole('listitem').map((item) => item.textContent)).toEqual(notes.flatMap((note) => note.changes))
+    expect(onApply).not.toHaveBeenCalled()
+    await userEvent.click(dialog.getByRole('button', { name: 'Перезапустить и обновить' }))
+    expect(onApply).toHaveBeenCalledTimes(1)
+  })
+
   it('ready: status role, title, body, apply and dismiss', async () => {
     const { onApply, onDismiss } = banner({ kind: 'ready', version: '0.2.1', canApplyNow: true })
     const region = screen.getByRole('status')
@@ -56,6 +78,19 @@ describe('UpdateBanner', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Скачать' }))
     expect(onDownload).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('button', { name: 'Закрыть' })).toBeNull()
+  })
+})
+
+describe('WhatsNew', () => {
+  it('dismisses the installed version in one action', async () => {
+    const { bridge } = createFakeBridge()
+    const dismiss = vi.spyOn(bridge.update, 'dismissWhatsNew')
+    const onDismiss = vi.fn()
+    render(<WhatsNew release={{ version: '0.14.0', notes }} update={bridge.update} onDismiss={onDismiss} />)
+    const dialog = within(screen.getByRole('dialog', { name: 'Что нового' }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Понятно' }))
+    expect(dismiss).toHaveBeenCalledOnce()
+    expect(onDismiss).toHaveBeenCalledOnce()
   })
 })
 

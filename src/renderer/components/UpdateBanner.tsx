@@ -1,7 +1,8 @@
 import { ArrowUpCircle, X } from 'lucide-react'
 import type { UpdateState } from '@shared/update'
 import { t } from '../i18n/t'
-import { Button, IconButton } from './ui/Button'
+import { IconButton } from './ui/Button'
+import { UpdateAction } from './UpdateAction'
 
 /** The states that show a banner on the play screen (DESIGN §5.9); everything else is Settings only. */
 export function updateBannerState(update: UpdateState | undefined): Extract<UpdateState, { kind: 'ready' | 'manual' }> | undefined {
@@ -30,19 +31,12 @@ export function UpdateBanner({
         <ArrowUpCircle size={20} aria-hidden className="mt-0.5 shrink-0 text-accent-3" />
         <div>
           <p className="font-semibold">{t(ready ? 'update.readyTitle' : 'update.manualTitle', { version: update.version })}</p>
-          <p className="text-sm text-text-soft">{t(ready ? 'update.readyBody' : 'update.manualBody')}</p>
-          {blocked && <p className="text-sm text-accent-2">{t('update.busy')}</p>}
+          {!update.notes?.length && <p className="text-sm text-text-soft">{t(ready ? 'update.readyBody' : 'update.manualBody')}</p>}
+          {blocked && <p className="text-sm text-accent-2">{t(update.notes?.length ? 'update.waitForGame' : 'update.busy')}</p>}
         </div>
       </div>
       <div className="ml-auto flex flex-wrap items-center gap-1.5">
-        <Button
-          variant="primary"
-          className="px-3 text-sm"
-          disabled={blocked}
-          onClick={ready ? onApply : onDownload}
-        >
-          {t(ready ? 'update.apply' : 'update.download')}
-        </Button>
+        <UpdateAction key={update.version} update={update} primary className="px-3 text-sm" onConfirm={ready ? onApply : onDownload} />
         {ready && (
           <IconButton label={t('common.close')} onClick={onDismiss}>
             <X size={18} aria-hidden />

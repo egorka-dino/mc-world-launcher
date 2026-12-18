@@ -16,7 +16,8 @@ import { MemorySetting } from '../components/settings/MemorySetting'
 import { ResourcePackSetting } from '../components/settings/ResourcePackSetting'
 import { SettingError } from '../components/settings/SettingError'
 import { StatusIcon } from '../components/Status'
-import { Button, IconButton } from '../components/ui/Button'
+import { UpdateAction } from '../components/UpdateAction'
+import { IconButton } from '../components/ui/Button'
 import { t } from '../i18n/t'
 
 interface SettingsScreenProps {
@@ -252,18 +253,15 @@ export default function SettingsScreen({
               updateStatus(update)
             )}
           </span>
-          {update?.kind === 'ready' ? (
-            <Button
-              variant="primary"
-              disabled={!update.canApplyNow}
-              onClick={() => void invoke(bridge.update.apply)}
-            >
-              {t('update.apply')}
-            </Button>
-          ) : update?.kind === 'manual' ? (
-            <Button onClick={() => window.open(update.url, '_blank', 'noopener')}>
-              {t('update.download')}
-            </Button>
+          {update?.kind === 'ready' || update?.kind === 'manual' ? (
+            <UpdateAction
+              key={update.version}
+              update={update}
+              onConfirm={() => {
+                if (update.kind === 'ready') void invoke(bridge.update.apply)
+                else window.open(update.url, '_blank', 'noopener')
+              }}
+            />
           ) : (
             <IconButton
               label={t('update.check')}
@@ -274,7 +272,7 @@ export default function SettingsScreen({
             </IconButton>
           )}
           {update?.kind === 'ready' && !update.canApplyNow && (
-            <span className="basis-full text-[13px]">{t('update.busy')}</span>
+            <span className="basis-full text-[13px]">{t(update.notes?.length ? 'update.waitForGame' : 'update.busy')}</span>
           )}
         </dd>
       </dl>
