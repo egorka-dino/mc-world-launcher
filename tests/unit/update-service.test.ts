@@ -1,8 +1,10 @@
-import { generateKeyPairSync, sign } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UpdateBlockedError, UpdateService } from '../../src/main/update/UpdateService'
 import type { PlatformUpdater, UpdateEntry } from '../../src/main/update/UpdateService'
 import { manualUpdater } from '../../src/main/update/manualUpdater'
+import { ReleaseNotesHistory } from '../../src/main/update/releaseNotes'
+import { MemoryStore } from '../../src/adapters/store/memoryStore'
 import type { GameState } from '../../src/shared/lifecycle'
 import type { UpdateState } from '../../src/shared/update'
 
@@ -22,16 +24,35 @@ const manifestText = (version: string, over: Record<string, unknown> = {}) =>
 const signedWith = (text: string, k = keys) => sign(null, Buffer.from(text), k.privateKey).toString('base64')
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 
-function setup(opts: { remote?: string; current?: string; inPlace?: boolean; enabled?: boolean; kind?: GameState['kind'] } = {}) {
+const history = [
+  { version: '0.14.0', changes: ['Показываем, что изменилось.'] },
+  { version: '0.13.0', changes: ['Ресурс-пак можно включить в настройках.'] },
+  { version: '0.12.0', changes: ['Можно выбрать ресурс-пак.'] },
+]
+
+function setup(opts: {
+  remote?: string
+  current?: string
+  inPlace?: boolean
+  enabled?: boolean
+  kind?: GameState['kind']
+  notes?: 'valid' | 'tampered'
+  releaseHistory?: ReleaseNotesHistory
+} = {}) {
   let manifest: 'ok' | 'missing' | 'other-key' | 'tampered' | 'other-file' = 'ok'
   let remote = opts.remote ?? '0.2.1'
   let kind: GameState['kind'] = opts.kind ?? 'idle'
   let net: 'ok' | 'down' | 'bad' = 'ok'
   const fetchImpl = vi.fn(async (url: string) => {
     if (net === 'down') throw new TypeError('fetch failed')
+    const notes = JSON.stringify(history)
+    if (url.endsWith('release-history.json')) return new Response(opts.notes === 'tampered' ? '[]' : notes)
     if (url.endsWith('update-manifest.json') || url.endsWith('update-manifest.json.sig')) {
       if (manifest === 'missing') return new Response('', { status: 404 })
-      const text = manifestText(remote, manifest === 'other-file' ? { file: 'evil.zip' } : {})
+      const text = manifestText(remote, {
+        ...(manifest === 'other-file' ? { file: 'evil.zip' } : {}),
+        ...(opts.notes ? { notesSha256: createHash('sha256').update(notes).digest('hex') } : {}),
+      })
       const sig = signedWith(text, manifest === 'other-key' ? otherKeys : keys)
       const served = manifest === 'tampered' ? text.replace('"size":10', '"size":11') : text
       return new Response(url.endsWith('.sig') ? sig : served, { status: 200 })
@@ -39,16 +60,18 @@ function setup(opts: { remote?: string; current?: string; inPlace?: boolean; ena
     return new Response(net === 'bad' ? 'version: [' : feedYml(remote), { status: 200 })
   }) as unknown as typeof fetch
   const updater = {
+    ...(opts.notes ? { platform: 'mac' as const } : {}),
     canUpdateInPlace: vi.fn(async () => opts.inPlace ?? true),
     pickFile: vi.fn((f) => f.files[0]),
     download: vi.fn(async (_e: UpdateEntry, onProgress: (p: number) => void) => { onProgress(10); onProgress(60.7); onProgress(100) }),
     apply: vi.fn(async () => undefined),
-    startup: vi.fn(async () => ({})),
+    startup: vi.fn<PlatformUpdater['startup']>(async () => ({})),
   } satisfies PlatformUpdater
   const quit = vi.fn()
   const svc = new UpdateService({
     enabled: opts.enabled ?? true, currentVersion: opts.current ?? '0.2.0', feedUrl: FEED, downloadPageUrl: 'https://dl.test/launcher',
     fetch: fetchImpl, publicKey, updater, gameKind: () => kind, quit, logger,
+    ...(opts.releaseHistory ? { releaseHistory: opts.releaseHistory } : {}),
   })
   const seen: UpdateState[] = []
   svc.subscribe((s) => seen.push(s))
@@ -57,6 +80,48 @@ function setup(opts: { remote?: string; current?: string; inPlace?: boolean; ena
 
 beforeEach(() => { vi.useFakeTimers(); Object.values(logger).forEach((f) => f.mockClear()) })
 afterEach(() => vi.useRealTimers())
+
+describe('UpdateService: release notes', () => {
+  it('offers every signed change in the update range and waits for an explicit restart', async () => {
+    const t = setup({ notes: 'valid', current: '0.11.0', remote: '0.14.0' })
+    await t.svc.check()
+    expect(t.svc.state()).toMatchObject({ kind: 'ready', notes: history })
+    await t.svc.applyOnQuit()
+    expect(t.updater.apply).not.toHaveBeenCalled()
+    await t.svc.apply()
+    expect(t.updater.apply).toHaveBeenCalledWith({ relaunch: true })
+  })
+
+  it('shows verified notes for a manual update and keeps the normal update path if notes are altered', async () => {
+    const manual = setup({ notes: 'valid', current: '0.13.0', remote: '0.14.0', inPlace: false })
+    await manual.svc.check()
+    expect(manual.svc.state()).toMatchObject({ kind: 'manual', notes: history.slice(0, 1) })
+    const tampered = setup({ notes: 'tampered', current: '0.13.0', remote: '0.14.0' })
+    await tampered.svc.check()
+    expect(tampered.svc.state()).toEqual({ kind: 'ready', version: '0.14.0', canApplyNow: true })
+    expect(logger.warn).toHaveBeenCalledWith('could not read the release notes', expect.anything())
+  })
+
+  it('uses the previous app version even on the first update with release notes, and remembers dismissal across starts', async () => {
+    const store = new MemoryStore()
+    const boot = () => setup({ current: '0.14.0', releaseHistory: new ReleaseNotesHistory(store, '0.14.0', history) })
+    const first = boot()
+    first.updater.startup.mockResolvedValueOnce({ previousVersion: '0.12.0' })
+    const release = { version: '0.14.0', notes: history.slice(0, 2) }
+    expect(await first.svc.whatsNew()).toEqual(release)
+    const reopened = boot()
+    expect(await reopened.svc.whatsNew()).toEqual(release)
+    await reopened.svc.dismissWhatsNew()
+    const next = boot()
+    next.updater.startup.mockResolvedValueOnce({ previousVersion: '0.12.0' })
+    expect(await next.svc.whatsNew()).toBeNull()
+  })
+
+  it('does not show changelog on a fresh install', async () => {
+    const t = setup({ current: '0.14.0', releaseHistory: new ReleaseNotesHistory(new MemoryStore(), '0.14.0', history) })
+    expect(await t.svc.whatsNew()).toBeNull()
+  })
+})
 
 describe('UpdateService: versions', () => {
   it('newer → downloading with progress → ready', async () => {

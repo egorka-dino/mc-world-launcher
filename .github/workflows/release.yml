@@ -8,7 +8,7 @@ name: Release
 #  - The macOS and Windows update manifests are signed here with Ed25519.
 #
 # Assets (stable names, docs/PLAN-v0.2.md §2):
-#   MC-World-Launcher-mac-universal.dmg, .zip, latest-mac.yml, update-manifest.json, update-manifest.json.sig, SHA256SUMS.txt,
+#   MC-World-Launcher-mac-universal.dmg, .zip, latest-mac.yml, release-history.json, update-manifest.json, update-manifest.json.sig, SHA256SUMS.txt,
 #   MC-World-Launcher-windows-x64-setup.exe, latest.yml, update-manifest-windows.json, update-manifest-windows.json.sig
 on:
   push:
@@ -241,6 +241,7 @@ jobs:
           # the artifact of the build job is what latest-mac.yml says it is
           node scripts/verify-release-assets.mjs assets "$version"
           node scripts/verify-release-assets.mjs assets "$version" --windows
+          node scripts/release-notes.mjs CHANGELOG.md "$version" assets/release-history.json > release-notes.md
           # An API failure is a failure, not "no release". Only a missing release proceeds; a leftover draft of a failed run is replaced.
           found=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft)"')
           if [ -n "$found" ]; then
@@ -261,7 +262,7 @@ jobs:
           MCWL_UPDATE_SIGNING_KEY: ${{ secrets.MCWL_UPDATE_SIGNING_KEY }}
           VERSION: ${{ needs.build.outputs.tag }}
         run: |
-          node scripts/sign-update-manifest.mjs assets "${VERSION#v}"
+          node scripts/sign-update-manifest.mjs assets "${VERSION#v}" --notes assets/release-history.json
           node scripts/sign-update-manifest.mjs assets "${VERSION#v}" --windows
 
       - name: Publish the release
@@ -272,16 +273,17 @@ jobs:
           set -euo pipefail
           cd assets
           shasum -a 256 MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip MC-World-Launcher-windows-x64-setup.exe \
-            update-manifest.json update-manifest-windows.json > SHA256SUMS.txt
+            release-history.json update-manifest.json update-manifest-windows.json > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cd ..
           case "$TAG" in *-*) kind="--prerelease" ;; *) kind="" ;; esac
           # --verify-tag: never create the tag; a draft first, so nobody sees a release with missing files
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft $kind \
-            --title "MC World Launcher $TAG" --generate-notes \
+            --title "MC World Launcher $TAG" --notes-file release-notes.md \
             assets/MC-World-Launcher-mac-universal.dmg \
             assets/MC-World-Launcher-mac-universal.zip \
             assets/latest-mac.yml \
+            assets/release-history.json \
             assets/update-manifest.json \
             assets/update-manifest.json.sig \
             assets/MC-World-Launcher-windows-x64-setup.exe \
@@ -290,6 +292,6 @@ jobs:
             assets/update-manifest-windows.json.sig \
             assets/SHA256SUMS.txt
           have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | sort | join(" ")')
-          want="MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip MC-World-Launcher-windows-x64-setup.exe SHA256SUMS.txt latest-mac.yml latest.yml update-manifest-windows.json update-manifest-windows.json.sig update-manifest.json update-manifest.json.sig"
+          want="MC-World-Launcher-mac-universal.dmg MC-World-Launcher-mac-universal.zip MC-World-Launcher-windows-x64-setup.exe SHA256SUMS.txt latest-mac.yml latest.yml release-history.json update-manifest-windows.json update-manifest-windows.json.sig update-manifest.json update-manifest.json.sig"
           [ "$have" = "$want" ] || { echo "::error::the draft has the wrong assets: $have"; exit 1; }
           if [ -z "$kind" ]; then gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest; else gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false; fi

@@ -104,6 +104,7 @@ interface Marker {
 type Outcome = 'none' | 'busy' | 'rolled-back' | 'installed' | 'stuck' | 'confirmed'
 
 export class MacZipUpdater implements PlatformUpdater {
+  readonly platform = 'mac'
   private staged: { version: string; app: string } | undefined
   private readonly exec: Exec
   private readonly rm: (path: string) => Promise<void>
@@ -340,30 +341,39 @@ export class MacZipUpdater implements PlatformUpdater {
     }
   }
 
-  async startup(): Promise<{ failed?: { version: string; attempts: number } }> {
+  async startup(): Promise<{ failed?: { version: string; attempts: number }; previousVersion?: string }> {
     const marker = await this.readMarker()
     let changed = false
     let cleanup: string[] = []
-    if (marker.pending && marker.pending.to === this.d.currentVersion && (await this.isInstalledCopy(marker.pending.bundle))) {
+    const installed = marker.pending?.to === this.d.currentVersion && (await this.isInstalledCopy(marker.pending.bundle))
+      ? marker.pending
+      : undefined
+    if (installed) {
       // The copy the transaction installed is running: tell the waiting helper which pid to watch (and, if it never confirms, to stop).
-      await writeFile(join(this.updatesDir, `started-${marker.pending.txid}`), `${this.d.pid}\n`).catch(() => undefined)
+      await writeFile(join(this.updatesDir, `started-${installed.txid}`), `${this.d.pid}\n`).catch(() => undefined)
     }
     // The helper's journal decides what happened to the files; the version that happens to run is only a witness.
     const outcome = await this.helper('recover')
+    const result = () => ({
+      ...(marker.failed ? { failed: marker.failed } : {}),
+      ...(installed && (outcome === 'busy' || outcome === 'installed' || outcome === 'none')
+        ? { previousVersion: installed.from }
+        : {}),
+    })
     if (outcome === 'busy') {
       this.d.logger.info('an update is being installed by another process; leaving everything as it is')
-      return marker.failed ? { failed: marker.failed } : {}
+      return result()
     }
     if (marker.pending) {
       const { from, to, bundle } = marker.pending
       if (outcome === 'installed' && this.d.currentVersion === to) {
         // The new version is running: stay pending until it has proven healthy (confirmHealthy).
         this.d.logger.info('the new version started; waiting for the healthy-start confirmation', { bundle })
-        return marker.failed ? { failed: marker.failed } : {}
+        return result()
       }
       if (outcome === 'installed') {
         // Installed, but this is not the installed copy: another copy sharing the data folder. Touch nothing.
-        return marker.failed ? { failed: marker.failed } : {}
+        return result()
       }
       if (this.d.currentVersion === to && outcome === 'none') {
         this.d.logger.info(`update applied ${from} → ${to}`)
@@ -394,7 +404,7 @@ export class MacZipUpdater implements PlatformUpdater {
         this.d.logger.warn('could not delete update leftovers', { error: String(e) })
       }
     }
-    return marker.failed ? { failed: marker.failed } : {}
+    return result()
   }
 
   /**

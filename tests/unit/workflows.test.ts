@@ -54,6 +54,12 @@ describe('GitHub workflows', () => {
     expect(release.match(/verify-mac-app\.sh/g)?.length).toBeGreaterThanOrEqual(2)
   })
 
+  it('publishes the player changelog and signs the history linked by the macOS update', () => {
+    expect(release).toContain('scripts/release-notes.mjs CHANGELOG.md "$version" assets/release-history.json > release-notes.md')
+    expect(release).toContain('--notes-file release-notes.md')
+    expect(release).toContain('--notes assets/release-history.json')
+  })
+
   it('CI runs the production-bundle check on the folder it just built', () => {
     expect(workflows['ci.yml']).toContain('MCWL_BUNDLE_OUT=out pnpm exec vitest run tests/unit/production-bundle.test.ts')
   })

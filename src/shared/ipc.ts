@@ -10,7 +10,7 @@ import { seedWorldSchema } from './seedWorld'
 import type { SeedWorld, SeedWorldLink } from './seedWorld'
 import type { Settings, SettingsPatch } from './settings'
 import type { ResourcePackChoice } from './resourcePacks'
-import type { UpdateState } from './update'
+import type { UpdateState, WhatsNew } from './update'
 import { absolutePathSchema, settingsPatchSchema, usernameSchema } from './settings'
 import type { VersionList } from './versions'
 import type { WardrobeKind, WardrobePage, WardrobeSelection, WardrobeTexture } from './wardrobe'
@@ -77,6 +77,8 @@ export const INVOKE_CHANNELS = [
   'update:state',
   'update:check',
   'update:apply',
+  'update:whatsNew',
+  'update:dismissWhatsNew',
 ] as const
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
 
@@ -211,6 +213,8 @@ export interface LauncherBridge {
     check(): Promise<IpcResult<void>>
     /** Install the downloaded update and restart the launcher. */
     apply(): Promise<IpcResult<void>>
+    whatsNew(): Promise<IpcResult<WhatsNew | null>>
+    dismissWhatsNew(): Promise<IpcResult<void>>
   }
   on: {
     gameState(cb: (state: GameState) => void): Unsubscribe

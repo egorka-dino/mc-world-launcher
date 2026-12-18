@@ -5,6 +5,8 @@ import { app, dialog, ipcMain, safeStorage, screen, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createElectronStore } from '@adapters/store/electronStore'
+import changelog from '../../CHANGELOG.md?raw'
+import { parseReleaseNotes } from '@shared/releaseNotes.mjs'
 import { errorCodeSchema } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { INVOKE_CHANNELS } from '@shared/ipc'
@@ -18,6 +20,7 @@ import { UpdateService } from './update/UpdateService'
 import { e2eOverrides, resolveFeedUrl, resolveServersUrl, resolveSiteOrigin } from './update/feedUrl'
 import { MacZipUpdater } from './update/macZipUpdater'
 import { manualUpdater } from './update/manualUpdater'
+import { ReleaseNotesHistory } from './update/releaseNotes'
 import { WindowsNsisUpdater } from './update/windowsNsisUpdater'
 import { createLogBatcher, createStatePusher } from './throttle'
 import { attachCloseGuard } from './closeGuard'
@@ -51,7 +54,7 @@ function devFakeError(): ErrorCode | undefined {
   return parsed.success ? parsed.data : undefined
 }
 
-function buildContainer(): Container {
+function buildContainer(store: ReturnType<typeof createElectronStore>): Container {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
   const platform = process.platform === 'win32' || process.platform === 'linux' ? process.platform : 'darwin'
   return createContainer({
@@ -59,7 +62,7 @@ function buildContainer(): Container {
     home: homedir(),
     appVersion: app.getVersion(),
     system: { platform, arch, totalMemoryMb: Math.round(totalmem() / 1024 / 1024) },
-    store: createElectronStore(),
+    store,
     fakeError: devFakeError(),
     updateState: () => updateService?.state() ?? { kind: 'idle' },
     serversUrl: resolveServersUrl(process.env),
@@ -299,7 +302,7 @@ if (!app.requestSingleInstanceLock()) {
   let quitPending = false
   app.on('before-quit', (event) => {
     container?.controller.cancelWake()
-    if (quitHandled || (!quitPending && !updateService?.hasReady())) return
+    if (quitHandled || (!quitPending && !updateService?.canApplyOnQuit())) return
     event.preventDefault()
     if (quitPending) return
     quitPending = true
@@ -312,7 +315,8 @@ if (!app.requestSingleInstanceLock()) {
     if (!mainWindow && container) openMainWindow(container)
   })
   void app.whenReady().then(async () => {
-    const c = buildContainer()
+    const store = createElectronStore()
+    const c = buildContainer(store)
     await c.session.accounts?.restoreAccountKeys().catch(() => c.logger.warn('could not migrate saved accounts'))
     const adopted = await c.controller.adoptRunning()
     container = c
@@ -322,6 +326,9 @@ if (!app.requestSingleInstanceLock()) {
       feedUrl: resolveFeedUrl(process.env),
       ...(e2e.updatePublicKey ? { publicKey: e2e.updatePublicKey } : {}),
       downloadPageUrl: DOWNLOAD_PAGE_URL,
+      ...(process.platform === 'darwin'
+        ? { releaseHistory: new ReleaseNotesHistory(store, app.getVersion(), parseReleaseNotes(changelog)) }
+        : {}),
       updater:
         process.platform === 'darwin'
           ? new MacZipUpdater({

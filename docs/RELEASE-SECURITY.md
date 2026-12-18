@@ -19,6 +19,8 @@ and `update-manifest.json.sig` is the base64 ed25519 signature over **the exact 
 to agree with `latest-mac.yml` (version, file name, size, hash). Someone who can edit release assets but does not hold the private key
 can therefore not make a launcher install anything: they can only make updates fail.
 
+The macOS manifest includes an optional `notesSha256` for `release-history.json`. The launcher verifies this digest before displaying the notes. If the history cannot be verified or loaded, the binary still follows the usual signature and download checks. The first-launch dialog uses the changelog bundled in the installed app.
+
 Windows reads `latest.yml` and verifies `update-manifest-windows.json` with its corresponding `.sig`. The Windows manifest describes the NSIS installer and includes SHA-256 in addition to SHA-512. The download checks both digests and the size. Before executing the staged file, the launcher rechecks its SHA-256 and size. The launcher passes the NSIS installer `--updated /S /currentuser` after confirming the running copy matches its per-user registration.
 
 The app bundle keeps its **ad-hoc** signature (no Developer ID). That signature proves integrity only, not who made the bundle, which is

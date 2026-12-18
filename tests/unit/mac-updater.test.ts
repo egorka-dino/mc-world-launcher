@@ -331,18 +331,20 @@ describeMac('MacZipUpdater.startup / confirmHealthy', () => {
   const marker = (t: ReturnType<typeof make>) => JSON.parse(readFileSync(join(t.updates, 'state.json'), 'utf8'))
 
   it('no marker and no journal: nothing to do', async () => {
-    expect(await make().updater.startup()).toEqual({})
+    const { updater } = make()
+    expect(updater.platform).toBe('mac')
+    expect(await updater.startup()).toEqual({})
   })
 
   it('applied and finalized by the helper (no journal left) → pending cleared, staging deleted', async () => {
     const t = make({ helper: { recover: 'none' } })
-    withMarker(t, { pending: { ...pending, to: '0.2.0' } }) // running version equals the target
+    withMarker(t, { pending: { ...pending, from: '0.1.0', to: '0.2.0' } })
     mkdirSync(join(t.updates, '0.2.0'), { recursive: true })
-    expect(await t.updater.startup()).toEqual({})
-    expect(logger.info).toHaveBeenCalledWith('update applied 0.2.0 → 0.2.0')
+    expect(await t.updater.startup()).toEqual({ previousVersion: '0.1.0' })
+    expect(logger.info).toHaveBeenCalledWith('update applied 0.1.0 → 0.2.0')
     expect(marker(t).pending).toBeUndefined()
     expect(existsSync(join(t.updates, '0.2.0'))).toBe(false)
-    expect(readFileSync(join(t.userData, 'logs', 'update.log'), 'utf8')).toContain('update applied 0.2.0 → 0.2.0')
+    expect(readFileSync(join(t.userData, 'logs', 'update.log'), 'utf8')).toContain('update applied 0.1.0 → 0.2.0')
   })
 
   it('rolled back by the helper or by recovery → reported failed; the second rollback counts attempts; later starts still know', async () => {
@@ -376,7 +378,7 @@ describeMac('MacZipUpdater.startup / confirmHealthy', () => {
     const upd = new MacZipUpdater({ ...t.deps, currentVersion: '0.2.1' })
     withMarker(t, { pending })
     mkdirSync(join(t.updates, '0.2.1'), { recursive: true })
-    expect(await upd.startup()).toEqual({})
+    expect(await upd.startup()).toEqual({ previousVersion: '0.2.0' })
     expect(marker(t).pending).toBeDefined()
     expect(readFileSync(join(t.updates, 'started-tx-1'), 'utf8').trim()).toBe('4242')
     expect(existsSync(join(t.updates, 'confirmed-tx-1'))).toBe(false)

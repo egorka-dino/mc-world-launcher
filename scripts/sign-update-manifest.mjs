@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Writes and signs the update manifest of a release (docs/RELEASE-SECURITY.md).
-//   node scripts/sign-update-manifest.mjs <dist-folder> <version> [--windows] [--key-file <pem>] [--public-key <pem>]
+//   node scripts/sign-update-manifest.mjs <dist-folder> <version> [--windows] [--notes <path>] [--key-file <pem>] [--public-key <pem>]
 // The private key (PKCS#8 PEM, ed25519) comes from the MCWL_UPDATE_SIGNING_KEY environment variable (the GitHub secret) or --key-file.
 // Output next to the zip: update-manifest.json (version, zip name, size, sha512) and update-manifest.json.sig (base64 ed25519 signature
 // over the exact bytes of the json). The result is verified with build/update-public-key.pem before the script succeeds, so a secret
@@ -16,8 +16,8 @@ export const MANIFEST_FILE = 'update-manifest.json'
 export const SIGNATURE_FILE = 'update-manifest.json.sig'
 export const WINDOWS_MANIFEST_FILE = 'update-manifest-windows.json'
 
-/** The signature covers these exact bytes. The macOS manifest keeps its original format. */
-export function buildManifest(artifactPath, version, name = ZIP_NAME) {
+/** The signature covers these exact bytes. */
+export function buildManifest(artifactPath, version, name = ZIP_NAME, notesSha256) {
   const bytes = readFileSync(artifactPath)
   return `${JSON.stringify({
     schema: 1,
@@ -27,6 +27,7 @@ export function buildManifest(artifactPath, version, name = ZIP_NAME) {
     size: statSync(artifactPath).size,
     sha512: createHash('sha512').update(bytes).digest('base64'),
     ...(name === WINDOWS_INSTALLER ? { sha256: createHash('sha256').update(bytes).digest('hex') } : {}),
+    ...(notesSha256 ? { notesSha256 } : {}),
   })}\n`
 }
 
@@ -46,14 +47,16 @@ function main(argv) {
     return i === -1 ? undefined : args.splice(i, 2)[1]
   }
   const keyFile = opt('--key-file')
+  const notesFile = opt('--notes')
   const publicKeyFile = opt('--public-key') ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'build', 'update-public-key.pem')
   const [dist, version] = args
-  if (!dist || !version) throw new Error('usage: sign-update-manifest.mjs <dist-folder> <version> [--windows] [--key-file <pem>] [--public-key <pem>]')
+  if (!dist || !version) throw new Error('usage: sign-update-manifest.mjs <dist-folder> <version> [--windows] [--notes <path>] [--key-file <pem>] [--public-key <pem>]')
   const privateKey = keyFile ? readFileSync(keyFile, 'utf8') : process.env.MCWL_UPDATE_SIGNING_KEY
   if (!privateKey?.includes('PRIVATE KEY')) throw new Error('no signing key: set MCWL_UPDATE_SIGNING_KEY or pass --key-file')
   const artifact = windows ? WINDOWS_INSTALLER : ZIP_NAME
   const manifest = windows ? WINDOWS_MANIFEST_FILE : MANIFEST_FILE
-  const text = buildManifest(resolve(dist, artifact), version, artifact)
+  const notesSha256 = notesFile ? createHash('sha256').update(readFileSync(notesFile)).digest('hex') : undefined
+  const text = buildManifest(resolve(dist, artifact), version, artifact, notesSha256)
   const signature = signText(text, privateKey)
   if (!verifyText(text, signature, readFileSync(publicKeyFile, 'utf8'))) {
     throw new Error('the signature does not verify with the public key embedded in the app (wrong signing key?)')

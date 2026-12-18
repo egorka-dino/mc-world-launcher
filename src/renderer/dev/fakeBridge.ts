@@ -16,6 +16,8 @@ import { isBusy, reduce } from '../../core/lifecycle'
 import defaultSkin from '../assets/default-skin.png'
 import previewSkin from './assets/preview-skin.png'
 import previewCape from './assets/preview-cape.png'
+import changelog from '../../../CHANGELOG.md?raw'
+import { parseReleaseNotes } from '@shared/releaseNotes.mjs'
 
 declare const __MCWL_FAKE_ERROR__: string
 
@@ -405,6 +407,8 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         return ok(undefined)
       },
       apply: async () => ok(undefined),
+      whatsNew: async () => ok(null),
+      dismissWhatsNew: async () => ok(undefined),
     },
     on: {
       gameState: states.subscribe,
@@ -505,6 +509,11 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
 export function startPreview(refreshVersions: () => void) {
   const fake = createFakeBridge()
   const query = new URLSearchParams(location.search)
+  const notesVersion = '0.15.0'
+  const notes = parseReleaseNotes(changelog).filter(({ version }) => ['0.13.0', '0.14.0', notesVersion].includes(version))
+  if (query.get('whatsNew') === 'skipped') {
+    fake.bridge.update.whatsNew = async () => ok({ version: notesVersion, notes })
+  }
   fake.scenario(query.get('state') ?? __MCWL_FAKE_ERROR__)
   if (query.get('nickname') === 'empty') fake.toggleNickname()
   const accounts = query.get('accounts')
@@ -573,6 +582,7 @@ export function startPreview(refreshVersions: () => void) {
     checking: { kind: 'checking' },
     downloading: { kind: 'downloading', version: '0.2.1', percent: 47 },
     ready: { kind: 'ready', version: '0.2.1', canApplyNow: true },
+    'ready-with-notes': { kind: 'ready', version: notesVersion, canApplyNow: true, notes },
     'ready-busy': { kind: 'ready', version: '0.2.1', canApplyNow: false },
     manual: { kind: 'manual', version: '0.2.1', url: 'https://mc-world.egorka.fun/launcher' },
     error: { kind: 'error', code: 'UPDATE_APPLY_FAILED' },
@@ -582,6 +592,7 @@ export function startPreview(refreshVersions: () => void) {
     ['checking', 'Обновление: проверяем'],
     ['downloading', 'Обновление: скачиваем (47 %)'],
     ['ready', 'Обновление: готово'],
+    ['ready-with-notes', 'Обновление: готово, с изменениями'],
     ['ready-busy', 'Обновление: готово, занято'],
     ['manual', 'Обновление: скачать с сайта'],
     ['error', 'Обновление: ошибка'],
