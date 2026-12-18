@@ -7,7 +7,9 @@ const EXTERNAL_HOST_ALLOW_LIST = ['mc-world.egorka.fun']
 export function isAllowedExternalUrl(raw: string): boolean {
   try {
     const url = new URL(raw)
-    return url.protocol === 'https:' && EXTERNAL_HOST_ALLOW_LIST.includes(url.hostname)
+    if (url.protocol !== 'https:' || url.username || url.password) return false
+    return EXTERNAL_HOST_ALLOW_LIST.includes(url.hostname) ||
+      (url.origin === 'https://modrinth.com' && /^\/(mod|shader|resourcepack)\/[a-z\d-]+\/?$/i.test(url.pathname))
   } catch {
     return false
   }

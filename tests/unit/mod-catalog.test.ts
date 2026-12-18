@@ -83,6 +83,25 @@ describe('Modrinth mod catalog', () => {
     expect(await catalog.list(game, version)).toEqual({ supported: true, items: [], shaders: [], resourcepacks: [] })
     expect((await readdir(root, { recursive: true })).some((file) => /\.jar|\.tmp/.test(file))).toBe(false)
   })
+
+  it('opens project metadata with CDN gallery images and checks compatibility against the available file', async () => {
+    const source = new Modrinth(async (input) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/version')) return Response.json([
+        { ...versionData('Addon', 'Addon1'), loaders: ['forge'] },
+      ])
+      return Response.json({
+        ...project, body: '# What it does', categories: ['utility', 'optimization'],
+        additional_categories: ['utility'], game_versions: [version],
+        gallery: [{ url: 'https://cdn.modrinth.com/valid.png' }, { url: 'https://example.test/untrusted.png' }],
+      })
+    })
+    expect(await source.details({ id: 'Addon', kind: 'mod', version })).toEqual({
+      body: '# What it does', categories: ['utility', 'optimization'], downloads: 123,
+      gallery: [{ url: 'https://cdn.modrinth.com/valid.png', title: null }],
+      supportedVersions: [version], compatible: false, url: 'https://modrinth.com/mod/Addon',
+    })
+  })
 })
 
 describe('Modrinth shader catalog', () => {

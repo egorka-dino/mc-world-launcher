@@ -53,6 +53,8 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     listResourcePacks: async () => [{ id: 'workshop', name: 'Пак Мастерской' }],
     mods: {
       search: async () => ({ items: [], next: null }),
+      details: vi.fn(),
+      translations: async () => [],
       list: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
       change: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
     },
@@ -354,6 +356,8 @@ describe('preload bridge', () => {
     await b.session.signOut('336edf2f-5440-3042-a4c9-f112227e3de9'); await b.session.recheck(); await b.session.openProfile()
     await b.versions.list({ includeUnverified: false }); await b.game.state(); await b.game.primary(); await b.game.install(); await b.game.cancel()
     await b.mods.search({ kind: 'mod', version: '26.3', query: 'Sodium', offset: 0 })
+    await b.mods.details({ kind: 'mod', version: '26.3', id: 'AANobbMI' })
+    await b.mods.translations({ field: 'summary', items: [{ id: 'AANobbMI', text: 'Performance mod' }] })
     await b.mods.list('26.3')
     await b.mods.change({ kind: 'mod', version: '26.3', id: 'AANobbMI', action: 'install' })
     await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()

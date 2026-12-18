@@ -250,6 +250,11 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     app: { info: async () => ok({ version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb }) },
     mods: {
       search: async ({ kind, query }) => ok({ items: sampleMods[kind].title.toLowerCase().includes(query.toLowerCase()) ? [sampleMods[kind]] : [], next: null }),
+      translations: async () => ok([]),
+      details: async ({ id, kind, version }) => ok({
+        body: sampleMods[kind].description, categories: [], gallery: [], downloads: sampleMods[kind].downloads,
+        supportedVersions: [version], compatible: true, url: `https://modrinth.com/${kind}/${id}`,
+      }),
       list: async (version) => ok(modList(version)),
       change: async ({ kind, version, action }) => {
         if (action === 'remove') installedMods.delete(`${kind}:${version}`)

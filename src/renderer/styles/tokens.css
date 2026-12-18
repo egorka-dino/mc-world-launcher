@@ -788,6 +788,7 @@ button.workspace-option:hover:enabled {
   overflow-wrap: anywhere;
 }
 .catalog-actions {
+  grid-column: 4;
   justify-content: center;
   gap: 2px;
   min-width: 32px;
@@ -799,6 +800,109 @@ button.workspace-option:hover:enabled {
 }
 .catalog-actions [data-enabled='true'] {
   color: var(--color-accent);
+}
+.catalog-actions [aria-expanded='true'] svg {
+  rotate: 180deg;
+}
+.catalog-project {
+  grid-column: 2 / -1;
+  min-width: 0;
+  padding: 8px 0 4px;
+  border-top: 1px solid var(--color-border);
+}
+.catalog-project-meta,
+.catalog-project-meta > span,
+.catalog-gallery-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.catalog-project-meta {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--color-text-soft);
+  font-size: 13px;
+}
+.catalog-project-meta a {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}
+.catalog-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 6px 0;
+}
+.catalog-categories li {
+  padding: 2px 7px;
+  border-radius: var(--radius);
+  background: var(--color-panel-3);
+  font-size: 12px;
+}
+.catalog-versions {
+  margin: 8px 0;
+  color: var(--color-text-soft);
+  font-size: 13px;
+}
+.catalog-versions summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.catalog-versions p {
+  margin: 4px 0 0 14px;
+  overflow-wrap: anywhere;
+}
+.catalog-gallery {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: 10px 0;
+}
+.catalog-gallery img {
+  display: block;
+  max-height: clamp(150px, 30vh, 260px);
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: var(--radius);
+}
+.catalog-gallery-nav {
+  justify-content: center;
+  margin-top: 2px;
+  color: var(--color-text-soft);
+  font-size: 12px;
+}
+.catalog-markdown {
+  max-width: 72ch;
+  margin: 10px 0 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.catalog-markdown-toggle {
+  margin-bottom: 4px;
+}
+.catalog-markdown :where(p, ul, ol, blockquote, pre, table, h1, h2, h3, h4, h5, h6) {
+  margin: 0 0 0.6em;
+}
+.catalog-markdown :where(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.1em;
+  font-weight: 700;
+}
+.catalog-markdown :where(ul, ol) {
+  padding-inline-start: 1.5em;
+  list-style: revert;
+}
+.catalog-markdown :where(pre, blockquote) {
+  padding: 6px 10px;
+  background: var(--color-panel-3);
+}
+.catalog-markdown pre {
+  white-space: pre-wrap;
+}
+.catalog-markdown :where(th, td) {
+  padding: 4px 6px;
+  border: 1px solid var(--color-border);
 }
 .catalog-error {
   justify-content: space-between;
