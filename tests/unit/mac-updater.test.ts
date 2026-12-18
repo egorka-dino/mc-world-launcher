@@ -331,7 +331,9 @@ describeMac('MacZipUpdater.startup / confirmHealthy', () => {
   const marker = (t: ReturnType<typeof make>) => JSON.parse(readFileSync(join(t.updates, 'state.json'), 'utf8'))
 
   it('no marker and no journal: nothing to do', async () => {
-    expect(await make().updater.startup()).toEqual({})
+    const { updater } = make()
+    expect(updater.platform).toBe('mac')
+    expect(await updater.startup()).toEqual({})
   })
 
   it('applied and finalized by the helper (no journal left) → pending cleared, staging deleted', async () => {

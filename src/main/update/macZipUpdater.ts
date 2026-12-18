@@ -104,6 +104,7 @@ interface Marker {
 type Outcome = 'none' | 'busy' | 'rolled-back' | 'installed' | 'stuck' | 'confirmed'
 
 export class MacZipUpdater implements PlatformUpdater {
+  readonly platform = 'mac'
   private staged: { version: string; app: string } | undefined
   private readonly exec: Exec
   private readonly rm: (path: string) => Promise<void>
