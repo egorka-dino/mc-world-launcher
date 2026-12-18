@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { delimiter, join, relative } from 'node:path'
+import { basename, delimiter, join, relative } from 'node:path'
 import { z } from 'zod'
 import { LauncherError } from '@shared/errors'
 import { catalogModSchema, modIdSchema } from '@shared/mods'
+import { versionIdSchema } from '@shared/versions'
 import type { ModChange, ModList, ModPage, ModSearch } from '@shared/mods'
 import { SKIN_PINS } from '@shared/skins'
 import { fabricVersionJson } from '@core/skins'
@@ -20,6 +21,16 @@ const installedSchema = catalogModSchema.extend({
   dependencies: z.array(dependencySchema),
 })
 type Entry = z.infer<typeof installedSchema>
+const shaderEntrySchema = catalogModSchema.extend({
+  version: z.string(),
+  versionId: modIdSchema,
+  hash: modHashSchema,
+  file: z.string().regex(/^[\w][\w .()+-]{0,150}\.zip$/i),
+  versions: z.array(versionIdSchema),
+})
+type ShaderEntry = z.infer<typeof shaderEntrySchema>
+/** Iris (https://modrinth.com/mod/iris) reads shader packs; it and its Sodium dependency are installed as ordinary catalog mods. */
+export const IRIS_ID = 'YL57xq9U'
 const MAX_MODS = 256
 const MAX_INSTALL = 32
 
@@ -45,17 +56,56 @@ async function writeAtomic(file: string, contents: string): Promise<void> {
   }
 }
 
+/**
+ * Points Iris at a shader pack through config/iris.properties (it reads `shaderPack` and `enableShaders` on start).
+ * With `select` undefined it clears the selection when the removed pack is the selected one.
+ * A failure here is not worth failing the install: Iris then starts with whatever the player chose in the game.
+ */
+async function setIrisShader(gameDir: string, removed: string, select: string | undefined): Promise<void> {
+  const file = join(gameDir, 'config', 'iris.properties')
+  try {
+    const lines = (await readFile(file, 'utf8').catch((error: unknown) => {
+      if (!missing(error)) throw error
+      return ''
+    })).split(/\r?\n/).filter((line, index, all) => line || index < all.length - 1)
+    const key = (line: string) => /^\s*([^#!=:\s][^=:\s]*)\s*[=:]/.exec(line)?.[1]
+    const selected = lines.find((line) => key(line) === 'shaderPack')?.replace(/^[^=:]*[=:]\s*/, '').replace(/\\(.)/g, '$1')
+    if (!select && selected !== removed) return
+    const set = (all: string[], name: string, value: string): string[] =>
+      all.some((line) => key(line) === name) ? all.map((line) => key(line) === name ? `${name}=${value}` : line) : [...all, `${name}=${value}`]
+    const next = select
+      ? set(set(lines, 'shaderPack', select.replace(/[\\:=#! ]/g, (char) => `\\${char}`)), 'enableShaders', 'true')
+      : lines.filter((line) => key(line) !== 'shaderPack')
+    await mkdir(join(gameDir, 'config'), { recursive: true })
+    await writeAtomic(file, next.join('\n') + '\n')
+  } catch {
+    // See above.
+  }
+}
+
 /** The installed manifest is committed only after all required JARs have been verified and staged. */
 export class ModCatalog {
   private readonly changing = new Set<string>()
 
   constructor(private readonly root: string, private readonly source: Modrinth) {}
 
-  private dir(gameDir: string, version: string): string {
+  private base(gameDir: string): string {
     // Aliases of the same game folder should use the same set. Hashing also keeps the Windows paths short.
     const path = realish(gameDir)
     const folder = process.platform === 'win32' ? path.toLowerCase() : path
-    return join(this.root, createHash('sha256').update(folder).digest('hex'), version)
+    return join(this.root, createHash('sha256').update(folder).digest('hex'))
+  }
+
+  private dir(gameDir: string, version: string): string {
+    return join(this.base(gameDir), version)
+  }
+
+  private async readShaders(gameDir: string): Promise<Map<string, ShaderEntry>> {
+    const raw = await readFile(join(this.base(gameDir), 'shaders.json'), 'utf8').catch((error: unknown) => {
+      if (!missing(error)) throw error
+      return '[]'
+    })
+    return new Map(z.array(shaderEntrySchema).max(MAX_MODS).parse(JSON.parse(raw)).map((item) => [item.id, item]))
   }
 
   private async read(dir: string): Promise<Map<string, Entry>> {
@@ -73,19 +123,27 @@ export class ModCatalog {
 
   async list(gameDir: string, version: string): Promise<ModList> {
     const mods = await this.read(this.dir(gameDir, version))
+    const shaders = [...(await this.readShaders(gameDir)).values()].filter((item) => item.versions.includes(version))
     return {
       supported: Object.hasOwn(SKIN_PINS.profiles, version),
+      shaders: shaders.map(({ id, title, description, icon, downloads, version }) => ({ id, title, description, icon, downloads, version, enabled: true })),
       items: [...mods.values()].map(({ id, title, description, icon, downloads, version, enabled }) =>
         ({ id, title, description, icon, downloads, version, enabled })),
     }
   }
 
-  async change(gameDir: string, { version, id, action }: ModChange): Promise<ModList> {
+  async change(gameDir: string, { kind, version, id, action }: ModChange): Promise<ModList> {
     const dir = this.dir(gameDir, version)
-    if (this.changing.has(dir)) throw new LauncherError('ALREADY_RUNNING')
+    // One change at a time per game folder: shader packs and mods share the manifest directory and Iris.
+    const lock = this.base(gameDir)
+    if (this.changing.has(lock)) throw new LauncherError('ALREADY_RUNNING')
     if ((action === 'install' || action === 'enable') && !Object.hasOwn(SKIN_PINS.profiles, version)) throw unavailable()
-    this.changing.add(dir)
+    this.changing.add(lock)
     try {
+      if (kind === 'shader') {
+        await this.changeShader(gameDir, dir, version, id, action)
+        return await this.list(gameDir, version)
+      }
       const mods = await this.read(dir)
       const current = mods.get(id)
       if (action === 'install' || action === 'enable') {
@@ -102,8 +160,61 @@ export class ModCatalog {
       }
       return await this.list(gameDir, version)
     } finally {
-      this.changing.delete(dir)
+      this.changing.delete(lock)
     }
+  }
+
+  private async changeShader(gameDir: string, dir: string, gameVersion: string, id: string, action: ModChange['action']): Promise<void> {
+    if (action !== 'install' && action !== 'remove') throw unavailable()
+    const shaders = await this.readShaders(gameDir)
+    const current = shaders.get(id)
+    const packs = join(gameDir, 'shaderpacks')
+    const manifest = join(this.base(gameDir), 'shaders.json')
+    if (action === 'remove') {
+      if (!current) return
+      const versions = current.versions.filter((item) => item !== gameVersion)
+      if (versions.length) shaders.set(id, { ...current, versions })
+      else shaders.delete(id)
+      await writeAtomic(manifest, JSON.stringify([...shaders.values()]))
+      if (!versions.length) {
+        await rm(join(packs, current.file), { force: true })
+        await setIrisShader(gameDir, current.file, undefined)
+      }
+      return
+    }
+    // Look the pack up first: an unsupported version should fail before anything is downloaded.
+    const version = await this.source.latest(id, gameVersion, 'shader')
+    const file = version && jarFile(version, '.zip')
+    if (!version || !file || version.project_id !== id || shaders.size >= MAX_MODS) throw unavailable()
+    const name = basename(file.filename)
+    if (!shaderEntrySchema.shape.file.safeParse(name).success) throw unavailable()
+    // A shader pack does nothing without Iris (and Sodium, its required dependency).
+    await this.install(dir, gameVersion, IRIS_ID, await this.read(dir))
+    if (current?.versionId === version.id) {
+      shaders.set(id, { ...current, versions: [...new Set([...current.versions, gameVersion])] })
+    } else {
+      const taken = [...shaders.values()].some((item) => item.id !== id && item.file === name)
+      const exists = await lstat(join(packs, name)).then(() => true, () => false)
+      // Never overwrite a pack that the player put there themselves.
+      const target = taken || (exists && current?.file !== name) ? `${version.id}-${name}` : name
+      if (!shaderEntrySchema.shape.file.safeParse(target).success) throw unavailable()
+      await mkdir(packs, { recursive: true })
+      const temp = join(packs, `${target}.${randomUUID()}.tmp`)
+      try {
+        await this.source.download(file, temp)
+        await rename(temp, join(packs, target))
+      } catch (error) {
+        await rm(temp, { force: true }).catch(() => undefined)
+        throw error
+      }
+      if (current && current.file !== target) await rm(join(packs, current.file), { force: true })
+      shaders.set(id, {
+        ...await this.source.project(id), version: version.version_number, versionId: version.id,
+        hash: file.hashes.sha512, file: target, versions: [...new Set([...(current?.versions ?? []), gameVersion])],
+      })
+    }
+    await writeAtomic(manifest, JSON.stringify([...shaders.values()]))
+    await setIrisShader(gameDir, shaders.get(id)!.file, shaders.get(id)!.file)
   }
 
   private async install(dir: string, gameVersion: string, id: string, mods: Map<string, Entry>): Promise<void> {
@@ -174,7 +285,7 @@ export class ModCatalog {
 
   async prepare(gameDir: string, version: string): Promise<{ fabricId: string; modsFile: string } | undefined> {
     const dir = this.dir(gameDir, version)
-    if (this.changing.has(dir)) throw new LauncherError('ALREADY_RUNNING')
+    if (this.changing.has(this.base(gameDir))) throw new LauncherError('ALREADY_RUNNING')
     const enabled = [...(await this.read(dir)).values()].filter((item) => item.enabled)
     if (!enabled.length) return undefined
     const fabric = fabricVersionJson(version, SKIN_PINS)

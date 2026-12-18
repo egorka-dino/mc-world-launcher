@@ -53,8 +53,8 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     listResourcePacks: async () => [{ id: 'workshop', name: 'Пак Мастерской' }],
     mods: {
       search: async () => ({ items: [], next: null }),
-      list: async () => ({ supported: true, items: [] }),
-      change: async () => ({ supported: true, items: [] }),
+      list: async () => ({ supported: true, items: [], shaders: [] }),
+      change: async () => ({ supported: true, items: [], shaders: [] }),
     },
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
@@ -353,9 +353,9 @@ describe('preload bridge', () => {
     await b.session.selectAccount(null); await b.session.signIn(null); await b.session.cancelSignIn()
     await b.session.signOut('336edf2f-5440-3042-a4c9-f112227e3de9'); await b.session.recheck(); await b.session.openProfile()
     await b.versions.list({ includeUnverified: false }); await b.game.state(); await b.game.primary(); await b.game.install(); await b.game.cancel()
-    await b.mods.search({ version: '26.3', query: 'Sodium', offset: 0 })
+    await b.mods.search({ kind: 'mod', version: '26.3', query: 'Sodium', offset: 0 })
     await b.mods.list('26.3')
-    await b.mods.change({ version: '26.3', id: 'AANobbMI', action: 'install' })
+    await b.mods.change({ kind: 'mod', version: '26.3', id: 'AANobbMI', action: 'install' })
     await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
     await b.update.state(); await b.update.check(); await b.update.apply()

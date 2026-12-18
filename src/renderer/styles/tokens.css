@@ -713,6 +713,12 @@ button.workspace-option:hover:enabled {
   margin-left: auto;
   gap: 3px;
 }
+.catalog-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 5px;
+  background: var(--color-control-border);
+}
 .catalog-views button[aria-pressed='true'] {
   background: var(--color-selected);
   color: var(--color-selected-text);

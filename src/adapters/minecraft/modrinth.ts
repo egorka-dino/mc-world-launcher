@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises'
 import { z } from 'zod'
 import { LauncherError } from '@shared/errors'
 import { MOD_PAGE_SIZE, catalogModSchema, modIdSchema } from '@shared/mods'
-import type { CatalogMod, ModPage, ModSearch } from '@shared/mods'
+import type { CatalogKind, CatalogMod, ModPage, ModSearch } from '@shared/mods'
 import { readLimited } from '../http/readLimited'
 
 const API = 'https://api.modrinth.com/v2'
@@ -64,8 +64,11 @@ function project(id: string, value: z.infer<typeof projectSchema>): CatalogMod {
   }
 }
 
-export function jarFile(version: ModVersion): ModFile | undefined {
-  const jars = version.files.filter((file) => file.filename.toLowerCase().endsWith('.jar') && cdnUrl(file.url) && file.size <= MAX_FILE)
+/** The Modrinth loader a kind is filtered by: mods run on Fabric, shader packs are read by Iris. */
+const LOADER: Record<CatalogKind, string> = { mod: 'fabric', shader: 'iris' }
+
+export function jarFile(version: ModVersion, extension = '.jar'): ModFile | undefined {
+  const jars = version.files.filter((file) => file.filename.toLowerCase().endsWith(extension) && cdnUrl(file.url) && file.size <= MAX_FILE)
   return jars.find((file) => file.primary) ?? (jars.length === 1 ? jars[0] : undefined)
 }
 
@@ -81,10 +84,12 @@ export class Modrinth {
     return schema.parse(JSON.parse(Buffer.from(await readLimited(response, 16 * 1024 * 1024)).toString('utf8')))
   }
 
-  async search({ query, version, offset }: ModSearch): Promise<ModPage> {
+  async search({ kind, query, version, offset }: ModSearch): Promise<ModPage> {
     const params = new URLSearchParams({
       query, offset: String(offset), limit: String(MOD_PAGE_SIZE),
-      facets: JSON.stringify([['project_type:mod'], ['categories:fabric'], [`versions:${version}`], ['client_side!=unsupported']]),
+      facets: JSON.stringify(kind === 'mod'
+        ? [['project_type:mod'], ['categories:fabric'], [`versions:${version}`], ['client_side!=unsupported']]
+        : [['project_type:shader'], ['categories:iris'], [`versions:${version}`]]),
     })
     const { hits, total_hits: total } = await this.json(`/search?${params}`, searchSchema)
     const next = offset + hits.length
@@ -99,12 +104,12 @@ export class Modrinth {
     return this.json(`/version/${id}`, versionSchema)
   }
 
-  async latest(id: string, gameVersion: string): Promise<ModVersion | undefined> {
-    const params = new URLSearchParams({ loaders: '["fabric"]', game_versions: JSON.stringify([gameVersion]) })
+  async latest(id: string, gameVersion: string, kind: CatalogKind = 'mod'): Promise<ModVersion | undefined> {
+    const params = new URLSearchParams({ loaders: JSON.stringify([LOADER[kind]]), game_versions: JSON.stringify([gameVersion]) })
     const versions = await this.json(`/project/${id}/version?${params}`, z.array(versionSchema))
     const priority = { release: 0, beta: 1, alpha: 2 }
     return versions
-      .filter((version) => version.project_id === id && compatibleMod(version, gameVersion) && jarFile(version))
+      .filter((version) => version.project_id === id && compatibleMod(version, gameVersion, kind) && jarFile(version, kind === 'mod' ? '.jar' : '.zip'))
       .sort((a, b) => priority[a.version_type] - priority[b.version_type] || Date.parse(b.date_published) - Date.parse(a.date_published))[0]
   }
 
@@ -130,6 +135,6 @@ export class Modrinth {
   }
 }
 
-export function compatibleMod(version: ModVersion, gameVersion: string): boolean {
-  return version.game_versions.includes(gameVersion) && version.loaders.includes('fabric')
+export function compatibleMod(version: ModVersion, gameVersion: string, kind: CatalogKind = 'mod'): boolean {
+  return version.game_versions.includes(gameVersion) && version.loaders.includes(LOADER[kind])
 }
