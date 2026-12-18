@@ -45,7 +45,7 @@ async function writeAtomically(path: string, value: string): Promise<void> {
   }
 }
 
-function updatePackList(options: string, key: string, managed: ReadonlySet<string>, active?: string): string {
+export function updatePackList(options: string, key: string, managed: ReadonlySet<string>, active?: string): string {
   const pattern = new RegExp(`^${key}:([^\\r\\n]*)`, 'm')
   const match = pattern.exec(options)
   if (!match) {

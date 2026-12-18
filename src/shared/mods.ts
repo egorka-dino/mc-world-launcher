@@ -3,7 +3,7 @@ import { versionIdSchema } from './versions'
 
 export const modIdSchema = z.string().regex(/^[A-Za-z0-9]{1,32}$/)
 export const MOD_PAGE_SIZE = 20
-export const catalogKindSchema = z.enum(['mod', 'shader'])
+export const catalogKindSchema = z.enum(['mod', 'shader', 'resourcepack'])
 export const modSearchSchema = z.object({
   kind: catalogKindSchema,
   version: versionIdSchema,
@@ -31,4 +31,5 @@ export const catalogModSchema = z.object({
 export type CatalogMod = z.infer<typeof catalogModSchema>
 export interface ModPage { items: CatalogMod[]; next: number | null }
 export interface InstalledMod extends CatalogMod { version: string; enabled: boolean }
-export interface ModList { supported: boolean; items: InstalledMod[]; shaders: InstalledMod[] }
+/** `supported` is about Fabric (mods, shaders); resource packs do not depend on a loader and work on any version. */
+export interface ModList { supported: boolean; items: InstalledMod[]; shaders: InstalledMod[]; resourcepacks: InstalledMod[] }

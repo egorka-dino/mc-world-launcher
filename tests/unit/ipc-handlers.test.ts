@@ -53,8 +53,8 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     listResourcePacks: async () => [{ id: 'workshop', name: 'Пак Мастерской' }],
     mods: {
       search: async () => ({ items: [], next: null }),
-      list: async () => ({ supported: true, items: [], shaders: [] }),
-      change: async () => ({ supported: true, items: [], shaders: [] }),
+      list: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
+      change: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
     },
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,

@@ -236,6 +236,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
 
   const sampleMods = {
     mod: { id: 'AANobbMI', title: 'Sodium', description: 'Оптимизация рендеринга Minecraft.', icon: null, downloads: 265_000_000 },
+    resourcepack: { id: 'RLUn97gP', title: 'Faithful 32x', description: 'Привычный вид игры, но чётче.', icon: null, downloads: 9_000_000 },
     shader: { id: 'HVnmMxH1', title: 'Complementary Shaders - Reimagined', description: 'Красивые шейдеры для любого компьютера.', icon: null, downloads: 12_000_000 },
   }
   const installedMods = new Map<string, InstalledMod>()
@@ -243,6 +244,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     supported: true,
     items: installedMods.has(`mod:${version}`) ? [installedMods.get(`mod:${version}`)!] : [],
     shaders: installedMods.has(`shader:${version}`) ? [installedMods.get(`shader:${version}`)!] : [],
+    resourcepacks: installedMods.has(`resourcepack:${version}`) ? [installedMods.get(`resourcepack:${version}`)!] : [],
   })
   const bridge: LauncherBridge = {
     app: { info: async () => ok({ version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb }) },
