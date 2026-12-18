@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Box, Check, ChevronDown, Download, HardDrive, LoaderCircle, Package, Plus, Power, Puzzle, RotateCw, Search, Sparkles, Trash2 } from 'lucide-react'
+import { Box, Check, ChevronDown, Download, HardDrive, LoaderCircle, Package, Palette, Plus, Power, Puzzle, RotateCw, Search, Sparkles, Trash2 } from 'lucide-react'
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
 import type { CatalogKind, CatalogMod, ModChange, ModList, ModPage } from '@shared/mods'
@@ -10,6 +10,12 @@ import { errorCopy, t } from '../i18n/t'
 
 const downloads = new Intl.NumberFormat('ru', { notation: 'compact' })
 const whole = new Intl.NumberFormat('ru')
+
+const SEARCH = { mod: 'catalog.search', shader: 'catalog.searchShaders', resourcepack: 'catalog.searchResourcepacks' } as const
+const EMPTY = {
+  browse: { mod: 'catalog.noResults', shader: 'catalog.noShaders', resourcepack: 'catalog.noResourcepacks' },
+  installed: { mod: 'catalog.noInstalled', shader: 'catalog.noInstalledShaders', resourcepack: 'catalog.noInstalledResourcepacks' },
+} as const
 
 function ModIcon({ mod }: { mod: CatalogMod }) {
   const [failed, setFailed] = useState(false)
@@ -46,7 +52,8 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
     return () => { active = false }
   }, [bridge, version, revisions.list])
 
-  const supported = list?.supported
+  // Mods and shaders need Fabric; resource packs work on any version.
+  const supported = kind === 'resourcepack' ? list !== undefined : list?.supported
   useEffect(() => {
     if (!supported) return
     let active = true
@@ -112,7 +119,7 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
   }
 
   const error = listError ?? (view === 'browse' ? searchError : undefined)
-  const own = kind === 'mod' ? list?.items : list?.shaders
+  const own = kind === 'mod' ? list?.items : kind === 'shader' ? list?.shaders : list?.resourcepacks
   const installed = new Map(own?.map((mod) => [mod.id, mod]))
   const items = view === 'installed' ? own : page?.items
   const unavailable = view === 'browse' && supported === false
@@ -121,13 +128,16 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
     <section className="workspace-page catalog" aria-label={t('nav.catalog')}>
       <header className="catalog-toolbar">
         <h1>{t('nav.catalog')}</h1>
-        <span className="catalog-target" aria-label={`Minecraft ${version}, Fabric`}>{version} · Fabric</span>
+        <span className="catalog-target" aria-label={kind === 'resourcepack' ? `Minecraft ${version}` : `Minecraft ${version}, Fabric`}>{kind === 'resourcepack' ? version : `${version} · Fabric`}</span>
         <div className="catalog-views">
           <IconButton label={t('catalog.mods')} aria-pressed={kind === 'mod'} onClick={() => switchKind('mod')}>
             <Puzzle size={18} aria-hidden />
           </IconButton>
           <IconButton label={t('catalog.shaders')} aria-pressed={kind === 'shader'} onClick={() => switchKind('shader')}>
             <Sparkles size={18} aria-hidden />
+          </IconButton>
+          <IconButton label={t('catalog.resourcepacks')} aria-pressed={kind === 'resourcepack'} onClick={() => switchKind('resourcepack')}>
+            <Palette size={18} aria-hidden />
           </IconButton>
           <span className="catalog-divider" aria-hidden />
           <IconButton label={t('catalog.browse')} aria-pressed={view === 'browse'} onClick={() => setView('browse')}>
@@ -141,7 +151,7 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
       {view === 'browse' && supported && (
         <label className="catalog-search">
           <Search size={17} aria-hidden />
-          <input type="search" aria-label={t(kind === 'mod' ? 'catalog.search' : 'catalog.searchShaders')} placeholder={t(kind === 'mod' ? 'catalog.search' : 'catalog.searchShaders')} maxLength={120} value={query} onChange={(event) => {
+          <input type="search" aria-label={t(SEARCH[kind])} placeholder={t(SEARCH[kind])} maxLength={120} value={query} onChange={(event) => {
             searchGeneration.current++
             setQuery(event.target.value)
             setPage(undefined)
@@ -159,7 +169,7 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
       )}
       {unavailable ? <p className="workspace-state">{t('catalog.unsupported')}</p>
         : !items && !error ? <div className="workspace-state" role="status"><StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.loading')} /></div>
-        : items?.length === 0 && !error ? <p className="workspace-state">{t(view === 'browse' ? (kind === 'mod' ? 'catalog.noResults' : 'catalog.noShaders') : (kind === 'mod' ? 'catalog.noInstalled' : 'catalog.noInstalledShaders'))}</p>
+        : items?.length === 0 && !error ? <p className="workspace-state">{t(EMPTY[view][kind])}</p>
         : null}
       {items && items.length > 0 && (
         <ul className="workspace-panel catalog-list" aria-label={t(view === 'browse' ? 'catalog.browse' : 'catalog.installed')}>

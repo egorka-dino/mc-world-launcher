@@ -64,8 +64,8 @@ function project(id: string, value: z.infer<typeof projectSchema>): CatalogMod {
   }
 }
 
-/** The Modrinth loader a kind is filtered by: mods run on Fabric, shader packs are read by Iris. */
-const LOADER: Record<CatalogKind, string> = { mod: 'fabric', shader: 'iris' }
+/** The Modrinth loader a kind is filtered by: mods run on Fabric, shader packs are read by Iris. Resource packs have none. */
+const LOADER: Record<CatalogKind, string | undefined> = { mod: 'fabric', shader: 'iris', resourcepack: undefined }
 
 export function jarFile(version: ModVersion, extension = '.jar'): ModFile | undefined {
   const jars = version.files.filter((file) => file.filename.toLowerCase().endsWith(extension) && cdnUrl(file.url) && file.size <= MAX_FILE)
@@ -89,7 +89,9 @@ export class Modrinth {
       query, offset: String(offset), limit: String(MOD_PAGE_SIZE),
       facets: JSON.stringify(kind === 'mod'
         ? [['project_type:mod'], ['categories:fabric'], [`versions:${version}`], ['client_side!=unsupported']]
-        : [['project_type:shader'], ['categories:iris'], [`versions:${version}`]]),
+        : kind === 'shader'
+          ? [['project_type:shader'], ['categories:iris'], [`versions:${version}`]]
+          : [['project_type:resourcepack'], [`versions:${version}`]]),
     })
     const { hits, total_hits: total } = await this.json(`/search?${params}`, searchSchema)
     const next = offset + hits.length
@@ -105,7 +107,8 @@ export class Modrinth {
   }
 
   async latest(id: string, gameVersion: string, kind: CatalogKind = 'mod'): Promise<ModVersion | undefined> {
-    const params = new URLSearchParams({ loaders: JSON.stringify([LOADER[kind]]), game_versions: JSON.stringify([gameVersion]) })
+    const loader = LOADER[kind]
+    const params = new URLSearchParams({ ...(loader ? { loaders: JSON.stringify([loader]) } : {}), game_versions: JSON.stringify([gameVersion]) })
     const versions = await this.json(`/project/${id}/version?${params}`, z.array(versionSchema))
     const priority = { release: 0, beta: 1, alpha: 2 }
     return versions
@@ -136,5 +139,6 @@ export class Modrinth {
 }
 
 export function compatibleMod(version: ModVersion, gameVersion: string, kind: CatalogKind = 'mod'): boolean {
-  return version.game_versions.includes(gameVersion) && version.loaders.includes(LOADER[kind])
+  const loader = LOADER[kind]
+  return version.game_versions.includes(gameVersion) && (!loader || version.loaders.includes(loader))
 }

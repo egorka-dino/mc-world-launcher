@@ -80,7 +80,7 @@ describe('Modrinth mod catalog', () => {
   it('leaves neither installed entries nor partially installed jars after a corrupt dependency download', async () => {
     const { catalog, game } = fixture('/Exact.jar')
     await expect(catalog.change(game, { kind: 'mod', version, id: 'Addon', action: 'install' })).rejects.toMatchObject({ code: 'CHECKSUM_MISMATCH' })
-    expect(await catalog.list(game, version)).toEqual({ supported: true, items: [], shaders: [] })
+    expect(await catalog.list(game, version)).toEqual({ supported: true, items: [], shaders: [], resourcepacks: [] })
     expect((await readdir(root, { recursive: true })).some((file) => /\.jar|\.tmp/.test(file))).toBe(false)
   })
 })
@@ -153,5 +153,72 @@ describe('Modrinth shader catalog', () => {
     await catalog.change(game, { kind: 'shader', version, id: 'Shader', action: 'remove' })
     expect(await readdir(join(game, 'shaderpacks'))).toEqual(['Pack1.zip'])
     expect(await readFile(join(game, 'shaderpacks', 'Pack1.zip'), 'utf8')).toBe('mine')
+  })
+})
+
+describe('Modrinth resource pack catalog', () => {
+  let root: string
+  beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'mcwl-packs-')) })
+  afterEach(async () => { await rm(root, { force: true, recursive: true }) })
+
+  const zip = Buffer.from('resource pack fixture')
+  const zipHash = createHash('sha512').update(zip).digest('hex')
+  // Not a Fabric profile: resource packs work on a vanilla version that has no mod support.
+  const plain = '1.20.4'
+  const pack = { ...project, title: 'Faithful' }
+  const data = {
+    id: 'Pack1', project_id: 'Pack', version_number: '1.0', version_type: 'release', date_published: '2026-12-01T10:00:00Z',
+    game_versions: [plain], loaders: ['minecraft'], dependencies: [],
+    files: [{ url: 'https://cdn.modrinth.com/Pack1.zip', filename: 'Faithful 32x.zip', primary: true, size: zip.length, hashes: { sha512: zipHash } }],
+  }
+
+  function fixture() {
+    const fetch = vi.fn(async (value: string | URL | Request) => {
+      const url = new URL(String(value))
+      if (url.pathname === '/v2/search') {
+        expect(JSON.parse(url.searchParams.get('facets')!)).toEqual([['project_type:resourcepack'], [`versions:${plain}`]])
+        return Response.json({ hits: [{ ...pack, project_id: 'Pack' }], total_hits: 1 })
+      }
+      if (url.pathname === '/v2/project/Pack/version') {
+        expect(url.searchParams.has('loaders')).toBe(false)
+        expect(JSON.parse(url.searchParams.get('game_versions')!)).toEqual([plain])
+        return Response.json([data])
+      }
+      if (url.pathname === '/v2/project/Pack') return Response.json(pack)
+      if (url.hostname === 'cdn.modrinth.com') return new Response(zip)
+      throw new Error(`Unexpected request for ${url.href}`)
+    })
+    return { catalog: new ModCatalog(join(root, 'data'), new Modrinth(fetch)), game: join(root, 'game') }
+  }
+  const request = (action: 'install' | 'remove') => ({ kind: 'resourcepack' as const, version: plain, id: 'Pack', action })
+
+  it('installs on a version without Fabric, enables it next to the packs already on, and removes only itself', async () => {
+    const { catalog, game } = fixture()
+    expect(await catalog.search({ kind: 'resourcepack', query: 'Faith', version: plain, offset: 0 })).toMatchObject({ items: [{ id: 'Pack' }] })
+    await mkdir(game, { recursive: true })
+    await writeFile(join(game, 'options.txt'), 'lang:ru_ru\nresourcePacks:["vanilla","file/Mine.zip"]\nincompatibleResourcePacks:["file/Faithful 32x.zip"]\n')
+    const list = await catalog.change(game, request('install'))
+    expect(list.resourcepacks).toMatchObject([{ id: 'Pack', title: 'Faithful', enabled: true }])
+    expect(list.items).toEqual([])
+    expect(await readFile(join(game, 'resourcepacks', 'Faithful 32x.zip'))).toEqual(zip)
+    expect(await readFile(join(game, 'options.txt'), 'utf8')).toBe(
+      'lang:ru_ru\nresourcePacks:["vanilla","file/Mine.zip","file/Faithful 32x.zip"]\nincompatibleResourcePacks:[]\n')
+    expect((await catalog.change(game, request('install'))).resourcepacks).toHaveLength(1)
+    expect((await readFile(join(game, 'options.txt'), 'utf8')).match(/Faithful/g)).toHaveLength(1)
+    expect(await catalog.prepare(game, plain)).toBeUndefined()
+    const after = await catalog.change(game, request('remove'))
+    expect(after.resourcepacks).toEqual([])
+    expect(await readdir(join(game, 'resourcepacks'))).toEqual([])
+    expect(await readFile(join(game, 'options.txt'), 'utf8')).toBe('lang:ru_ru\nresourcePacks:["vanilla","file/Mine.zip"]\nincompatibleResourcePacks:[]\n')
+  })
+
+  it('leaves the Workshop pack and a missing or unreadable options.txt alone', async () => {
+    const { catalog, game } = fixture()
+    await catalog.change(game, request('install'))
+    expect(await readFile(join(game, 'options.txt'), 'utf8')).toBe('resourcePacks:["file/Faithful 32x.zip"]\n')
+    await catalog.change(game, request('remove'))
+    await writeFile(join(game, 'options.txt'), 'resourcePacks:not json\n')
+    await expect(catalog.change(game, request('install'))).resolves.toMatchObject({ resourcepacks: [{ id: 'Pack' }] })
+    expect(await readFile(join(game, 'options.txt'), 'utf8')).toBe('resourcePacks:not json\n')
   })
 })
