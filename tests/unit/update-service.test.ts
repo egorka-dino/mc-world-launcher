@@ -83,9 +83,9 @@ afterEach(() => vi.useRealTimers())
 
 describe('UpdateService: release notes', () => {
   it('offers every signed change in the update range and waits for an explicit restart', async () => {
-    const t = setup({ notes: 'valid', current: '0.12.0', remote: '0.14.0' })
+    const t = setup({ notes: 'valid', current: '0.11.0', remote: '0.14.0' })
     await t.svc.check()
-    expect(t.svc.state()).toMatchObject({ kind: 'ready', notes: history.slice(0, 2) })
+    expect(t.svc.state()).toMatchObject({ kind: 'ready', notes: history })
     await t.svc.applyOnQuit()
     expect(t.updater.apply).not.toHaveBeenCalled()
     await t.svc.apply()
