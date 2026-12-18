@@ -58,6 +58,7 @@ describe('GitHub workflows', () => {
     expect(release).toContain('scripts/release-notes.mjs CHANGELOG.md "$version" assets/release-history.json > release-notes.md')
     expect(release).toContain('--notes-file release-notes.md')
     expect(release).toContain('--notes assets/release-history.json')
+    expect(release).toContain('--windows --notes assets/release-history.json')
   })
 
   it('CI runs the production-bundle check on the folder it just built', () => {

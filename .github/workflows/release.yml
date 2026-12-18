@@ -263,7 +263,7 @@ jobs:
           VERSION: ${{ needs.build.outputs.tag }}
         run: |
           node scripts/sign-update-manifest.mjs assets "${VERSION#v}" --notes assets/release-history.json
-          node scripts/sign-update-manifest.mjs assets "${VERSION#v}" --windows
+          node scripts/sign-update-manifest.mjs assets "${VERSION#v}" --windows --notes assets/release-history.json
 
       - name: Publish the release
         env:

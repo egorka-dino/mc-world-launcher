@@ -275,7 +275,7 @@ export class UpdateService implements UpdateController {
       return
     }
     let notes: ReleaseNote[] = []
-    if (notesSha256 && this.d.updater.platform === 'mac') {
+    if (notesSha256 && (this.d.updater.platform === 'mac' || this.d.updater.platform === 'windows')) {
       try {
         const releases = await fetchReleaseNotes(this.d.feedUrl, notesSha256, this.d.fetch)
         notes = notesBetween(releases, this.d.currentVersion, feed.version)

@@ -509,8 +509,11 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
 export function startPreview(refreshVersions: () => void) {
   const fake = createFakeBridge()
   const query = new URLSearchParams(location.search)
-  const notesVersion = '0.15.0'
-  const notes = parseReleaseNotes(changelog).filter(({ version }) => ['0.13.0', '0.14.0', notesVersion].includes(version))
+  const notesVersion = '0.15.1'
+  const notes = parseReleaseNotes(changelog).filter(({ version }) => ['0.14.0', '0.15.0', notesVersion].includes(version))
+  if (query.get('platform') === 'windows') {
+    fake.bridge.app.info = async () => ok({ version: '0.1.0', platform: 'win32', arch: 'x64', totalMemoryMb: 16_384 })
+  }
   if (query.get('whatsNew') === 'skipped') {
     fake.bridge.update.whatsNew = async () => ok({ version: notesVersion, notes })
   }

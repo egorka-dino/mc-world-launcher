@@ -37,6 +37,7 @@ function setup(opts: {
   enabled?: boolean
   kind?: GameState['kind']
   notes?: 'valid' | 'tampered'
+  platform?: 'mac' | 'windows'
   releaseHistory?: ReleaseNotesHistory
 } = {}) {
   let manifest: 'ok' | 'missing' | 'other-key' | 'tampered' | 'other-file' = 'ok'
@@ -47,10 +48,11 @@ function setup(opts: {
     if (net === 'down') throw new TypeError('fetch failed')
     const notes = JSON.stringify(history)
     if (url.endsWith('release-history.json')) return new Response(opts.notes === 'tampered' ? '[]' : notes)
-    if (url.endsWith('update-manifest.json') || url.endsWith('update-manifest.json.sig')) {
+    if (/update-manifest(-windows)?\.json(\.sig)?$/.test(url)) {
       if (manifest === 'missing') return new Response('', { status: 404 })
       const text = manifestText(remote, {
         ...(manifest === 'other-file' ? { file: 'evil.zip' } : {}),
+        ...(opts.platform === 'windows' ? { sha256: 'a'.repeat(64) } : {}),
         ...(opts.notes ? { notesSha256: createHash('sha256').update(notes).digest('hex') } : {}),
       })
       const sig = signedWith(text, manifest === 'other-key' ? otherKeys : keys)
@@ -60,7 +62,7 @@ function setup(opts: {
     return new Response(net === 'bad' ? 'version: [' : feedYml(remote), { status: 200 })
   }) as unknown as typeof fetch
   const updater = {
-    ...(opts.notes ? { platform: 'mac' as const } : {}),
+    ...(opts.platform ?? opts.notes ? { platform: opts.platform ?? ('mac' as const) } : {}),
     canUpdateInPlace: vi.fn(async () => opts.inPlace ?? true),
     pickFile: vi.fn((f) => f.files[0]),
     download: vi.fn(async (_e: UpdateEntry, onProgress: (p: number) => void) => { onProgress(10); onProgress(60.7); onProgress(100) }),
@@ -115,6 +117,22 @@ describe('UpdateService: release notes', () => {
     const next = boot()
     next.updater.startup.mockResolvedValueOnce({ previousVersion: '0.12.0' })
     expect(await next.svc.whatsNew()).toBeNull()
+  })
+
+  it('offers the verified notes of every skipped version for a Windows update', async () => {
+    const t = setup({ notes: 'valid', platform: 'windows', current: '0.12.0', remote: '0.14.0' })
+    await t.svc.check()
+    expect(t.fetchImpl).toHaveBeenCalledWith(expect.stringContaining('update-manifest-windows.json'), expect.anything())
+    expect(t.svc.state()).toMatchObject({ kind: 'ready', notes: history.slice(0, 2) })
+  })
+
+  it('after an install with no marker, compares with the version saved at the last start and shows one window for all skipped versions', async () => {
+    const store = new MemoryStore()
+    store.set('launcherReleaseNotes', { version: '0.11.0' })
+    const t = setup({ current: '0.14.0', platform: 'windows', releaseHistory: new ReleaseNotesHistory(store, '0.14.0', history) })
+    expect(await t.svc.whatsNew()).toEqual({ version: '0.14.0', notes: history })
+    await t.svc.dismissWhatsNew()
+    expect(await t.svc.whatsNew()).toBeNull()
   })
 
   it('does not show changelog on a fresh install', async () => {
