@@ -16,7 +16,7 @@ function ModIcon({ mod }: { mod: CatalogMod }) {
   return (
     <span className="catalog-icon" aria-hidden>
       {mod.icon && !failed
-        ? <img src={mod.icon} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+        ? <img src={mod.icon} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
         : <Package size={23} />}
     </span>
   )
