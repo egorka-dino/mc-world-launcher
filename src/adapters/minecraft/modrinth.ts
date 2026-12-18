@@ -1,0 +1,135 @@
+import { createHash } from 'node:crypto'
+import { createWriteStream } from 'node:fs'
+import { Readable, Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { z } from 'zod'
+import { LauncherError } from '@shared/errors'
+import { MOD_PAGE_SIZE, catalogModSchema, modIdSchema } from '@shared/mods'
+import type { CatalogMod, ModPage, ModSearch } from '@shared/mods'
+import { readLimited } from '../http/readLimited'
+
+const API = 'https://api.modrinth.com/v2'
+const CDN = 'https://cdn.modrinth.com'
+const MAX_FILE = 256 * 1024 * 1024
+const headers = { 'User-Agent': 'egorka-dino/mc-world-launcher (https://github.com/egorka-dino/mc-world-launcher)' }
+const cdnUrl = (value: string): boolean => {
+  try {
+    const url = new URL(value)
+    return url.origin === CDN && !url.username && !url.password
+  } catch {
+    return false
+  }
+}
+
+const projectSchema = catalogModSchema.omit({ id: true, icon: true }).extend({
+  icon_url: z.string().nullish(),
+})
+const searchSchema = z.object({
+  hits: z.array(projectSchema.extend({ project_id: modIdSchema })),
+  total_hits: z.int().nonnegative(),
+})
+export const modHashSchema = z.string().regex(/^[a-f0-9]{128}$/)
+export const dependencySchema = z.object({
+  dependency_type: z.enum(['required', 'optional', 'incompatible', 'embedded']),
+  project_id: modIdSchema.nullish(),
+  version_id: modIdSchema.nullish(),
+  file_name: z.string().nullish(),
+})
+const fileSchema = z.object({
+  url: z.string(),
+  filename: z.string(),
+  hashes: z.object({ sha512: modHashSchema }),
+  size: z.int().positive(),
+  primary: z.boolean(),
+})
+const versionSchema = z.object({
+  id: modIdSchema,
+  project_id: modIdSchema,
+  version_number: z.string(),
+  version_type: z.enum(['release', 'beta', 'alpha']),
+  game_versions: z.array(z.string()),
+  loaders: z.array(z.string()),
+  date_published: z.iso.datetime({ offset: true }),
+  dependencies: z.array(dependencySchema),
+  files: z.array(fileSchema),
+})
+export type ModDependency = z.infer<typeof dependencySchema>
+export type ModVersion = z.infer<typeof versionSchema>
+type ModFile = z.infer<typeof fileSchema>
+
+function project(id: string, value: z.infer<typeof projectSchema>): CatalogMod {
+  return {
+    id, title: value.title, description: value.description, downloads: value.downloads,
+    icon: value.icon_url && cdnUrl(value.icon_url) ? value.icon_url : null,
+  }
+}
+
+export function jarFile(version: ModVersion): ModFile | undefined {
+  const jars = version.files.filter((file) => file.filename.toLowerCase().endsWith('.jar') && cdnUrl(file.url) && file.size <= MAX_FILE)
+  return jars.find((file) => file.primary) ?? (jars.length === 1 ? jars[0] : undefined)
+}
+
+export class Modrinth {
+  constructor(private readonly request: typeof fetch = fetch) {}
+
+  private async json<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+    const response = await this.request(API + path, { headers, redirect: 'error', signal: AbortSignal.timeout(15_000) })
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new LauncherError('DOWNLOAD_FAILED', { details: `Modrinth HTTP ${response.status}` })
+    }
+    return schema.parse(JSON.parse(Buffer.from(await readLimited(response, 16 * 1024 * 1024)).toString('utf8')))
+  }
+
+  async search({ query, version, offset }: ModSearch): Promise<ModPage> {
+    const params = new URLSearchParams({
+      query, offset: String(offset), limit: String(MOD_PAGE_SIZE),
+      facets: JSON.stringify([['project_type:mod'], ['categories:fabric'], [`versions:${version}`], ['client_side!=unsupported']]),
+    })
+    const { hits, total_hits: total } = await this.json(`/search?${params}`, searchSchema)
+    const next = offset + hits.length
+    return { items: hits.map((hit) => project(hit.project_id, hit)), next: hits.length && next < total && next <= 10_000 ? next : null }
+  }
+
+  async project(id: string): Promise<CatalogMod> {
+    return project(id, await this.json(`/project/${id}`, projectSchema))
+  }
+
+  async version(id: string): Promise<ModVersion> {
+    return this.json(`/version/${id}`, versionSchema)
+  }
+
+  async latest(id: string, gameVersion: string): Promise<ModVersion | undefined> {
+    const params = new URLSearchParams({ loaders: '["fabric"]', game_versions: JSON.stringify([gameVersion]) })
+    const versions = await this.json(`/project/${id}/version?${params}`, z.array(versionSchema))
+    const priority = { release: 0, beta: 1, alpha: 2 }
+    return versions
+      .filter((version) => version.project_id === id && compatibleMod(version, gameVersion) && jarFile(version))
+      .sort((a, b) => priority[a.version_type] - priority[b.version_type] || Date.parse(b.date_published) - Date.parse(a.date_published))[0]
+  }
+
+  async download(file: ModFile, destination: string): Promise<void> {
+    const signal = AbortSignal.timeout(120_000)
+    const response = await this.request(file.url, { headers, redirect: 'error', signal })
+    if (!response.ok || !response.body) {
+      await response.body?.cancel()
+      throw new LauncherError('DOWNLOAD_FAILED', { details: `Modrinth CDN HTTP ${response.status}` })
+    }
+    const hash = createHash('sha512')
+    let size = 0
+    const meter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        size += chunk.length
+        if (size > file.size) return callback(new LauncherError('CHECKSUM_MISMATCH'))
+        hash.update(chunk)
+        callback(null, chunk)
+      },
+    })
+    await pipeline(Readable.fromWeb(response.body as never), meter, createWriteStream(destination, { flags: 'wx' }), { signal })
+    if (size !== file.size || hash.digest('hex') !== file.hashes.sha512) throw new LauncherError('CHECKSUM_MISMATCH')
+  }
+}
+
+export function compatibleMod(version: ModVersion, gameVersion: string): boolean {
+  return version.game_versions.includes(gameVersion) && version.loaders.includes('fabric')
+}

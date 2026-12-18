@@ -12,6 +12,8 @@ import type { GameController, DiagnosticsService, JavaService, ServerService, Se
 import type { McWorldAccounts } from '@core/services/McWorldAccounts'
 import type { WardrobeService } from '@core/services/WardrobeService'
 import type { WardrobeKind } from '@shared/wardrobe'
+import type { Container } from './container'
+import type { ModChange, ModSearch } from '@shared/mods'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
 export interface PlatformApi {
@@ -24,6 +26,7 @@ export interface IpcDeps {
   appInfo: AppInfo
   settings: SettingsService
   listResourcePacks(): Promise<ResourcePackChoice[]>
+  mods: Container['mods']
   session: SessionService
   accounts?: McWorldAccounts | undefined
   wardrobe?: WardrobeService | undefined
@@ -144,6 +147,9 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       return { ...list, items: list.items.map((i) => (i.id === selected && state.kind === 'idle' && !state.seedWorld && !state.serverVersion ? { ...i, install: state.install } : i)) }
     }),
     'game:state': plain(() => d.controller.state()),
+    'mods:search': guarded('mods:search', (p: ModSearch) => d.mods.search(p)),
+    'mods:list': guarded('mods:list', (p: { version: string }) => d.mods.list(p.version)),
+    'mods:change': guarded('mods:change', (p: ModChange) => notWhileUpdating(() => d.mods.change(p))),
     'game:primary': plain(() => notWhileUpdating(() => d.controller.primary())),
     'game:install': plain(() => notWhileUpdating(() => d.controller.install())),
     'game:cancel': plain(() => d.controller.cancel()),

@@ -18,7 +18,7 @@ const devCsp = {
   transformIndexHtml(html: string) {
     return html.replace(
       /(<meta\s+http-equiv="Content-Security-Policy"\s+content=")[^"]*(")/,
-      `$1default-src 'self'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' ws://localhost:*; object-src 'none'; base-uri 'none'$2`,
+      `$1default-src 'self'; script-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.modrinth.com; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' ws://localhost:*; object-src 'none'; base-uri 'none'$2`,
     )
   },
 }

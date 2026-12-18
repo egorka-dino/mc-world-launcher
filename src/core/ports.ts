@@ -135,6 +135,7 @@ export interface LaunchRequest {
   /** Connect to this server right after the game starts (quick play). */
   server?: JoinTarget | undefined
   seedWorld?: SeedWorld
+  fabricModsFile?: string
 }
 
 export interface GameProcessHandle {

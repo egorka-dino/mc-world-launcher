@@ -51,6 +51,11 @@ function deps(over: Partial<IpcDeps> = {}) {
     appInfo: { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb: 16384 },
     settings, session, diagnostics, controller,
     listResourcePacks: async () => [{ id: 'workshop', name: 'Пак Мастерской' }],
+    mods: {
+      search: async () => ({ items: [], next: null }),
+      list: async () => ({ supported: true, items: [] }),
+      change: async () => ({ supported: true, items: [] }),
+    },
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
     servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, refreshStatuses: spies.serversRefreshStatuses, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined } as ServerService,
@@ -340,6 +345,9 @@ describe('preload bridge', () => {
     await b.session.selectAccount(null); await b.session.signIn(null); await b.session.cancelSignIn()
     await b.session.signOut('336edf2f-5440-3042-a4c9-f112227e3de9'); await b.session.recheck(); await b.session.openProfile()
     await b.versions.list({ includeUnverified: false }); await b.game.state(); await b.game.primary(); await b.game.install(); await b.game.cancel()
+    await b.mods.search({ version: '26.3', query: 'Sodium', offset: 0 })
+    await b.mods.list('26.3')
+    await b.mods.change({ version: '26.3', id: 'AANobbMI', action: 'install' })
     await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
     await b.update.state(); await b.update.check(); await b.update.apply()
@@ -371,7 +379,7 @@ describe('preload bridge', () => {
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'mods', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 
