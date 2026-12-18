@@ -13,7 +13,7 @@ import type { McWorldAccounts } from '@core/services/McWorldAccounts'
 import type { WardrobeService } from '@core/services/WardrobeService'
 import type { WardrobeKind } from '@shared/wardrobe'
 import type { Container } from './container'
-import type { ModChange, ModSearch } from '@shared/mods'
+import type { CatalogTranslationRequest, ModChange, ModDetailsRequest, ModSearch } from '@shared/mods'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
 export interface PlatformApi {
@@ -148,6 +148,8 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     }),
     'game:state': plain(() => d.controller.state()),
     'mods:search': guarded('mods:search', (p: ModSearch) => d.mods.search(p)),
+    'mods:details': guarded('mods:details', (p: ModDetailsRequest) => d.mods.details(p)),
+    'mods:translations': guarded('mods:translations', (p: CatalogTranslationRequest) => d.mods.translations(p)),
     'mods:list': guarded('mods:list', (p: { version: string }) => d.mods.list(p.version)),
     'mods:change': guarded('mods:change', (p: ModChange) => notWhileUpdating(() => d.mods.change(p))),
     'game:primary': plain(() => notWhileUpdating(() => d.controller.primary())),

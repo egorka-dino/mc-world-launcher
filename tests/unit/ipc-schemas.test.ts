@@ -5,6 +5,8 @@ import type { IpcPayloadChannel } from '../../src/shared/ipc'
 const channels = Object.keys(ipcPayloadSchemas) as IpcPayloadChannel[]
 const valid: Record<IpcPayloadChannel, unknown> = {
   'mods:search': { kind: 'shader', version: '1.21.1', query: 'Sodium', offset: 0 },
+  'mods:details': { kind: 'shader', version: '1.21.1', id: 'HVnmMxH1' },
+  'mods:translations': { field: 'summary', items: [{ id: 'AANobbMI', text: 'Performance mod' }] },
   'mods:list': { version: '1.21.1' },
   'mods:change': { kind: 'mod', version: '1.21.1', id: 'AANobbMI', action: 'install' },
   'settings:update': { memoryMb: 4096 },

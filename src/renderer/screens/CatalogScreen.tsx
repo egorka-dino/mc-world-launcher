@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Box, Check, ChevronDown, Download, HardDrive, LoaderCircle, Package, Palette, Plus, Power, Puzzle, RotateCw, Search, Sparkles, Trash2 } from 'lucide-react'
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
+import { MOD_PAGE_SIZE } from '@shared/mods'
 import type { CatalogKind, CatalogMod, ModChange, ModList, ModPage } from '@shared/mods'
 import { invoke } from '../bridge'
 import { StatusIcon } from '../components/Status'
 import { IconButton } from '../components/ui/Button'
 import { errorCopy, t } from '../i18n/t'
+
+const CatalogProjectDetails = lazy(() => import('./CatalogProjectDetails'))
 
 const downloads = new Intl.NumberFormat('ru', { notation: 'compact' })
 const whole = new Intl.NumberFormat('ru')
@@ -40,6 +43,8 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
   const [changeError, setChangeError] = useState<PublicError>()
   const [revisions, setRevisions] = useState({ list: 0, search: 0 })
   const [changing, setChanging] = useState<string>()
+  const [expanded, setExpanded] = useState<string>()
+  const [translations, setTranslations] = useState(new Map<string, { original: string; text: string }>())
   const searchGeneration = useRef(0)
 
   useEffect(() => {
@@ -100,6 +105,7 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
     if (next === kind) return
     searchGeneration.current++
     setKind(next)
+    setExpanded(undefined)
     setPage(undefined)
     setSearchError(undefined)
     setChangeError(undefined)
@@ -122,6 +128,31 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
   const own = kind === 'mod' ? list?.items : kind === 'shader' ? list?.shaders : list?.resourcepacks
   const installed = new Map(own?.map((mod) => [mod.id, mod]))
   const items = view === 'installed' ? own : page?.items
+  useEffect(() => {
+    if (!items?.length) return
+    let active = true
+    const sources = items.filter(({ description }) => description.trim() && description.length <= 512)
+    async function translate() {
+      for (let offset = 0; active && offset < sources.length; offset += MOD_PAGE_SIZE) {
+        const batch = sources.slice(offset, offset + MOD_PAGE_SIZE)
+        const result = await invoke(() => bridge.translations({
+          field: 'summary', items: batch.map(({ id, description }) => ({ id, text: description })),
+        }))
+        if (!active || !result.ok || !result.value.length) continue
+        const originals = new Map(batch.map(({ id, description }) => [id, description]))
+        setTranslations((previous) => {
+          const next = new Map(previous)
+          for (const { id, text } of result.value) {
+            const original = originals.get(id)
+            if (original !== undefined) next.set(id, { original, text })
+          }
+          return next
+        })
+      }
+    }
+    void translate()
+    return () => { active = false }
+  }, [bridge, items])
   const unavailable = view === 'browse' && supported === false
   const busy = locked || Boolean(changing)
   return (
@@ -140,10 +171,10 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
             <Palette size={18} aria-hidden />
           </IconButton>
           <span className="catalog-divider" aria-hidden />
-          <IconButton label={t('catalog.browse')} aria-pressed={view === 'browse'} onClick={() => setView('browse')}>
+          <IconButton label={t('catalog.browse')} aria-pressed={view === 'browse'} onClick={() => { setView('browse'); setExpanded(undefined) }}>
             <Box size={18} aria-hidden />
           </IconButton>
-          <IconButton label={t('catalog.installed')} aria-pressed={view === 'installed'} onClick={() => setView('installed')}>
+          <IconButton label={t('catalog.installed')} aria-pressed={view === 'installed'} onClick={() => { setView('installed'); setExpanded(undefined) }}>
             <HardDrive size={18} aria-hidden />
           </IconButton>
         </div>
@@ -154,6 +185,7 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
           <input type="search" aria-label={t(SEARCH[kind])} placeholder={t(SEARCH[kind])} maxLength={120} value={query} onChange={(event) => {
             searchGeneration.current++
             setQuery(event.target.value)
+            setExpanded(undefined)
             setPage(undefined)
             setSearchError(undefined)
             setLoadingMore(false)
@@ -175,20 +207,29 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
         <ul className="workspace-panel catalog-list" aria-label={t(view === 'browse' ? 'catalog.browse' : 'catalog.installed')}>
           {items.map((mod) => {
             const local = installed.get(mod.id)
+            const translation = translations.get(mod.id)
+            const open = expanded === mod.id
+            const detailsId = `catalog-project-${mod.id}`
             return (
               <li key={mod.id} className="catalog-row" data-disabled={local && !local.enabled ? true : undefined}>
                 <ModIcon mod={mod} />
                 <div className="catalog-details">
                   <strong>{mod.title}</strong>
                   {view === 'installed' && local && <small className="catalog-version">{local.version}</small>}
-                  <p>{mod.description}</p>
+                  <p>{translation?.original === mod.description ? translation.text : mod.description}</p>
                 </div>
-                <span className="catalog-downloads" title={t('catalog.downloads', { count: whole.format(mod.downloads) })}>
+                {!open && <span className="catalog-downloads" title={t('catalog.downloads', { count: whole.format(mod.downloads) })}>
                   <Download size={13} aria-hidden />
                   <span aria-hidden>{downloads.format(mod.downloads)}</span>
                   <span className="sr-only">{t('catalog.downloads', { count: whole.format(mod.downloads) })}</span>
-                </span>
+                </span>}
                 <div className="catalog-actions" aria-live="polite">
+                  <IconButton
+                    label={t(open ? 'catalog.collapse' : 'catalog.expand', { name: mod.title })}
+                    aria-expanded={open}
+                    aria-controls={detailsId}
+                    onClick={() => setExpanded(open ? undefined : mod.id)}
+                  ><ChevronDown size={17} aria-hidden /></IconButton>
                   {changing === mod.id ? (
                     <StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.working', { name: mod.title })} />
                   ) : view === 'installed' && local ? (
@@ -211,6 +252,11 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
                       onClick={() => void change(mod, local ? 'enable' : 'install')}
                     >{local ? <Power size={17} aria-hidden /> : <Plus size={17} aria-hidden />}</IconButton>
                   )}
+                </div>
+                <div id={detailsId} className="catalog-project" hidden={!open}>
+                  {open && <Suspense fallback={<StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.loadingDetails')} />}>
+                    <CatalogProjectDetails key={`${version}:${kind}:${mod.id}`} bridge={bridge} id={mod.id} kind={kind} version={version} />
+                  </Suspense>}
                 </div>
               </li>
             )

@@ -43,7 +43,8 @@ import type { ResourcePackChoice, ResourcePackSetId } from '@shared/resourcePack
 import type { UpdateState } from '@shared/update'
 import { ModCatalog } from '@adapters/minecraft/modCatalog'
 import { Modrinth } from '@adapters/minecraft/modrinth'
-import type { ModChange, ModList, ModPage, ModSearch } from '@shared/mods'
+import { CatalogTranslations, McWorldCatalogTranslator } from '@adapters/minecraft/catalogTranslations'
+import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch } from '@shared/mods'
 
 export interface ContainerInput {
   /** `app.getPath('userData')` after `app.setName('MC World Launcher')`. */
@@ -76,6 +77,8 @@ export interface Container {
   listResourcePacks(): Promise<ResourcePackChoice[]>
   mods: {
     search(request: ModSearch): Promise<ModPage>
+    details(request: ModDetailsRequest): Promise<CatalogDetails>
+    translations(request: CatalogTranslationRequest): Promise<CatalogTranslation[]>
     list(version: string): Promise<ModList>
     change(request: ModChange): Promise<ModList>
   }
@@ -208,7 +211,9 @@ export function createContainer(input: ContainerInput): Container {
   })
 
   const skins = new SkinService({ files: new FileSkinFiles(), store: input.store, logger })
-  const mods = new ModCatalog(join(paths.userData, 'catalog-mods'), new Modrinth())
+  const modrinth = new Modrinth()
+  const mods = new ModCatalog(join(paths.userData, 'catalog-mods'), modrinth)
+  const translations = new CatalogTranslations(input.store, new McWorldCatalogTranslator(input.siteOrigin))
   const resourcePacks = new ResourcePacks(logger, input.siteOrigin)
   const loadResourcePacks = async (selected?: ResourcePackSetId) => {
     const accountId = accounts?.selected
@@ -275,6 +280,8 @@ export function createContainer(input: ContainerInput): Container {
     listResourcePacks: async () => (await loadResourcePacks()).packs.map(({ id, name }) => ({ id, name })),
     mods: {
       search: (request) => mods.search(request),
+      details: (request) => modrinth.details(request),
+      translations: (request) => translations.get(request),
       list: (version) => mods.list(guardedSettings.get().gameDir, version),
       change: (request) => {
         const { gameDir, selectedVersion } = guardedSettings.get()

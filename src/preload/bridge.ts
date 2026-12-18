@@ -39,6 +39,8 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
     versions: { list: (opts) => call('versions:list', { includeUnverified: opts.includeUnverified }) },
     mods: {
       search: (request) => call('mods:search', request),
+      details: (request) => call('mods:details', request),
+      translations: (request) => call('mods:translations', request),
       list: (version) => call('mods:list', { version }),
       change: (request) => call('mods:change', request),
     },

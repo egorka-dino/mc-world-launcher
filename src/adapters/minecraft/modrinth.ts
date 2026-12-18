@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises'
 import { z } from 'zod'
 import { LauncherError } from '@shared/errors'
 import { MOD_PAGE_SIZE, catalogModSchema, modIdSchema } from '@shared/mods'
-import type { CatalogKind, CatalogMod, ModPage, ModSearch } from '@shared/mods'
+import type { CatalogDetails, CatalogKind, CatalogMod, ModDetailsRequest, ModPage, ModSearch } from '@shared/mods'
 import { readLimited } from '../http/readLimited'
 
 const API = 'https://api.modrinth.com/v2'
@@ -27,6 +27,16 @@ const projectSchema = catalogModSchema.omit({ id: true, icon: true }).extend({
 const searchSchema = z.object({
   hits: z.array(projectSchema.extend({ project_id: modIdSchema })),
   total_hits: z.int().nonnegative(),
+})
+const detailsSchema = z.object({
+  body: z.string(),
+  categories: z.array(z.string()),
+  additional_categories: z.array(z.string()).default([]),
+  gallery: z.array(z.object({
+    url: z.string(), raw_url: z.string().nullish(), title: z.string().nullish(), featured: z.boolean().default(false),
+  })),
+  downloads: catalogModSchema.shape.downloads,
+  game_versions: z.array(z.string()),
 })
 export const modHashSchema = z.string().regex(/^[a-f0-9]{128}$/)
 export const dependencySchema = z.object({
@@ -100,6 +110,25 @@ export class Modrinth {
 
   async project(id: string): Promise<CatalogMod> {
     return project(id, await this.json(`/project/${id}`, projectSchema))
+  }
+
+  async details({ id, kind, version }: ModDetailsRequest): Promise<CatalogDetails> {
+    const [details, compatible] = await Promise.all([
+      this.json(`/project/${id}`, detailsSchema),
+      this.latest(id, version, kind).then(Boolean, () => null),
+    ])
+    return {
+      body: details.body,
+      categories: [...new Set([...details.categories, ...details.additional_categories])],
+      gallery: details.gallery.sort((a, b) => Number(b.featured) - Number(a.featured)).flatMap(({ url, raw_url, title }) => {
+        const image = raw_url && cdnUrl(raw_url) ? raw_url : url
+        return cdnUrl(image) ? [{ url: image, title: title ?? null }] : []
+      }),
+      downloads: details.downloads,
+      supportedVersions: details.game_versions,
+      compatible,
+      url: `https://modrinth.com/${kind}/${id}`,
+    }
   }
 
   async version(id: string): Promise<ModVersion> {

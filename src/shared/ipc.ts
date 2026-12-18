@@ -2,8 +2,8 @@ import { z } from 'zod'
 import type { PublicError } from './errors'
 import type { JavaProbe } from './java'
 import type { GameState } from './lifecycle'
-import { modChangeSchema, modListSchema, modSearchSchema } from './mods'
-import type { ModChange, ModList, ModPage, ModSearch } from './mods'
+import { catalogTranslationSchema, modChangeSchema, modDetailsSchema, modListSchema, modSearchSchema } from './mods'
+import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch } from './mods'
 import type { ServerListState } from './servers'
 import type { SessionSummary } from './session'
 import { seedWorldSchema } from './seedWorld'
@@ -45,6 +45,8 @@ export const INVOKE_CHANNELS = [
   'session:openProfile',
   'versions:list',
   'mods:search',
+  'mods:details',
+  'mods:translations',
   'mods:list',
   'mods:change',
   'game:state',
@@ -98,6 +100,8 @@ export const ipcPayloadSchemas = {
   'servers:players': z.object({ id: z.uuid() }).strict(),
   'versions:list': z.object({ includeUnverified: z.boolean() }).strict(),
   'mods:search': modSearchSchema,
+  'mods:details': modDetailsSchema,
+  'mods:translations': catalogTranslationSchema,
   'mods:list': modListSchema,
   'mods:change': modChangeSchema,
   'game:playServer': z.object({ serverId: z.string().min(1).max(128) }).strict(),
@@ -149,6 +153,8 @@ export interface LauncherBridge {
   versions: { list(opts: { includeUnverified: boolean }): Promise<IpcResult<VersionList>> }
   mods: {
     search(request: ModSearch): Promise<IpcResult<ModPage>>
+    details(request: ModDetailsRequest): Promise<IpcResult<CatalogDetails>>
+    translations(request: CatalogTranslationRequest): Promise<IpcResult<CatalogTranslation[]>>
     list(version: string): Promise<IpcResult<ModList>>
     change(request: ModChange): Promise<IpcResult<ModList>>
   }
