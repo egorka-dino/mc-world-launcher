@@ -31,7 +31,7 @@ export interface PlatformUpdater {
    * After a start: finish the previous update (clean up, log) and say whether it failed. `failed.attempts` counts the
    * times this version was rolled back.
    */
-  startup(): Promise<{ failed?: { version: string; attempts: number }; previousVersion?: string }>
+  startup(): Promise<{ failed?: { version: string; attempts: number }; previousVersion?: string; justInstalled?: boolean }>
   /** The window of the running version has loaded and stayed up: a just-installed version confirms its healthy start. */
   confirmHealthy?(): Promise<void>
 }
@@ -92,9 +92,11 @@ export class UpdateService implements UpdateController {
   private async initialize(): Promise<void> {
     if (!this.d.enabled) return
     let previousVersion: string | undefined
+    let justInstalled = false
     try {
-      const { failed, previousVersion: previous } = await this.d.updater.startup()
+      const { failed, previousVersion: previous, justInstalled: installed } = await this.d.updater.startup()
       previousVersion = previous
+      justInstalled = installed === true
       this.failed = failed
       if (failed) {
         this.d.logger.warn('the previous update did not finish', { version: failed.version, attempts: failed.attempts })
@@ -104,7 +106,7 @@ export class UpdateService implements UpdateController {
       this.d.logger.warn('update startup check failed', { error: String(e) })
     }
     try {
-      this.d.releaseHistory?.recordStart(previousVersion)
+      this.d.releaseHistory?.recordStart(previousVersion, justInstalled)
     } catch (e) {
       this.d.logger.warn('could not save the launcher release history', { error: String(e) })
     }
@@ -275,7 +277,7 @@ export class UpdateService implements UpdateController {
       return
     }
     let notes: ReleaseNote[] = []
-    if (notesSha256 && this.d.updater.platform === 'mac') {
+    if (notesSha256 && (this.d.updater.platform === 'mac' || this.d.updater.platform === 'windows')) {
       try {
         const releases = await fetchReleaseNotes(this.d.feedUrl, notesSha256, this.d.fetch)
         notes = notesBetween(releases, this.d.currentVersion, feed.version)

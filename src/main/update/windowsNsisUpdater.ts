@@ -18,7 +18,7 @@ const WINDOWS_EXE = 'MC World Launcher.exe'
 // electron-builder's stable UUIDv5 for appId fun.egorka.mcworld.launcher (including older installers).
 const INSTALL_KEY = 'HKCU\\Software\\65c7ffed-a0cc-5c3a-b6d9-f6cad732a529'
 const MAX_INSTALLER_BYTES = 1024 ** 3
-const attemptSchema = z.object({ version: z.string(), attempts: z.number().int().positive() })
+const attemptSchema = z.object({ version: z.string(), attempts: z.number().int().positive(), from: z.string().optional() })
 const execFileAsync = promisify(execFile)
 
 interface WindowsUpdaterDeps {
@@ -136,7 +136,7 @@ export class WindowsNsisUpdater implements PlatformUpdater {
       throw e
     }
     const attempts = this.lastAttempt?.version === entry.version ? this.lastAttempt.attempts + 1 : 1
-    const next = { version: entry.version, attempts }
+    const next = { version: entry.version, attempts, from: this.d.currentVersion }
     await writeFile(`${this.marker}.tmp`, JSON.stringify(next))
     await rename(`${this.marker}.tmp`, this.marker)
     this.lastAttempt = next
@@ -145,7 +145,7 @@ export class WindowsNsisUpdater implements PlatformUpdater {
     await (this.d.launchInstaller ?? spawnDetached)(this.installer, args)
   }
 
-  async startup(): Promise<{ failed?: { version: string; attempts: number } }> {
+  async startup(): Promise<{ failed?: { version: string; attempts: number }; previousVersion?: string; justInstalled?: boolean }> {
     let raw: unknown
     try {
       raw = JSON.parse(await readFile(this.marker, 'utf8'))
@@ -156,10 +156,14 @@ export class WindowsNsisUpdater implements PlatformUpdater {
     if (!attempt.success) return {}
     if (isNewer(attempt.data.version, this.d.currentVersion)) {
       this.lastAttempt = attempt.data
-      return { failed: attempt.data }
+      return { failed: { version: attempt.data.version, attempts: attempt.data.attempts } }
     }
     this.appliedVersion = attempt.data.version
-    return {}
+    // The installer replaced the app: the marker written before the hand-over knows which version it replaced.
+    const { from } = attempt.data
+    if (from && isNewer(this.d.currentVersion, from)) return { previousVersion: from }
+    // Installed by an older launcher whose marker has no `from`: the marker still proves this version was just installed.
+    return attempt.data.version === this.d.currentVersion ? { justInstalled: true } : {}
   }
 
   async confirmHealthy(): Promise<void> {

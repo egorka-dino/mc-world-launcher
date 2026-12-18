@@ -35,12 +35,18 @@ export class ReleaseNotesHistory {
     private readonly entries: readonly ReleaseNote[],
   ) {}
 
-  recordStart(previousVersion?: string): void {
+  /** `justInstalled`: an installer confirmed this version but could not say which one it replaced; show this version's own notes. */
+  recordStart(previousVersion?: string, justInstalled = false): void {
     const saved = startupSchema.safeParse(this.store.get(KEY))
     if (saved.success && !semver.gt(this.version, saved.data.version)) return
-    const from = previousVersion ?? (saved.success ? saved.data.version : undefined)
+    const from = previousVersion ?? (saved.success ? saved.data.version : justInstalled ? this.predecessor() : undefined)
     const hasNotes = from && notesBetween(this.entries, from, this.version).length > 0
     this.store.set(KEY, { version: this.version, ...(hasNotes ? { from } : {}) })
+  }
+
+  private predecessor(): string {
+    const older = this.entries.map((e) => e.version).filter((v) => semver.valid(v) && semver.lt(v, this.version)).sort(semver.rcompare)
+    return older[0] ?? '0.0.0'
   }
 
   unread(): WhatsNew | null {

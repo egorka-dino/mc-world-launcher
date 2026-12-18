@@ -326,7 +326,7 @@ if (!app.requestSingleInstanceLock()) {
       feedUrl: resolveFeedUrl(process.env),
       ...(e2e.updatePublicKey ? { publicKey: e2e.updatePublicKey } : {}),
       downloadPageUrl: DOWNLOAD_PAGE_URL,
-      ...(process.platform === 'darwin'
+      ...(process.platform === 'darwin' || process.platform === 'win32'
         ? { releaseHistory: new ReleaseNotesHistory(store, app.getVersion(), parseReleaseNotes(changelog)) }
         : {}),
       updater:

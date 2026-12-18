@@ -31,9 +31,9 @@ beforeEach(async () => {
 })
 afterEach(() => rm(root, { force: true, recursive: true }))
 
-function updater(registered = installDir, gameDir = join(userDataDir, 'game')) {
+function updater(registered = installDir, gameDir = join(userDataDir, 'game'), currentVersion = '0.2.3') {
   return new WindowsNsisUpdater({
-    execPath, userDataDir, currentVersion: '0.2.3', logger, launchInstaller,
+    execPath, userDataDir, currentVersion, logger, launchInstaller,
     protectedDirs: () => [gameDir],
     installedDir: async () => registered,
     fetch: async () => new Response(new Uint8Array(bytes)),
@@ -63,5 +63,23 @@ describe('Windows NSIS update', () => {
       join(userDataDir, 'windows-update', WINDOWS_INSTALLER), ['--updated', '/S', '/currentuser', '--force-run'],
     )
     expect(await updater().startup()).toEqual({ failed: { version: '0.2.4', attempts: 1 } })
+  })
+
+  it('tells the new version which version the installer replaced, until the healthy start clears the marker', async () => {
+    const update = updater()
+    await update.download(entry, vi.fn(), new AbortController().signal)
+    await update.apply({ relaunch: true })
+    const installed = updater(installDir, join(userDataDir, 'game'), '0.2.4')
+    expect(await installed.startup()).toEqual({ previousVersion: '0.2.3' })
+    await installed.confirmHealthy()
+    expect(await updater(installDir, join(userDataDir, 'game'), '0.2.4').startup()).toEqual({})
+  })
+
+  it('confirms an install from an older marker without `from`, but not a clean start', async () => {
+    await mkdir(join(userDataDir, 'windows-update'))
+    await writeFile(join(userDataDir, 'windows-update', 'attempt.json'), JSON.stringify({ version: '0.2.4', attempts: 1 }))
+    expect(await updater(installDir, join(userDataDir, 'game'), '0.2.4').startup()).toEqual({ justInstalled: true })
+    await rm(join(userDataDir, 'windows-update'), { recursive: true })
+    expect(await updater(installDir, join(userDataDir, 'game'), '0.2.4').startup()).toEqual({})
   })
 })
