@@ -145,7 +145,7 @@ export class WindowsNsisUpdater implements PlatformUpdater {
     await (this.d.launchInstaller ?? spawnDetached)(this.installer, args)
   }
 
-  async startup(): Promise<{ failed?: { version: string; attempts: number }; previousVersion?: string }> {
+  async startup(): Promise<{ failed?: { version: string; attempts: number }; previousVersion?: string; justInstalled?: boolean }> {
     let raw: unknown
     try {
       raw = JSON.parse(await readFile(this.marker, 'utf8'))
@@ -161,7 +161,9 @@ export class WindowsNsisUpdater implements PlatformUpdater {
     this.appliedVersion = attempt.data.version
     // The installer replaced the app: the marker written before the hand-over knows which version it replaced.
     const { from } = attempt.data
-    return from && isNewer(this.d.currentVersion, from) ? { previousVersion: from } : {}
+    if (from && isNewer(this.d.currentVersion, from)) return { previousVersion: from }
+    // Installed by an older launcher whose marker has no `from`: the marker still proves this version was just installed.
+    return attempt.data.version === this.d.currentVersion ? { justInstalled: true } : {}
   }
 
   async confirmHealthy(): Promise<void> {

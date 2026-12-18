@@ -135,6 +135,14 @@ describe('UpdateService: release notes', () => {
     expect(await t.svc.whatsNew()).toBeNull()
   })
 
+  it('shows only the current version when an old installer marker confirms the install but has no previous version', async () => {
+    const t = setup({ current: '0.14.0', platform: 'windows', releaseHistory: new ReleaseNotesHistory(new MemoryStore(), '0.14.0', history) })
+    t.updater.startup.mockResolvedValueOnce({ justInstalled: true })
+    expect(await t.svc.whatsNew()).toEqual({ version: '0.14.0', notes: history.slice(0, 1) })
+    await t.svc.dismissWhatsNew()
+    expect(await t.svc.whatsNew()).toBeNull()
+  })
+
   it('does not show changelog on a fresh install', async () => {
     const t = setup({ current: '0.14.0', releaseHistory: new ReleaseNotesHistory(new MemoryStore(), '0.14.0', history) })
     expect(await t.svc.whatsNew()).toBeNull()

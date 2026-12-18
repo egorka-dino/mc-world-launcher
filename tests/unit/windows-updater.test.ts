@@ -74,4 +74,12 @@ describe('Windows NSIS update', () => {
     await installed.confirmHealthy()
     expect(await updater(installDir, join(userDataDir, 'game'), '0.2.4').startup()).toEqual({})
   })
+
+  it('confirms an install from an older marker without `from`, but not a clean start', async () => {
+    await mkdir(join(userDataDir, 'windows-update'))
+    await writeFile(join(userDataDir, 'windows-update', 'attempt.json'), JSON.stringify({ version: '0.2.4', attempts: 1 }))
+    expect(await updater(installDir, join(userDataDir, 'game'), '0.2.4').startup()).toEqual({ justInstalled: true })
+    await rm(join(userDataDir, 'windows-update'), { recursive: true })
+    expect(await updater(installDir, join(userDataDir, 'game'), '0.2.4').startup()).toEqual({})
+  })
 })
