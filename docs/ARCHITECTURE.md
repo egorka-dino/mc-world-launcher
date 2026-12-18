@@ -519,3 +519,13 @@ The wardrobe lists the skins and capes the player made on MC World, previews the
 - **Preview.** `SkinModel` draws the player as CSS 3D boxes whose faces use the texture as a background (`src/renderer/lib/skinModel.ts` holds the UV layout): head, body, arms (4 px Classic or 3 px Slim), legs, every second layer slightly inflated, and the cape hanging from the shoulders with its outer side (texture 1,1) facing back. 64 × 64 skins and legacy 64 × 32 skins (left limbs mirrored from the right, hat as the only second layer) and HD multiples of 64 are drawn; other sizes show «Нет предпросмотра». Drag or ←/→ turns it, «Спереди»/«Сзади» jump to the two views, −/+ zoom 0.8–1.3. Tiles show a flat front view of the skin or the outer side of the cape. No library and nothing from a CDN: the scene is ~80 DOM planes. Not drawn: animation, poses, elytra wings, and the bottom faces may be mirrored compared to the game.
 - **Avatar.** After a skin change the wardrobe bumps a revision in `PlayScreen`; `useAccountHead` refetches `/api/skins/head/<nick>.png` at once without the HTTP cache (the 0.5.2 mechanism), so the picker and the wardrobe show the new head without signing out.
 - **Local test.** `pnpm exec tsx scripts/wardrobe-mock.ts 8787` starts a mock of the whole contract (sign-in, `/me`, wardrobe with 23 skins incl. Slim and legacy, two capes) with test controls (`POST /__mock/config`, `/__mock/active`). In `--mode e2e` builds only, `MCWL_SITE_ORIGIN` (loopback `http` only) replaces the site for sign-in and the wardrobe, and `MCWL_E2E_OPEN_VIA=<loopback helper>` hands URLs to a helper instead of the browser (`<helper>?url=…`; the mock's `/__mock/open` follows the authorization redirect and approves at once). Release bundles contain neither (`production-bundle.test.ts`). `tests/integration/wardrobe-mock.test.ts` runs the real adapters and services against the mock over HTTP.
+
+## Сведения о входах на серверы MC World
+
+Лаунчер задаёт отдельный временный путь `--quickPlayPath` для процесса Minecraft. Когда
+Minecraft записывает успешный вход, лаунчер сверяет адрес с каталогом серверов MC World и
+отправляет `POST /api/launcher/joins` с полями `serverId`, `nickname`, `version` и `os`.
+Путь работает для входа из лаунчера и через меню сетевой игры Minecraft с поддержкой
+Quick Play. Ошибки записи файла или API не прерывают игру. Временный файл удаляется
+после выхода из Minecraft при работающем лаунчере. Отчёт не включает токен, учётную
+запись, IP или журналы игры.

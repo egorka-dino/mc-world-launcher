@@ -15,6 +15,7 @@ import { FileRunningGameRegistry, adoptGameProcess, inspectProcess } from '@adap
 import { FileServersDat } from '@adapters/minecraft/serversDat'
 import { ResourcePacks } from '@adapters/minecraft/resourcePacks'
 import { FileServerListCache, HttpServerListSource } from '@adapters/servers/serverList'
+import { LauncherJoins } from '@adapters/servers/launcherJoins'
 import { HttpServerWakeSource } from '@adapters/servers/serverWake'
 import { FileManifestCache, HttpVersionManifestSource, createJavaRequirementFetcher } from '@adapters/xmcl/versionManifest'
 import { GameControllerImpl } from '@core/GameController'
@@ -36,6 +37,7 @@ import type { DiagnosticsService, ServerService, SettingsService, VersionService
 import { isLauncherError, LauncherError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo } from '@shared/ipc'
+import { SERVERS_URL } from '@shared/servers'
 import { createRedactor } from '@shared/redact'
 import type { ResourcePackChoice, ResourcePackSetId } from '@shared/resourcePacks'
 import type { UpdateState } from '@shared/update'
@@ -144,16 +146,6 @@ export function createContainer(input: ContainerInput): Container {
     managedJavaPath: (dir) => managedJavaPath(dir, input.system.platform),
     logger,
   })
-  const launch = new LaunchServiceImpl({
-    launcher: new XmclGameLauncher({ logger, redact }),
-    settings: guardedSettings,
-    logger,
-    registry: new FileRunningGameRegistry(join(input.userDataDir, 'running-game.json')),
-    inspect: inspectProcess,
-    adopt: (pid) => adoptGameProcess(pid),
-    clock,
-  })
-
   const servers = new ServerServiceImpl({
     source: new HttpServerListSource(input.serversUrl),
     wakeSource: new HttpServerWakeSource(input.serversUrl),
@@ -162,6 +154,21 @@ export function createContainer(input: ContainerInput): Container {
     store: input.store,
     clock,
     logger,
+  })
+
+  const launch = new LaunchServiceImpl({
+    launcher: new XmclGameLauncher({ logger, redact, joins: new LauncherJoins({
+      origin: new URL(input.serversUrl ?? SERVERS_URL).origin,
+      version: input.appVersion,
+      os: input.system.platform,
+      servers: () => servers.state().servers,
+    }) }),
+    settings: guardedSettings,
+    logger,
+    registry: new FileRunningGameRegistry(join(input.userDataDir, 'running-game.json')),
+    inspect: inspectProcess,
+    adopt: (pid) => adoptGameProcess(pid),
+    clock,
   })
 
   const diagnostics = new DiagnosticsServiceImpl({

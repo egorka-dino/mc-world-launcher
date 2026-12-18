@@ -4,6 +4,7 @@ import { Version, launch } from '@xmcl/core'
 import type { LaunchOption, ResolvedVersion } from '@xmcl/core'
 import { LauncherError } from '@shared/errors'
 import type { GameProcessHandle, GameProcessLauncher, LaunchRequest, Logger } from '@core/ports'
+import type { LauncherJoins } from '../servers/launcherJoins'
 import { GameLogLineParser } from './gameLog'
 import { prepareSeedWorld } from '../minecraft/seedWorld'
 
@@ -120,7 +121,7 @@ export function summarizeLaunchCommand(spawnargs: readonly string[]): string {
 
 export class XmclGameLauncher implements GameProcessLauncher {
   /** `redact` is applied to the command line before it is logged (it contains the access token). */
-  constructor(private readonly deps: { logger: Logger; redact: (text: string) => string }) {}
+  constructor(private readonly deps: { logger: Logger; redact: (text: string) => string; joins?: LauncherJoins }) {}
 
   async start(req: LaunchRequest): Promise<GameProcessHandle> {
     let options: LaunchOption
@@ -140,13 +141,23 @@ export class XmclGameLauncher implements GameProcessLauncher {
         throw new LauncherError('LAUNCH_FAILED', { cause })
       }) : req.versionId)
     }
-    let child: ChildProcess
+    const version = this.deps.joins && (typeof options.version === 'string'
+      ? await Version.parse(req.gameDir, options.version).catch(() => undefined)
+      : options.version)
+    const joins = version && supportsQuickPlay(version)
+      ? await this.deps.joins?.prepare(req.session.name).catch(() => undefined)
+      : undefined
+    if (joins && version) options = { ...options, version, extraMCArgs: [...(options.extraMCArgs ?? []), '--quickPlayPath', joins.path] }
     try {
-      child = await launch(options)
+      const child = await launch(options)
+      this.deps.logger.info('game process spawned', { pid: child.pid, command: this.deps.redact(summarizeLaunchCommand(child.spawnargs)) })
+      const handle = await attachGameProcess(child)
+      joins?.watch(handle)
+      return handle
     } catch (e) {
+      void joins?.dispose()
+      if (e instanceof LauncherError) throw e
       throw new LauncherError('LAUNCH_FAILED', { cause: e, details: e instanceof Error ? e.message : String(e) })
     }
-    this.deps.logger.info('game process spawned', { pid: child.pid, command: this.deps.redact(summarizeLaunchCommand(child.spawnargs)) })
-    return attachGameProcess(child)
   }
 }
