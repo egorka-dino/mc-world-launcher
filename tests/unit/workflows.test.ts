@@ -72,7 +72,7 @@ describe('GitHub workflows', () => {
     expect(workflows['ci.yml']).not.toMatch(/USE_MAC_RUNNER|my-mac/)
     expect(workflows['ci.yml'].split('runs-on: macos-latest')).toHaveLength(3) // check, network
     for (const text of Object.values(workflows)) {
-      expect(text).not.toMatch(/runs-on: macos/) // only via the expression above
+      expect(text).not.toMatch(/runs-on: self-hosted/) // the Mac is only reachable through the release expression
       expect(text).not.toMatch(/pull_request_target|issue_comment|workflow_run/) // outside code would run with secrets
     }
     expect(workflows['ci.yml']).toContain('runs-on: windows-latest')
