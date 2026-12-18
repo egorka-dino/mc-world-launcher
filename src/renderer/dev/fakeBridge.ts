@@ -234,19 +234,25 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
   const wardrobeFailure = () =>
     wardrobe.mode === 'consent' ? fail('WARDROBE_CONSENT_REQUIRED') : wardrobe.mode === 'error' ? fail('ACCOUNT_UNAVAILABLE') : null
 
-  const sampleMod = {
-    id: 'AANobbMI', title: 'Sodium', description: 'Оптимизация рендеринга Minecraft.', icon: null, downloads: 265_000_000,
+  const sampleMods = {
+    mod: { id: 'AANobbMI', title: 'Sodium', description: 'Оптимизация рендеринга Minecraft.', icon: null, downloads: 265_000_000 },
+    shader: { id: 'HVnmMxH1', title: 'Complementary Shaders - Reimagined', description: 'Красивые шейдеры для любого компьютера.', icon: null, downloads: 12_000_000 },
   }
   const installedMods = new Map<string, InstalledMod>()
+  const modList = (version: string) => ({
+    supported: true,
+    items: installedMods.has(`mod:${version}`) ? [installedMods.get(`mod:${version}`)!] : [],
+    shaders: installedMods.has(`shader:${version}`) ? [installedMods.get(`shader:${version}`)!] : [],
+  })
   const bridge: LauncherBridge = {
     app: { info: async () => ok({ version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb }) },
     mods: {
-      search: async ({ query }) => ok({ items: sampleMod.title.toLowerCase().includes(query.toLowerCase()) ? [sampleMod] : [], next: null }),
-      list: async (version) => ok({ supported: true, items: installedMods.has(version) ? [installedMods.get(version)!] : [] }),
-      change: async ({ version, action }) => {
-        if (action === 'remove') installedMods.delete(version)
-        else installedMods.set(version, { ...sampleMod, version: '0.8.15', enabled: action !== 'disable' })
-        return ok({ supported: true, items: installedMods.has(version) ? [installedMods.get(version)!] : [] })
+      search: async ({ kind, query }) => ok({ items: sampleMods[kind].title.toLowerCase().includes(query.toLowerCase()) ? [sampleMods[kind]] : [], next: null }),
+      list: async (version) => ok(modList(version)),
+      change: async ({ kind, version, action }) => {
+        if (action === 'remove') installedMods.delete(`${kind}:${version}`)
+        else installedMods.set(`${kind}:${version}`, { ...sampleMods[kind], version: '0.8.15', enabled: action !== 'disable' })
+        return ok(modList(version))
       },
     },
     settings: {

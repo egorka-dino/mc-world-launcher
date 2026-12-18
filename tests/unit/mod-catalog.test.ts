@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ModCatalog } from '@adapters/minecraft/modCatalog'
+import { IRIS_ID, ModCatalog } from '@adapters/minecraft/modCatalog'
 import { Modrinth } from '@adapters/minecraft/modrinth'
 
 const version = '1.21.1'
@@ -51,27 +51,27 @@ describe('Modrinth mod catalog', () => {
 
   it('installs an exact required dependency, isolates launch by version and folder, and protects enabled dependants', async () => {
     const { catalog, fetch, game } = fixture()
-    expect(await catalog.search({ query: 'Sodium', version, offset: 0 })).toMatchObject({ items: [{ id: 'Addon' }], next: null })
-    await expect(catalog.change(game, { version, id: 'Addon', action: 'install' })).resolves.toMatchObject({
+    expect(await catalog.search({ kind: 'mod', query: 'Sodium', version, offset: 0 })).toMatchObject({ items: [{ id: 'Addon' }], next: null })
+    await expect(catalog.change(game, { kind: 'mod', version, id: 'Addon', action: 'install' })).resolves.toMatchObject({
       items: [{ id: 'Addon', enabled: true }, { id: 'Sodium', enabled: true }],
     })
-    await expect(catalog.change(game, { version, id: 'Sodium', action: 'remove' })).rejects.toMatchObject({ code: 'MOD_DEPENDENCY' })
+    await expect(catalog.change(game, { kind: 'mod', version, id: 'Sodium', action: 'remove' })).rejects.toMatchObject({ code: 'MOD_DEPENDENCY' })
     const profile = await catalog.prepare(game, version)
     expect(profile?.fabricId).toMatch(/fabric-loader-.+-1\.21\.1/)
     const args = await readFile(profile!.modsFile, 'utf8')
     expect(args.trim().split('\n').map((file) => file.split(/[\\/]/).at(-1))).toEqual(['Addon1.jar', 'Exact.jar'])
     expect(await catalog.prepare(join(root, 'other'), version)).toBeUndefined()
     expect(await catalog.prepare(game, '1.21.11')).toBeUndefined()
-    await catalog.change(game, { version, id: 'Addon', action: 'disable' })
-    await catalog.change(game, { version, id: 'Sodium', action: 'disable' })
+    await catalog.change(game, { kind: 'mod', version, id: 'Addon', action: 'disable' })
+    await catalog.change(game, { kind: 'mod', version, id: 'Sodium', action: 'disable' })
     expect(await catalog.prepare(game, version)).toBeUndefined()
     fetch.mockClear()
     const reopened = new ModCatalog(root, new Modrinth(fetch))
-    await expect(reopened.change(game, { version, id: 'Addon', action: 'enable' })).resolves.toMatchObject({
+    await expect(reopened.change(game, { kind: 'mod', version, id: 'Addon', action: 'enable' })).resolves.toMatchObject({
       items: [{ id: 'Addon', enabled: true }, { id: 'Sodium', enabled: true }],
     })
     expect(fetch).not.toHaveBeenCalled()
-    await reopened.change(game, { version, id: 'Addon', action: 'remove' })
+    await reopened.change(game, { kind: 'mod', version, id: 'Addon', action: 'remove' })
     const files = await readdir(root, { recursive: true })
     expect(files.some((file) => file.endsWith('Addon1.jar'))).toBe(false)
     expect(files.some((file) => file.endsWith('Exact.jar'))).toBe(true)
@@ -79,8 +79,79 @@ describe('Modrinth mod catalog', () => {
 
   it('leaves neither installed entries nor partially installed jars after a corrupt dependency download', async () => {
     const { catalog, game } = fixture('/Exact.jar')
-    await expect(catalog.change(game, { version, id: 'Addon', action: 'install' })).rejects.toMatchObject({ code: 'CHECKSUM_MISMATCH' })
-    expect(await catalog.list(game, version)).toEqual({ supported: true, items: [] })
+    await expect(catalog.change(game, { kind: 'mod', version, id: 'Addon', action: 'install' })).rejects.toMatchObject({ code: 'CHECKSUM_MISMATCH' })
+    expect(await catalog.list(game, version)).toEqual({ supported: true, items: [], shaders: [] })
     expect((await readdir(root, { recursive: true })).some((file) => /\.jar|\.tmp/.test(file))).toBe(false)
+  })
+})
+
+describe('Modrinth shader catalog', () => {
+  let root: string
+  beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'mcwl-shaders-')) })
+  afterEach(async () => { await rm(root, { force: true, recursive: true }) })
+
+  const zip = Buffer.from('shader pack fixture')
+  const zipHash = createHash('sha512').update(zip).digest('hex')
+  const iris = { ...project, title: 'Iris' }
+  const sodium = { ...project, title: 'Sodium' }
+  const shader = { ...project, title: 'Complementary' }
+  const data = (projectId: string, versionId: string, loaders: string[], extension: string, deps: unknown[] = []) => ({
+    id: versionId, project_id: projectId, version_number: '1.0', version_type: 'release', date_published: '2026-12-01T10:00:00Z',
+    game_versions: [version], loaders, dependencies: deps,
+    files: [{
+      url: `https://cdn.modrinth.com/${versionId}.${extension}`, filename: `${versionId}.${extension}`, primary: true,
+      size: extension === 'zip' ? zip.length : jar.length, hashes: { sha512: extension === 'zip' ? zipHash : sha512 },
+    }],
+  })
+
+  function fixture() {
+    const fetch = vi.fn(async (value: string | URL | Request) => {
+      const url = new URL(String(value))
+      if (url.pathname === '/v2/search') {
+        expect(JSON.parse(url.searchParams.get('facets')!)).toEqual([['project_type:shader'], ['categories:iris'], ['versions:1.21.1']])
+        return Response.json({ hits: [{ ...shader, project_id: 'Shader' }], total_hits: 1 })
+      }
+      if (url.pathname === '/v2/project/Shader/version') {
+        expect(JSON.parse(url.searchParams.get('loaders')!)).toEqual(['iris'])
+        return Response.json([data('Shader', 'Pack1', ['iris'], 'zip')])
+      }
+      if (url.pathname === `/v2/project/${IRIS_ID}/version`) {
+        return Response.json([data(IRIS_ID, 'Iris1', ['fabric'], 'jar', [{ project_id: 'Sodium', dependency_type: 'required' }])])
+      }
+      if (url.pathname === '/v2/project/Sodium/version') return Response.json([data('Sodium', 'Sodium1', ['fabric'], 'jar')])
+      if (url.pathname === '/v2/project/Shader') return Response.json(shader)
+      if (url.pathname === `/v2/project/${IRIS_ID}`) return Response.json(iris)
+      if (url.pathname === '/v2/project/Sodium') return Response.json(sodium)
+      if (url.hostname === 'cdn.modrinth.com') return new Response(url.pathname.endsWith('.zip') ? zip : jar)
+      throw new Error(`Unexpected request for ${url.href}`)
+    })
+    return { catalog: new ModCatalog(join(root, 'data'), new Modrinth(fetch)), game: join(root, 'game') }
+  }
+
+  it('installs a shader into shaderpacks with Iris and Sodium, selects it, and removes it again', async () => {
+    const { catalog, game } = fixture()
+    expect(await catalog.search({ kind: 'shader', query: 'Comp', version, offset: 0 })).toMatchObject({ items: [{ id: 'Shader' }] })
+    await mkdir(join(game, 'config'), { recursive: true })
+    await writeFile(join(game, 'config', 'iris.properties'), '#Iris\nenableShaders=false\nmaxShadowRenderDistance=32\n')
+    const list = await catalog.change(game, { kind: 'shader', version, id: 'Shader', action: 'install' })
+    expect(list.shaders).toMatchObject([{ id: 'Shader', title: 'Complementary', enabled: true }])
+    expect(list.items.map((item) => item.title).sort()).toEqual(['Iris', 'Sodium'])
+    expect(await readFile(join(game, 'shaderpacks', 'Pack1.zip'))).toEqual(zip)
+    expect(await readFile(join(game, 'config', 'iris.properties'), 'utf8')).toBe('#Iris\nenableShaders=true\nmaxShadowRenderDistance=32\nshaderPack=Pack1.zip\n')
+    expect((await catalog.prepare(game, version))?.fabricId).toBeTruthy()
+    const after = await catalog.change(game, { kind: 'shader', version, id: 'Shader', action: 'remove' })
+    expect(after.shaders).toEqual([])
+    expect(await readdir(join(game, 'shaderpacks'))).toEqual([])
+    expect(await readFile(join(game, 'config', 'iris.properties'), 'utf8')).not.toContain('shaderPack')
+  })
+
+  it('keeps a shader pack the player added themselves under the same name', async () => {
+    const { catalog, game } = fixture()
+    await mkdir(join(game, 'shaderpacks'), { recursive: true })
+    await writeFile(join(game, 'shaderpacks', 'Pack1.zip'), 'mine')
+    await catalog.change(game, { kind: 'shader', version, id: 'Shader', action: 'install' })
+    await catalog.change(game, { kind: 'shader', version, id: 'Shader', action: 'remove' })
+    expect(await readdir(join(game, 'shaderpacks'))).toEqual(['Pack1.zip'])
+    expect(await readFile(join(game, 'shaderpacks', 'Pack1.zip'), 'utf8')).toBe('mine')
   })
 })
