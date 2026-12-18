@@ -25,8 +25,8 @@ concurrency:
 # Actions are pinned to commit SHAs (the comment names the release). Update them deliberately, with a diff to review.
 jobs:
   build:
-    # The owner's Mac when the repository variable USE_MAC_RUNNER is 'true' (docs/self-hosted-runner.md), else the cloud. A pull request from a fork never gets the Mac.
-    runs-on: ${{ vars.USE_MAC_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","my-mac"]') || 'macos-latest' }}
+    # The owner's Mac only for the macOS build of a release tag, when the repository variable USE_MAC_RUNNER is 'true' (docs/self-hosted-runner.md); a manual dry run and everything else use the cloud.
+    runs-on: ${{ vars.USE_MAC_RUNNER == 'true' && github.event_name == 'push' && github.ref_type == 'tag' && fromJSON('["self-hosted","my-mac"]') || 'macos-latest' }}
     environment: release
     outputs:
       tag: ${{ steps.version.outputs.tag }}

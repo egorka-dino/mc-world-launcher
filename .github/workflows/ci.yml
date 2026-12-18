@@ -15,8 +15,7 @@ concurrency:
 # Actions are pinned to commit SHAs (the comment names the release). Update them deliberately, with a diff to review.
 jobs:
   check:
-    # The owner's Mac when the repository variable USE_MAC_RUNNER is 'true' (docs/self-hosted-runner.md), else the cloud. A pull request from a fork never gets the Mac.
-    runs-on: ${{ vars.USE_MAC_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","my-mac"]') || 'macos-latest' }}
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -67,8 +66,7 @@ jobs:
 
   # Real Mojang endpoints: allowed to fail on transient network errors, never blocks a merge.
   network:
-    # The owner's Mac when the repository variable USE_MAC_RUNNER is 'true' (docs/self-hosted-runner.md), else the cloud. A pull request from a fork never gets the Mac.
-    runs-on: ${{ vars.USE_MAC_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","my-mac"]') || 'macos-latest' }}
+    runs-on: macos-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
