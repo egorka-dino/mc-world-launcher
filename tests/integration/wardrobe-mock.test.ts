@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -53,23 +53,11 @@ function launcher() {
 }
 
 describe('wardrobe against the local mock of the site contract', () => {
-  it('an old sign-in keeps working, needs consent for the wardrobe, and the upgrade replaces the saved pair', async () => {
+  it('one sign-in opens the wardrobe, which pages, serves textures and survives an access token rotation', async () => {
     const l = launcher()
     await l.accounts.signIn(null)
     const id = l.accounts.selected!
-    expect(new URL(l.opened[0]!).searchParams.get('scope')).toBe('launcher:profile')
-    const before = JSON.parse(readFileSync(l.file, 'utf8')) as { accounts: { encryptedRefreshToken: string }[] }
-
-    await expect(l.wardrobe.list(id, 'skins', null)).rejects.toMatchObject({ code: 'WARDROBE_CONSENT_REQUIRED' })
-    // /me and the rest of the old contract still work with the old grant.
-    await expect(l.accounts.recheck(id)).resolves.toMatchObject({ profile: { nickname: 'Alex_99' } })
-
-    await l.wardrobe.authorize(id)
-    expect(new URL(l.opened[1]!).searchParams.get('scope')).toBe('launcher:profile launcher:wardrobe')
-    const after = JSON.parse(readFileSync(l.file, 'utf8')) as { selected: string; accounts: { id: string; encryptedRefreshToken: string }[] }
-    expect(after.selected).toBe(id)
-    expect(after.accounts).toHaveLength(1)
-    expect(after.accounts[0]!.encryptedRefreshToken).not.toBe(before.accounts[0]!.encryptedRefreshToken)
+    expect(new URL(l.opened[0]!).searchParams.get('scope')).toBe('launcher:profile launcher:wardrobe')
 
     const page = await l.wardrobe.list(id, 'skins', null)
     expect(page).toMatchObject({ accountId: id, kind: 'skins', hasProfile: true })
@@ -94,7 +82,6 @@ describe('wardrobe against the local mock of the site contract', () => {
     const l = launcher()
     await l.accounts.signIn(null)
     const id = l.accounts.selected!
-    await l.wardrobe.authorize(id)
     const capes = await l.wardrobe.list(id, 'capes', null)
     const cape = capes.items[0]!.id
     await expect(l.wardrobe.select(id, 'capes', cape, null)).resolves.toEqual({ accountId: id, kind: 'capes', outcome: 'applied', state: { hasProfile: true, activeId: cape } })
@@ -111,28 +98,23 @@ describe('wardrobe against the local mock of the site contract', () => {
     await expect(again.list(id, 'skins', null)).resolves.toMatchObject({ activeId: skins.items[3]!.id })
   })
 
-  it('keeps the old sign-in when consent is denied or granted by another account', async () => {
+  it('sends an old sign-in without the wardrobe to sign in again, and the new sign-in opens it', async () => {
     const l = launcher()
+    mock.config.profileOnly = true
     await l.accounts.signIn(null)
     const id = l.accounts.selected!
-    const saved = readFileSync(l.file, 'utf8')
+    await expect(l.wardrobe.list(id, 'skins', null)).rejects.toMatchObject({ code: 'ACCOUNT_REAUTH_REQUIRED' })
+    expect(l.accounts.summaries()[0]).toMatchObject({ needsLogin: true })
 
-    mock.config.deny = true
-    await expect(l.wardrobe.authorize(id)).rejects.toMatchObject({ code: 'CANCELLED' })
-    expect(readFileSync(l.file, 'utf8')).toBe(saved)
-
-    mock.config.subject = 'mock-sasha'
-    await expect(l.wardrobe.authorize(id)).rejects.toMatchObject({ code: 'WARDROBE_ACCOUNT_MISMATCH' })
-    expect(readFileSync(l.file, 'utf8')).toBe(saved)
-    await expect(l.accounts.recheck(id)).resolves.toMatchObject({ profile: { nickname: 'Alex_99' } })
-    await expect(l.wardrobe.list(id, 'skins', null)).rejects.toMatchObject({ code: 'WARDROBE_CONSENT_REQUIRED' })
+    await l.accounts.signIn(id)
+    const again = l.accounts.selected!
+    await expect(l.wardrobe.list(again, 'skins', null)).resolves.toMatchObject({ accountId: again, hasProfile: true })
   })
 
   it('drops replies for an account that is no longer selected and reports an unavailable site', async () => {
     const l = launcher()
     await l.accounts.signIn(null)
     const alex = l.accounts.selected!
-    await l.wardrobe.authorize(alex)
     mock.config.subject = 'mock-sasha'
     await l.accounts.signIn(null)
     const sasha = l.accounts.selected!

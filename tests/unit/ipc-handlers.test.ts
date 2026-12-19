@@ -113,8 +113,6 @@ describe('IPC handlers: wardrobe', () => {
     expect(wardrobe.texture).toHaveBeenCalledWith(account, 'capes', item, 2)
     await handlers['wardrobe:select']({ accountId: account, kind: 'capes', id: null, previousId: item })
     expect(wardrobe.select).toHaveBeenCalledWith(account, 'capes', null, item)
-    expect(await handlers['wardrobe:authorize']({ accountId: account })).toMatchObject({ ok: true })
-    expect(focus).toHaveBeenCalledTimes(1)
   })
 
   it('reports a public error when accounts are unavailable', async () => {
@@ -370,7 +368,7 @@ describe('preload bridge', () => {
     const account = '336edf2f-5440-3042-a4c9-f112227e3de9'
     const item = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
     await b.wardrobe.list(account, 'skins', null); await b.wardrobe.texture(account, 'capes', item, 3)
-    await b.wardrobe.select(account, 'capes', null, item); await b.wardrobe.authorize(account)
+    await b.wardrobe.select(account, 'capes', null, item)
   }
 
   it('uses exactly the contract channels, with the right payload shapes', async () => {
@@ -387,7 +385,6 @@ describe('preload bridge', () => {
     expect(payload['wardrobe:list']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'skins', cursor: null })
     expect(payload['wardrobe:texture']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', revision: 3 })
     expect(payload['wardrobe:select']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: null, previousId: '7c9e6679-7425-40de-944b-e07fc1f90ae7' })
-    expect(payload['wardrobe:authorize']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9' })
   })
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {

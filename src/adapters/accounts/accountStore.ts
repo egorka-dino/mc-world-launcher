@@ -12,7 +12,6 @@ const recordSchema = z.object({
   encryptedRefreshToken: z.base64().min(1).nullable(),
   refreshExpiresAt: z.int().nonnegative(),
   refreshUncertain: z.boolean(),
-  wardrobe: z.boolean().optional(),
 })
 
 export interface SecretStorage {

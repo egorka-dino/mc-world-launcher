@@ -7,7 +7,6 @@ import type { McWorldWardrobeApi } from '../ports'
 export interface WardrobeAccounts {
   readonly selected: string | null
   forSelected<T>(id: string, run: (token: string) => Promise<T>): Promise<T>
-  grantWardrobe(id: string): Promise<void>
 }
 
 /** Textures kept in main for the selected account: enough for a few pages of thumbnails and previews. */
@@ -68,10 +67,5 @@ export class WardrobeService {
     this.syncAccount()
     const result = await this.accounts.forSelected(accountId, (token) => this.api.wardrobeSelect(token, kind, id, previousId))
     return { ...result, accountId }
-  }
-
-  /** Browser consent for the wardrobe scope; the account keeps its old sign-in when this fails. */
-  authorize(accountId: string): Promise<void> {
-    return this.accounts.grantWardrobe(accountId)
   }
 }

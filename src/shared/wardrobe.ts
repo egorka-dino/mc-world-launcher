@@ -104,7 +104,6 @@ export const wardrobeTexturePayloadSchema = z
 export const wardrobeSelectPayloadSchema = z
   .object({ accountId: z.uuid(), kind: wardrobeKindSchema, id: id.nullable(), previousId: id.nullable() })
   .strict()
-export const wardrobeAuthorizePayloadSchema = z.object({ accountId: z.uuid() }).strict()
 
 /** Reads one page of list items for a kind, skipping entries that do not match the contract. */
 export function parseWardrobeItems<K extends WardrobeKind>(kind: K, raw: readonly unknown[]): WardrobePage<K>['items'] {

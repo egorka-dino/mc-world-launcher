@@ -31,6 +31,8 @@ export interface MockConfig {
   unavailable: boolean
   /** Artificial latency for wardrobe requests, ms. */
   delayMs: number
+  /** The next authorization grants only the profile, like a sign-in made by a launcher before 0.18.1. */
+  profileOnly?: boolean
 }
 
 const PNG = 'image/png'
@@ -189,7 +191,10 @@ export async function startWardrobeMock(options: { accounts?: MockAccount[]; por
           redirect.search = new URLSearchParams({ error: 'access_denied', state }).toString()
         } else {
           const code = randomBytes(16).toString('hex')
-          const scope = [...new Set(['launcher:profile', ...(url.searchParams.get('scope') ?? '').split(' ').filter(Boolean)])]
+          const scope = config.profileOnly
+            ? ['launcher:profile']
+            : [...new Set(['launcher:profile', ...(url.searchParams.get('scope') ?? '').split(' ').filter(Boolean)])]
+          config.profileOnly = false
           codes.set(code, { subject: config.subject, scope, id: randomBytes(6).toString('hex'), redirectUri: redirect.origin + redirect.pathname })
           redirect.search = new URLSearchParams({ code, state, iss: origin }).toString()
         }

@@ -129,7 +129,7 @@ describe('authorization through the system browser', () => {
     const url = new URL(f.open.mock.calls[0]![0])
     expect(url.origin + url.pathname).toBe(`${MC_WORLD_ORIGIN}/oauth/authorize`)
     expect(url.searchParams.get('client_id')).toBe('mc-world-launcher')
-    expect(url.searchParams.get('scope')).toBe('launcher:profile')
+    expect(url.searchParams.get('scope')).toBe('launcher:profile launcher:wardrobe')
     expect(url.searchParams.get('response_type')).toBe('code')
     expect(url.searchParams.get('code_challenge_method')).toBe('S256')
     const [endpoint, init] = f.request.mock.calls[0]!
@@ -451,116 +451,28 @@ describe('saved MC World accounts', () => {
   })
 })
 
-describe('wardrobe consent for a saved account', () => {
-  const revoked = (f: ReturnType<typeof fixture>) => f.request.mock.calls
-    .map(([, init]) => init?.body instanceof URLSearchParams ? init.body.get('token') : null)
-    .filter((token): token is string => token !== null)
-
-  it('replaces the pair after /me confirms the same account and revokes the old grant', async () => {
-    const f = fixture()
-    const old = providerGrant('12345', 'old')
-    f.browser('old')
-    f.request.mockResolvedValueOnce(json(old)).mockResolvedValueOnce(json(alex))
-    await f.accounts.signIn(null)
-    const id = f.accounts.selected!
-    const upgraded = { ...providerGrant('12345', 'wardrobe'), scope: 'launcher:profile launcher:wardrobe' }
-    f.browser('wardrobe')
-    f.request.mockResolvedValueOnce(json(upgraded)).mockResolvedValueOnce(json(alex)).mockResolvedValueOnce(new Response(null, { status: 200 }))
-    await f.accounts.grantWardrobe(id)
-    expect(new URL(f.open.mock.lastCall![0]).searchParams.get('scope')).toBe('launcher:profile launcher:wardrobe')
-    // /me was asked with the NEW access token.
-    expect(new Headers(f.request.mock.calls[3]![1]!.headers).get('Authorization')).toBe(`Bearer ${upgraded.access_token}`)
-    expect(f.accounts.selected).toBe(id)
-    expect(await f.store.decrypt(f.store.read().accounts[0]!)).toBe(upgraded.refresh_token)
-    await vi.waitFor(() => expect(revoked(f)).toEqual([old.refresh_token]))
-  })
-
-  it('keeps the old sign-in and revokes the new grant for another account or a grant without the wardrobe scope', async () => {
-    const f = fixture()
-    const old = providerGrant('12345', 'old')
-    f.browser('old')
-    f.request.mockResolvedValueOnce(json(old)).mockResolvedValueOnce(json(alex))
-    await f.accounts.signIn(null)
-    const id = f.accounts.selected!
-    const saved = readFileSync(f.file, 'utf8')
-
-    const stranger = providerGrant('67890', 'stranger')
-    f.browser('stranger')
-    f.request.mockResolvedValueOnce(json(stranger)).mockResolvedValueOnce(json(alex)).mockResolvedValue(new Response(null, { status: 200 }))
-    await expect(f.accounts.grantWardrobe(id)).rejects.toMatchObject({ code: 'WARDROBE_ACCOUNT_MISMATCH' })
-    expect(readFileSync(f.file, 'utf8')).toBe(saved)
-
-    const narrowed = { ...providerGrant('12345', 'narrow'), scope: 'launcher:profile' }
-    f.browser('narrow')
-    f.request.mockResolvedValueOnce(json(narrowed))
-    await expect(f.accounts.grantWardrobe(id)).rejects.toMatchObject({ code: 'WARDROBE_CONSENT_REQUIRED' })
-    expect(readFileSync(f.file, 'utf8')).toBe(saved)
-    await vi.waitFor(() => expect(revoked(f)).toEqual([stranger.refresh_token, narrowed.refresh_token]))
-  })
-
-  it('asks for the wardrobe again when signing in again to an account that had it', async () => {
-    const f = fixture()
-    f.browser('old')
-    f.request.mockResolvedValueOnce(json(providerGrant('12345', 'old'))).mockResolvedValueOnce(json(alex))
-    await f.accounts.signIn(null)
-    const id = f.accounts.selected!
-    const wardrobeScope = 'launcher:profile launcher:wardrobe'
-    f.browser('wardrobe')
-    f.request.mockResolvedValueOnce(json({ ...providerGrant('12345', 'wardrobe'), scope: wardrobeScope }))
-      .mockResolvedValueOnce(json(alex)).mockResolvedValue(new Response(null, { status: 200 }))
-    await f.accounts.grantWardrobe(id)
-    expect(f.store.read().accounts[0]).toMatchObject({ wardrobe: true })
-    await vi.waitFor(() => expect(revoked(f)).toHaveLength(1))
-
-    f.clock.mockReturnValue(31 * 24 * 60 * 60 * 1000)
-    f.browser('again')
-    f.request.mockResolvedValueOnce(json({ ...providerGrant('12345', 'again'), scope: wardrobeScope })).mockResolvedValueOnce(json(alex))
-    await f.accounts.signIn(id)
-    expect(new URL(f.open.mock.lastCall![0]).searchParams.get('scope')).toBe(wardrobeScope)
-    expect(f.store.read().accounts).toMatchObject([{ id: f.accounts.selected, wardrobe: true }])
-    await vi.waitFor(() => expect(revoked(f)).toHaveLength(2))
-
-    // The site granted less this time: the sign-in still works, and the next one asks for the profile only.
-    f.clock.mockReturnValue(62 * 24 * 60 * 60 * 1000)
-    f.browser('narrow')
-    f.request.mockResolvedValueOnce(json({ ...providerGrant('12345', 'narrow'), scope: 'launcher:profile' })).mockResolvedValueOnce(json(alex))
-    await f.accounts.signIn(f.accounts.selected)
-    expect(f.store.read().accounts[0]?.wardrobe).toBeUndefined()
-  })
-
-  it('forgets the wardrobe access when the site answers that the grant lacks it', async () => {
-    const f = fixture()
-    f.browser('old')
-    f.request.mockResolvedValueOnce(json(providerGrant('12345', 'old'))).mockResolvedValueOnce(json(alex))
-    await f.accounts.signIn(null)
-    const id = f.accounts.selected!
-    f.browser('wardrobe')
-    f.request.mockResolvedValueOnce(json({ ...providerGrant('12345', 'wardrobe'), scope: 'launcher:profile launcher:wardrobe' }))
-      .mockResolvedValueOnce(json(alex)).mockResolvedValue(new Response(null, { status: 200 }))
-    await f.accounts.grantWardrobe(id)
-    await vi.waitFor(() => expect(revoked(f)).toHaveLength(1))
-    await expect(f.accounts.forSelected(id, async () => { throw new LauncherError('WARDROBE_CONSENT_REQUIRED') }))
-      .rejects.toMatchObject({ code: 'WARDROBE_CONSENT_REQUIRED' })
-    expect(f.store.read().accounts[0]?.wardrobe).toBe(false)
-
-    f.clock.mockReturnValue(31 * 24 * 60 * 60 * 1000)
-    f.browser('again')
-    f.request.mockResolvedValueOnce(json(providerGrant('12345', 'again'))).mockResolvedValueOnce(json(alex))
-    await f.accounts.signIn(id)
-    expect(new URL(f.open.mock.lastCall![0]).searchParams.get('scope')).toBe('launcher:profile')
-  })
-
-  it('without an account key accepts only the same site nickname', async () => {
+describe('wardrobe access', () => {
+  it('asks for the profile and the wardrobe in one sign-in', async () => {
     const f = fixture()
     await f.signIn(f)
-    const id = f.accounts.selected!
-    f.browser('other')
-    f.request.mockResolvedValueOnce(json(grant('other'))).mockResolvedValueOnce(json(steve)).mockResolvedValue(new Response(null, { status: 200 }))
-    await expect(f.accounts.grantWardrobe(id)).rejects.toMatchObject({ code: 'WARDROBE_ACCOUNT_MISMATCH' })
-    f.browser('same')
-    f.request.mockResolvedValueOnce(json(grant('same'))).mockResolvedValueOnce(json(alex))
-    await f.accounts.grantWardrobe(id)
-    expect(await f.store.decrypt(f.store.read().accounts[0]!)).toBe('refresh-same')
+    expect(new URL(f.open.mock.lastCall![0]).searchParams.get('scope')).toBe('launcher:profile launcher:wardrobe')
+  })
+
+  it('sends an account whose grant lacks the wardrobe (403) to sign in again, which brings the full scope', async () => {
+    const f = fixture()
+    const id = await f.signIn(f)
+    // An older grant: the wardrobe answers 403 even after a fresh access token.
+    f.request.mockResolvedValueOnce(json(grant('rotated')))
+    const forbidden = async (): Promise<never> => { throw new LauncherError('ACCOUNT_REAUTH_REQUIRED', { details: 'wardrobe HTTP 403' }) }
+    await expect(f.accounts.forSelected(id, forbidden)).rejects.toMatchObject({ code: 'ACCOUNT_REAUTH_REQUIRED' })
+    expect(f.accounts.summaries()[0]).toMatchObject({ needsLogin: true })
+    expect(f.accounts.summaries()[0]?.offlineFallback).toBeUndefined()
+
+    f.browser('again')
+    f.request.mockResolvedValueOnce(json(grant('again'))).mockResolvedValueOnce(json(alex))
+    await f.accounts.signIn(id)
+    expect(new URL(f.open.mock.lastCall![0]).searchParams.get('scope')).toBe('launcher:profile launcher:wardrobe')
+    expect(f.accounts.summaries()[0]).toMatchObject({ needsLogin: false })
   })
 
   it('answers wardrobe calls only for the selected account', async () => {

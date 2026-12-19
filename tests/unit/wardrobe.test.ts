@@ -45,7 +45,7 @@ describe('McWorldApi wardrobe requests', () => {
   it('maps the documented errors', async () => {
     const cases: [number, string, string][] = [
       [401, 'invalid_token', 'ACCOUNT_REAUTH_REQUIRED'],
-      [403, 'insufficient_scope', 'WARDROBE_CONSENT_REQUIRED'],
+      [403, 'insufficient_scope', 'ACCOUNT_REAUTH_REQUIRED'],
       [400, 'invalid_request', 'ACCOUNT_UNAVAILABLE'],
       [503, 'temporarily_unavailable', 'ACCOUNT_UNAVAILABLE'],
     ]
@@ -83,7 +83,7 @@ describe('McWorldApi wardrobe requests', () => {
     await expect(api(Response.json({ error: 'request_too_large' }, { status: 413 })).api.wardrobeSelect('t', 'skins', skin.id, null)).rejects.toMatchObject({ code: 'ACCOUNT_UNAVAILABLE' })
   })
 
-  it('asks for the wardrobe scope only when told to and keeps the profile scope for the ordinary sign-in', async () => {
+  it('asks for the profile and the wardrobe in one sign-in', async () => {
     const opened: string[] = []
     const client = new McWorldApi(async (url) => {
       opened.push(url)
@@ -93,8 +93,7 @@ describe('McWorldApi wardrobe requests', () => {
       await fetch(callback)
     })
     await expect(client.authorize(new AbortController().signal)).rejects.toMatchObject({ code: 'CANCELLED' })
-    await expect(client.authorize(new AbortController().signal, 'launcher:profile launcher:wardrobe')).rejects.toMatchObject({ code: 'CANCELLED' })
-    expect(opened.map((url) => new URL(url).searchParams.get('scope'))).toEqual(['launcher:profile', 'launcher:profile launcher:wardrobe'])
+    expect(opened.map((url) => new URL(url).searchParams.get('scope'))).toEqual(['launcher:profile launcher:wardrobe'])
   })
 })
 
@@ -106,7 +105,6 @@ describe('WardrobeService', () => {
         if (id !== accounts.selected) throw new LauncherError('CANCELLED')
         return run(`token-${id}`)
       }),
-      grantWardrobe: vi.fn(async () => undefined),
     }
     const api: McWorldWardrobeApi = {
       wardrobeList: vi.fn(async (_t, kind) => ({ kind, hasProfile: true, activeId: null, items: [], nextCursor: null })) as never,
@@ -142,11 +140,9 @@ describe('WardrobeService', () => {
     await expect(wardrobe.texture('a1', 'skins', skin.id, 1)).rejects.toMatchObject({ code: 'ACCOUNT_UNAVAILABLE' })
   })
 
-  it('passes selections and consent through for the named account', async () => {
-    const { accounts, api, wardrobe } = service()
+  it('passes selections through for the named account', async () => {
+    const { api, wardrobe } = service()
     await expect(wardrobe.select('a1', 'capes', null, cape.id)).resolves.toMatchObject({ accountId: 'a1', outcome: 'applied' })
     expect(api.wardrobeSelect).toHaveBeenCalledWith('token-a1', 'capes', null, cape.id)
-    await wardrobe.authorize('a1')
-    expect(accounts.grantWardrobe).toHaveBeenCalledWith('a1')
   })
 })
