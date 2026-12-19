@@ -364,6 +364,40 @@ describe('saved MC World accounts', () => {
       .toHaveLength(1)
   })
 
+  it('keeps the session when a refresh fails before reaching the site (offline, DNS)', async () => {
+    const f = fixture()
+    await f.signIn(f)
+    f.clock.mockReturnValue(901_000)
+    const offline = new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }) })
+    f.request.mockRejectedValueOnce(offline)
+    await f.session.launchSession().catch(() => undefined)
+    expect(f.store.read().accounts[0]).toMatchObject({ refreshUncertain: false })
+    expect(f.service().accounts.summaries()[0]).toMatchObject({ needsLogin: false })
+
+    f.request.mockResolvedValueOnce(json(grant('rotated'))).mockResolvedValueOnce(json(alex))
+    await expect(f.session.launchSession()).resolves.toMatchObject({ name: 'Alex_99' })
+    const refreshes = f.request.mock.calls.flatMap(([, init]) => {
+      const body = init?.body as URLSearchParams | undefined
+      return body?.get('grant_type') === 'refresh_token' ? [body.get('refresh_token')] : []
+    })
+    expect(refreshes).toEqual(['refresh-alex', 'refresh-alex'])
+  })
+
+  it('keeps the reservation when a refresh may have reached the site (timeout, reset)', async () => {
+    for (const failure of [
+      new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+      new TypeError('fetch failed', { cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) }),
+      new TypeError('fetch failed'),
+    ]) {
+      const f = fixture()
+      await f.signIn(f)
+      f.clock.mockReturnValue(901_000)
+      f.request.mockRejectedValueOnce(failure)
+      await f.session.launchSession().catch(() => undefined)
+      expect(f.store.read().accounts[0]).toMatchObject({ refreshUncertain: true })
+    }
+  })
+
   it('keeps the original 30-day expiry after rotation', async () => {
     const f = fixture()
     await f.signIn(f)

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { REQUEST_NOT_SENT } from '../ports'
 import type { AccountProfile, AccountTokens, McWorldAccountApi, McWorldAccountStore, SavedAccounts, StoredAccount } from '../ports'
 import { isLauncherError, LauncherError } from '@shared/errors'
 import type { WorldAccount } from '@shared/session'
@@ -344,6 +345,14 @@ export class McWorldAccounts {
       return this.cacheAccess(account.id, tokens)
     } catch (e) {
       if (isLauncherError(e) && e.code === 'ACCOUNT_REAUTH_REQUIRED') this.requireLogin(account.id)
+      // The site never saw this token (offline, DNS, refused connection), so it stays usable: release the reservation
+      // instead of leaving the account on its cached nickname until the next sign-in.
+      if (isLauncherError(e) && e.code === 'ACCOUNT_UNAVAILABLE' && e.details === REQUEST_NOT_SENT) {
+        const latest = this.saved.accounts.find(({ id }) => id === account.id)
+        if (latest?.refreshUncertain && latest.encryptedRefreshToken === current.encryptedRefreshToken) {
+          this.replace({ ...latest, refreshUncertain: false }, false)
+        }
+      }
       throw e
     }
   }
