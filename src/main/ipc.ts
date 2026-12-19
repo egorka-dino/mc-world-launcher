@@ -173,11 +173,6 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       wardrobe().texture(p.accountId, p.kind, p.id, p.revision)),
     'wardrobe:select': guarded('wardrobe:select', (p: { accountId: string; kind: WardrobeKind; id: string | null; previousId: string | null }) =>
       wardrobe().select(p.accountId, p.kind, p.id, p.previousId)),
-    'wardrobe:authorize': guarded('wardrobe:authorize', async (p: { accountId: string }) => {
-      notWhileUpdating(() => undefined)
-      await wardrobe().authorize(p.accountId)
-      d.focusAfterLogin?.()
-    }),
     'java:detect': plain(() => d.java.detect()),
     'java:validate': guarded('java:validate', (p: { path: string }) => d.java.validateCustom(p.path)),
     'dialog:pickJava': plain(async () => {

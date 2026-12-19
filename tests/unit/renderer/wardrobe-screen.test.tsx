@@ -118,22 +118,6 @@ describe('wardrobe screen', () => {
     expect(s.onSkinChanged).not.toHaveBeenCalled()
   })
 
-  it('asks for wardrobe consent, keeps the sign-in on refusal and loads after approval', async () => {
-    const s = setup()
-    s.list.mockResolvedValue({ ok: false, error: publicError('WARDROBE_CONSENT_REQUIRED') })
-    const authorize = vi.spyOn(s.bridge.wardrobe, 'authorize').mockResolvedValueOnce({ ok: false, error: publicError('CANCELLED') })
-    render(s.view(session(ALEX)))
-    const ui = userEvent.setup()
-    await ui.click(await screen.findByRole('button', { name: 'Разрешить доступ' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('Доступ не выдан. Вход в аккаунт остался прежним.')
-    expect(authorize).toHaveBeenCalledWith(ALEX)
-
-    authorize.mockResolvedValueOnce({ ok: true, value: undefined })
-    s.list.mockImplementation(async (accountId, kind) => ({ ok: true, value: { accountId, kind, hasProfile: true, activeId: null, items: kind === 'skins' ? [forest] : [], nextCursor: null } as never }))
-    await ui.click(screen.getByRole('button', { name: 'Разрешить доступ' }))
-    expect(await screen.findByRole('button', { name: /Лесной/ })).toBeTruthy()
-  })
-
   it('covers the empty collection, a missing site profile, failures with retry and more pages', async () => {
     const s = setup({ skins: { items: [], activeId: null }, capes: { items: [], hasProfile: false } })
     render(s.view(session(ALEX)))

@@ -219,9 +219,9 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     return ok(session)
   }
 
-  // Wardrobe: two skins and two capes; `wardrobe.mode` switches to the consent, empty or failing states.
+  // Wardrobe: two skins and two capes; `wardrobe.mode` switches to the empty or failing states.
   const wardrobe = {
-    mode: 'ready' as 'ready' | 'consent' | 'empty' | 'error' | 'noProfile',
+    mode: 'ready' as 'ready' | 'empty' | 'error' | 'noProfile',
     active: { skins: 'a5f8a5d2-0a51-4f0e-9c9a-5b0f8a3c1d01', capes: null } as Record<WardrobeKind, string | null>,
     skins: [
       { id: 'a5f8a5d2-0a51-4f0e-9c9a-5b0f8a3c1d01', name: 'Лесной', model: 'classic', revision: 1 },
@@ -232,7 +232,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     ].map((item) => ({ ...item, width: 64, height: 32, createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T10:00:00.000Z' })) as WardrobeCape[],
   }
   const wardrobeFailure = () =>
-    wardrobe.mode === 'consent' ? fail('WARDROBE_CONSENT_REQUIRED') : wardrobe.mode === 'error' ? fail('ACCOUNT_UNAVAILABLE') : null
+    wardrobe.mode === 'error' ? fail('ACCOUNT_UNAVAILABLE') : null
 
   const sampleMods = {
     mod: { id: 'AANobbMI', title: 'Sodium', description: 'Оптимизация рендеринга Minecraft.', icon: null, downloads: 265_000_000 },
@@ -386,11 +386,6 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         wardrobe.active[kind] = id
         return ok({ accountId, kind, outcome: 'applied', state: { hasProfile: true, activeId: id } })
       },
-      authorize: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 800))
-        wardrobe.mode = 'ready'
-        return ok(undefined)
-      },
     },
     java: {
       detect: async () => ok(missingJava ? [] : [java]),
@@ -540,7 +535,7 @@ export function startPreview(refreshVersions: () => void) {
     ], accounts === 'offline' ? null : accounts === 'reauth' ? 'preview-cat' : 'preview-alex')
   }
   const wardrobeMode = query.get('wardrobe')
-  if (wardrobeMode === 'consent' || wardrobeMode === 'empty' || wardrobeMode === 'error' || wardrobeMode === 'noProfile') fake.wardrobe.mode = wardrobeMode
+  if (wardrobeMode === 'empty' || wardrobeMode === 'error' || wardrobeMode === 'noProfile') fake.wardrobe.mode = wardrobeMode
   // Hold naturally brief states only when visual review asks for them.
   if (query.get('state') === 'boot') {
     const read = fake.bridge.game.state

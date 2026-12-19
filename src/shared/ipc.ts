@@ -15,7 +15,7 @@ import { absolutePathSchema, settingsPatchSchema, usernameSchema } from './setti
 import type { VersionList } from './versions'
 import type { WardrobeKind, WardrobePage, WardrobeSelection, WardrobeTexture } from './wardrobe'
 import {
-  wardrobeAuthorizePayloadSchema, wardrobeListPayloadSchema, wardrobeSelectPayloadSchema, wardrobeTexturePayloadSchema,
+  wardrobeListPayloadSchema, wardrobeSelectPayloadSchema, wardrobeTexturePayloadSchema,
 } from './wardrobe'
 
 /** Every reply from main: never a raw throw across IPC (ARCHITECTURE §5.3). */
@@ -67,7 +67,6 @@ export const INVOKE_CHANNELS = [
   'wardrobe:list',
   'wardrobe:texture',
   'wardrobe:select',
-  'wardrobe:authorize',
   'java:detect',
   'java:validate',
   'dialog:pickJava',
@@ -109,7 +108,6 @@ export const ipcPayloadSchemas = {
   'wardrobe:list': wardrobeListPayloadSchema,
   'wardrobe:texture': wardrobeTexturePayloadSchema,
   'wardrobe:select': wardrobeSelectPayloadSchema,
-  'wardrobe:authorize': wardrobeAuthorizePayloadSchema,
   'java:validate': z.object({ path: absolutePathSchema }).strict(),
   'diag:recentLog': z
     .object({
@@ -193,8 +191,6 @@ export interface LauncherBridge {
     texture(accountId: string, kind: WardrobeKind, id: string, revision: number): Promise<IpcResult<WardrobeTexture>>
     /** `previousId`: the active item the player saw; the site answers a conflict when it changed since. */
     select(accountId: string, kind: WardrobeKind, id: string | null, previousId: string | null): Promise<IpcResult<WardrobeSelection>>
-    /** Wardrobe consent in the browser. Cancel with `session.cancelSignIn()`. */
-    authorize(accountId: string): Promise<IpcResult<void>>
   }
   java: {
     detect(): Promise<IpcResult<JavaProbe[]>>

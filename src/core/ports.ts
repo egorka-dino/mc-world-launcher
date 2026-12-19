@@ -34,8 +34,8 @@ export interface AccountTokens {
 export const REQUEST_NOT_SENT = 'request not sent'
 
 export interface McWorldAccountApi {
-  /** Browser consent and code exchange. `scope` defaults to the profile scope of the ordinary sign-in. */
-  authorize(signal: AbortSignal, scope?: string): Promise<AccountTokens>
+  /** Browser consent and code exchange for everything the launcher uses (profile and wardrobe). */
+  authorize(signal: AbortSignal): Promise<AccountTokens>
   refresh(refreshToken: string): Promise<AccountTokens>
   revoke(refreshToken: string): Promise<void>
   openProfile(): Promise<void>
@@ -59,8 +59,6 @@ export interface StoredAccount {
   encryptedRefreshToken: string | null
   refreshExpiresAt: number
   refreshUncertain: boolean
-  /** The current grant includes the wardrobe scope. False after the site answers 403 for the wardrobe. */
-  wardrobe?: boolean | undefined
 }
 
 export interface SavedAccounts {

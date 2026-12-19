@@ -83,8 +83,6 @@ function WardrobeView({
   const [zoom, setZoom] = useState(1)
   const [applying, setApplying] = useState(false)
   const [notice, setNotice] = useState<Notice>()
-  const [consent, setConsent] = useState<'idle' | 'pending'>('idle')
-  const [consentMessage, setConsentMessage] = useState<string>()
   const [signingIn, setSigningIn] = useState(false)
   const hintId = useId()
 
@@ -96,7 +94,6 @@ function WardrobeView({
     (shownSkinId ? { id: shownSkinId, name: t('wardrobe.activeSkin'), width: 0, height: 0, revision: 0, createdAt: '', updatedAt: '', model: 'classic' as const } : undefined)
   const shownCapeId = preview.capes !== undefined ? preview.capes : capes.activeId
   const shownCape = capes.items.find((item) => item.id === shownCapeId)
-  const consentNeeded = [skins, capes].some((item) => item.status === 'error' && item.error?.code === 'WARDROBE_CONSENT_REQUIRED')
 
   const skinState = !accountId || (skins.status !== 'loading' && shownSkinId === null)
     ? DEFAULT_SKIN
@@ -144,16 +141,6 @@ function WardrobeView({
     }
     setApplying(false)
     if (worn) setNotice({ tone: 'info', text: t('wardrobe.applied') })
-  }
-
-  async function authorize() {
-    if (!accountId || consent === 'pending') return
-    setConsent('pending')
-    setConsentMessage(undefined)
-    const result = await invoke(() => bridge.wardrobe.authorize(accountId))
-    setConsent('idle')
-    if (result.ok) wardrobe.reload()
-    else setConsentMessage(result.error.code === 'CANCELLED' ? t('wardrobe.consentCancelled') : message(result.error))
   }
 
   const pending = preview[tab]
@@ -220,7 +207,7 @@ function WardrobeView({
               <Plus size={16} aria-hidden />
             </IconButton>
           </div>
-          {accountId && !consentNeeded && (pendingKinds.length > 0 || notice) && (
+          {accountId && (pendingKinds.length > 0 || notice) && (
             <div className="wardrobe-actions" aria-live="polite">
               {pendingKinds.length > 0 && (
                 <div className="wardrobe-apply">
@@ -272,21 +259,6 @@ function WardrobeView({
             </div>
           ) : blocked ? (
             <p className="workspace-state">{t('wardrobe.reauth')}</p>
-          ) : consentNeeded ? (
-            <div className="workspace-state" aria-busy={consent === 'pending'}>
-              <strong>{t('wardrobe.consentTitle')}</strong>
-              <p>{consent === 'pending' ? t('wardrobe.consentPending') : t('wardrobe.consentText')}</p>
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button onClick={() => void authorize()} disabled={consent === 'pending'}>
-                  {consent === 'pending' && <LoaderCircle className="animate-spin" size={16} aria-hidden />}
-                  {t('wardrobe.consentAction')}
-                </Button>
-                {consent === 'pending' && (
-                  <Button onClick={() => void invoke(bridge.session.cancelSignIn)}>{t('action.cancel')}</Button>
-                )}
-              </div>
-              {consentMessage && <p role="alert" className="text-sm">{consentMessage}</p>}
-            </div>
           ) : (
             <CollectionView
               kind={tab}
@@ -305,7 +277,7 @@ function WardrobeView({
             />
           )}
 
-          {accountId && !consentNeeded && (
+          {accountId && (
             <Button variant="ghost" className="wardrobe-site ui-button-compact" onClick={() => void invoke(bridge.session.openProfile)}>
               <ExternalLink size={15} aria-hidden />
               {t('wardrobe.create')}

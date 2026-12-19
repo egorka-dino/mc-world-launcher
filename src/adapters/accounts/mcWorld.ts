@@ -30,10 +30,8 @@ export function failedBeforeSending(error: unknown): boolean {
     return typeof code === 'string' && NOT_SENT_CODES.has(code)
   })
 }
-const SCOPE = 'launcher:profile'
-/** Asked for with the profile at sign-in, or later from the wardrobe for older grants. A refreshed old grant keeps its old scope. */
-export const WARDROBE_SCOPE = 'launcher:wardrobe'
-export const WARDROBE_SCOPES = `${SCOPE} ${WARDROBE_SCOPE}`
+/** Everything the launcher uses, in one consent on the site. A refreshed grant keeps the scope it was given. */
+const SCOPE = 'launcher:profile launcher:wardrobe'
 
 export const accountProfileSchema = z.object({
   nickname: usernameSchema.nullable(),
@@ -58,7 +56,7 @@ export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
     private readonly origin: string = MC_WORLD_ORIGIN,
   ) {}
 
-  async authorize(signal: AbortSignal, scope: string = SCOPE): Promise<AccountTokens> {
+  async authorize(signal: AbortSignal): Promise<AccountTokens> {
     const { verifier, challenge, state } = createPkce()
     const callback = await listenForCallback(state, this.origin)
     signal.addEventListener('abort', callback.close, { once: true })
@@ -66,7 +64,7 @@ export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
       signal.throwIfAborted()
       const url = new URL('/oauth/authorize', this.origin)
       url.search = new URLSearchParams({
-        response_type: 'code', client_id: CLIENT_ID, scope, redirect_uri: callback.redirectUri,
+        response_type: 'code', client_id: CLIENT_ID, scope: SCOPE, redirect_uri: callback.redirectUri,
         code_challenge_method: 'S256', code_challenge: challenge, state,
       }).toString()
       const opening = this.openExternal(url.href).then(() => callback.result, () => {
@@ -184,7 +182,8 @@ export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
     }
     const details = `wardrobe HTTP ${response.status}${code ? ` ${code}` : ''}`
     if (response.status === 401) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED', { details })
-    if (response.status === 403) throw new LauncherError('WARDROBE_CONSENT_REQUIRED', { details })
+    // A grant from before the sign-in asked for the wardrobe: the next sign-in gets the full scope.
+    if (response.status === 403) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED', { details })
     if (response.status === 404) throw new LauncherError(notFound, { details })
     throw new LauncherError('ACCOUNT_UNAVAILABLE', { details })
   }
