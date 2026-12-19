@@ -65,14 +65,13 @@ describe('GitHub workflows', () => {
     expect(workflows['ci.yml']).toContain('MCWL_BUNDLE_OUT=out pnpm exec vitest run tests/unit/production-bundle.test.ts')
   })
 
-  it('only the release macOS build uses the owner\'s Mac (USE_MAC_RUNNER true, tag push); CI macOS, Windows and ubuntu jobs keep cloud runners', () => {
+  it('macOS jobs use the owner\'s Mac only when USE_MAC_RUNNER is true and never for a pull request from a fork; Windows and ubuntu jobs keep their runners', () => {
     const runsOn =
-      "runs-on: ${{ vars.USE_MAC_RUNNER == 'true' && github.event_name == 'push' && github.ref_type == 'tag' && fromJSON('[\"self-hosted\",\"my-mac\"]') || 'macos-latest' }}"
+      "runs-on: ${{ vars.USE_MAC_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('[\"self-hosted\",\"my-mac\"]') || 'macos-latest' }}"
+    expect(workflows['ci.yml'].split(runsOn)).toHaveLength(3) // check, network
     expect(release.split(runsOn)).toHaveLength(2) // build
-    expect(workflows['ci.yml']).not.toMatch(/USE_MAC_RUNNER|my-mac/)
-    expect(workflows['ci.yml'].split('runs-on: macos-latest')).toHaveLength(3) // check, network
     for (const text of Object.values(workflows)) {
-      expect(text).not.toMatch(/runs-on: self-hosted/) // the Mac is only reachable through the release expression
+      expect(text).not.toMatch(/runs-on: macos/)
       expect(text).not.toMatch(/pull_request_target|issue_comment|workflow_run/) // outside code would run with secrets
     }
     expect(workflows['ci.yml']).toContain('runs-on: windows-latest')
