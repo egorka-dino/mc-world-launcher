@@ -59,7 +59,7 @@ export interface StoredAccount {
   encryptedRefreshToken: string | null
   refreshExpiresAt: number
   refreshUncertain: boolean
-  /** The current grant includes the wardrobe scope, so a later sign-in again for this account asks for it as well. */
+  /** The current grant includes the wardrobe scope. False after the site answers 403 for the wardrobe. */
   wardrobe?: boolean | undefined
 }
 

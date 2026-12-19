@@ -99,10 +99,9 @@ export class McWorldAccounts {
     let tokens: AccountTokens | undefined
     try {
       await this.store.checkAvailable()
-      // Signing in again to an account that had wardrobe access asks for it again, so the wardrobe does not need a second consent.
-      const wantsWardrobe = previous?.wardrobe === true
-      tokens = await this.api.authorize(attempt.signal, wantsWardrobe ? WARDROBE_SCOPES : undefined)
-      const wardrobe = wantsWardrobe && this.grantsWardrobe(tokens)
+      // One consent on the site covers the profile and the wardrobe. grantWardrobe stays for grants made before this.
+      tokens = await this.api.authorize(attempt.signal, WARDROBE_SCOPES)
+      const wardrobe = this.grantsWardrobe(tokens)
       const refreshExpiresAt = this.now() + REFRESH_LIFETIME_MS
       attempt.signal.throwIfAborted()
       const profile = await this.api.me(tokens.access_token)
@@ -198,7 +197,7 @@ export class McWorldAccounts {
       if (id !== this.selected) throw new LauncherError('CANCELLED')
       return run(token)
     }).catch((e: unknown) => {
-      // The site no longer gives this grant the wardrobe; the next sign-in asks for the profile only.
+      // The site no longer gives this grant the wardrobe; the account remembers that until the next sign-in or consent.
       if (isLauncherError(e) && e.code === 'WARDROBE_CONSENT_REQUIRED') {
         const latest = this.saved.accounts.find((account) => account.id === id)
         if (latest?.wardrobe) this.replace({ ...latest, wardrobe: false }, false)

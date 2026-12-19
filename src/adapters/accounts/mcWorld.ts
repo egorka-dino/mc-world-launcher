@@ -31,7 +31,7 @@ export function failedBeforeSending(error: unknown): boolean {
   })
 }
 const SCOPE = 'launcher:profile'
-/** Asked for only from the wardrobe, with its own consent page on the site. A refreshed old grant keeps its old scope. */
+/** Asked for with the profile at sign-in, or later from the wardrobe for older grants. A refreshed old grant keeps its old scope. */
 export const WARDROBE_SCOPE = 'launcher:wardrobe'
 export const WARDROBE_SCOPES = `${SCOPE} ${WARDROBE_SCOPE}`
 
