@@ -65,11 +65,15 @@ describe('GitHub workflows', () => {
     expect(workflows['ci.yml']).toContain('MCWL_BUNDLE_OUT=out pnpm exec vitest run tests/unit/production-bundle.test.ts')
   })
 
-  it('macOS jobs use the owner\'s Mac only when USE_MAC_RUNNER is true and never for a pull request from a fork; Windows and ubuntu jobs keep their runners', () => {
-    const runsOn =
-      "runs-on: ${{ vars.USE_MAC_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('[\"self-hosted\",\"my-mac\"]') || 'macos-latest' }}"
+  it('macOS jobs take their runner from pick-runner (Mac if idle, else cloud); Windows and ubuntu jobs keep their runners', () => {
+    const runsOn = 'runs-on: ${{ fromJSON(needs.pick-runner.outputs.runs-on) }}'
     expect(workflows['ci.yml'].split(runsOn)).toHaveLength(3) // check, network
     expect(release.split(runsOn)).toHaveLength(2) // build
+    for (const text of Object.values(workflows)) {
+      expect(text).toContain('node scripts/pick-runner.mjs')
+      expect(text.match(/needs: pick-runner/g)).toHaveLength(text === release ? 1 : 2)
+      expect(text.match(/RUNNER_CHECK_TOKEN: \$\{\{ secrets\.RUNNER_CHECK_TOKEN \}\}/g)).toHaveLength(1)
+    }
     for (const text of Object.values(workflows)) {
       expect(text).not.toMatch(/runs-on: macos/)
       expect(text).not.toMatch(/pull_request_target|issue_comment|workflow_run/) // outside code would run with secrets
