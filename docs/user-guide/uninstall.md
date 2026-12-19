@@ -1,9 +1,9 @@
 ---
 verified: 2026-12-19
-source: egorka-dino/mc-world-launcher@d44460dde17b4493eee887d48930875dd31dc9d5
+source: egorka-dino/mc-world-launcher@7460ee2f533e9258ebcf38efa7c662ae73785ad1
 ---
 
-# Как удалить лаунчер и сохранить свои миры?
+# Как удалить лаунчер и не потерять миры?
 
 Здесь рассказываем, как сделать копию миров перед удалением приложения.
 
