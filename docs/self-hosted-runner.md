@@ -9,6 +9,8 @@ repository variable USE_MAC_RUNNER == true  и  это не PR из форка  
 
 Условие про форки (`github.event.pull_request.head.repo.full_name == github.repository`) единственное: чужой код из форка не должен запускаться на вашем Mac. Для push, тегов и PR из этого же репозитория Mac используется; для форков сразу облако.
 
+**Форки:** в Settings → Actions → General → Fork pull request workflows должно быть «Require approval for all outside collaborators» (настройка не меняется из кода; проверьте её вручную). Тогда даже при ошибке в условии код форка не стартует без вашего одобрения.
+
 ## Включить
 
 ```sh
