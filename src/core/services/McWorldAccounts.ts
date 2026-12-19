@@ -99,7 +99,10 @@ export class McWorldAccounts {
     let tokens: AccountTokens | undefined
     try {
       await this.store.checkAvailable()
-      tokens = await this.api.authorize(attempt.signal)
+      // Signing in again to an account that had wardrobe access asks for it again, so the wardrobe does not need a second consent.
+      const wantsWardrobe = previous?.wardrobe === true
+      tokens = await this.api.authorize(attempt.signal, wantsWardrobe ? WARDROBE_SCOPES : undefined)
+      const wardrobe = wantsWardrobe && this.grantsWardrobe(tokens)
       const refreshExpiresAt = this.now() + REFRESH_LIFETIME_MS
       attempt.signal.throwIfAborted()
       const profile = await this.api.me(tokens.access_token)
@@ -117,6 +120,7 @@ export class McWorldAccounts {
       const id = randomUUID()
       const record: StoredAccount = { id, profile, encryptedRefreshToken, refreshExpiresAt, refreshUncertain: false }
       if (accountKey !== null) record.accountKey = accountKey
+      if (wardrobe) record.wardrobe = true
       beforeSave?.()
       this.commit({
         selected: id,
@@ -156,7 +160,7 @@ export class McWorldAccounts {
       await this.store.checkAvailable()
       tokens = await this.api.authorize(attempt.signal, WARDROBE_SCOPES)
       attempt.signal.throwIfAborted()
-      if (tokens.scope !== undefined && !tokens.scope.split(' ').includes(WARDROBE_SCOPE)) {
+      if (!this.grantsWardrobe(tokens)) {
         throw new LauncherError('WARDROBE_CONSENT_REQUIRED', { details: 'the site granted no wardrobe scope' })
       }
       const profile = await this.api.me(tokens.access_token)
@@ -169,7 +173,7 @@ export class McWorldAccounts {
       attempt.signal.throwIfAborted()
       const latest = this.find(id)
       if (!this.sameAccount(latest, accountKey, profile)) throw new LauncherError('WARDROBE_ACCOUNT_MISMATCH')
-      const record: StoredAccount = { ...latest, profile, encryptedRefreshToken, refreshExpiresAt: this.now() + REFRESH_LIFETIME_MS, refreshUncertain: false }
+      const record: StoredAccount = { ...latest, profile, encryptedRefreshToken, refreshExpiresAt: this.now() + REFRESH_LIFETIME_MS, refreshUncertain: false, wardrobe: true }
       if (accountKey !== null) record.accountKey = accountKey
       this.replace(record)
       this.cacheAccess(id, tokens)
@@ -193,9 +197,21 @@ export class McWorldAccounts {
     const result = await this.authorized(id, (token) => {
       if (id !== this.selected) throw new LauncherError('CANCELLED')
       return run(token)
+    }).catch((e: unknown) => {
+      // The site no longer gives this grant the wardrobe; the next sign-in asks for the profile only.
+      if (isLauncherError(e) && e.code === 'WARDROBE_CONSENT_REQUIRED') {
+        const latest = this.saved.accounts.find((account) => account.id === id)
+        if (latest?.wardrobe) this.replace({ ...latest, wardrobe: false }, false)
+      }
+      throw e
     })
     if (id !== this.selected || this.closing.has(id)) throw new LauncherError('CANCELLED')
     return result
+  }
+
+  /** A reply without `scope` is taken as the requested scope, as in RFC 6749 §5.1. */
+  private grantsWardrobe(tokens: AccountTokens): boolean {
+    return tokens.scope === undefined || tokens.scope.split(' ').includes(WARDROBE_SCOPE)
   }
 
   private sameAccount(account: StoredAccount, accountKey: string | null, profile: AccountProfile): boolean {
