@@ -59,6 +59,8 @@ export interface StoredAccount {
   encryptedRefreshToken: string | null
   refreshExpiresAt: number
   refreshUncertain: boolean
+  /** The current grant includes the wardrobe scope, so a later sign-in again for this account asks for it as well. */
+  wardrobe?: boolean | undefined
 }
 
 export interface SavedAccounts {
