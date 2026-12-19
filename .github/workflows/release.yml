@@ -24,9 +24,31 @@ concurrency:
 
 # Actions are pinned to commit SHAs (the comment names the release). Update them deliberately, with a diff to review.
 jobs:
+  # Chooses the runner for the macOS jobs: the owner's Mac when it is online and idle, else the cloud (docs/self-hosted-runner.md). Any doubt means the cloud.
+  pick-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      runs-on: ${{ steps.pick.outputs.runs-on }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/pick-runner.mjs
+          sparse-checkout-cone-mode: false
+      - id: pick
+        run: node scripts/pick-runner.mjs
+        env:
+          USE_MAC_RUNNER: ${{ vars.USE_MAC_RUNNER }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+          RUNNER_CHECK_TOKEN: ${{ secrets.RUNNER_CHECK_TOKEN }}
+
   build:
-    # The owner's Mac when the repository variable USE_MAC_RUNNER is 'true' (docs/self-hosted-runner.md), else the cloud. A pull request from a fork never gets the Mac.
-    runs-on: ${{ vars.USE_MAC_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","my-mac"]') || 'macos-latest' }}
+    # The owner's Mac when it is online and idle, else the cloud: decided by pick-runner (docs/self-hosted-runner.md).
+    needs: pick-runner
+    runs-on: ${{ fromJSON(needs.pick-runner.outputs.runs-on) }}
     environment: release
     outputs:
       tag: ${{ steps.version.outputs.tag }}

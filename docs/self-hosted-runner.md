@@ -1,15 +1,40 @@
 # Свой Mac как раннер GitHub Actions
 
-Временное решение: macOS-джобы (`check` и `network` в `ci.yml`, `build` в `release.yml`) идут на Mac владельца, а не на облачный `macos-latest`, который часто отменяет джобы из очереди. Windows и ubuntu-джобы не затронуты.
+macOS-джобы (`check` и `network` в `ci.yml`, `build` в `release.yml`) идут на Mac владельца, когда он онлайн и свободен, а иначе на облачном `macos-latest`: ничего не висит в очереди, пока Mac спит, выключен или занят. Windows и ubuntu-джобы не затронуты.
+
+## Как выбирается раннер
+
+Перед macOS-джобами в каждом workflow запускается быстрая джоба `pick-runner` (ubuntu-latest, `scripts/pick-runner.mjs`, тест `tests/unit/pick-runner.test.ts`). Она отдаёт `runs-on` как JSON, а macOS-джобы берут его через `fromJSON(needs.pick-runner.outputs.runs-on)`.
 
 ```
-repository variable USE_MAC_RUNNER == true  и  это не PR из форка  →  runs-on: [self-hosted, my-mac]
-иначе                                                              →  runs-on: macos-latest
+USE_MAC_RUNNER == true
+  и событие не PR из форка
+  и секрет RUNNER_CHECK_TOKEN задан
+  и GitHub API (repos/…/actions/runners) показывает раннер с ярлыком my-mac: status online, busy false
+        →  runs-on: [self-hosted, my-mac]
+любое другое (переменная выкл., форк, нет секрета, ошибка API, пустой ответ, Mac спит/занят)
+        →  runs-on: macos-latest
 ```
 
-Условие про форки (`github.event.pull_request.head.repo.full_name == github.repository`) единственное: чужой код из форка не должен запускаться на вашем Mac. Для push, тегов и PR из этого же репозитория Mac используется; для форков сразу облако.
+- **Релиз (тег `v*`) тоже в облако, если Mac занят.** Релиз не ждёт Mac: занятость = облако везде, правило одно и простое.
+- Выбор делается один раз при старте workflow. Если Mac успеет занять другая джоба между проверкой и стартом, джоба подождёт его в очереди (редкий случай; при зависании отмените запуск и перезапустите).
+- Условие про форки единственное: чужой код из форка не должен запускаться на вашем Mac. Для форков токен даже не используется.
 
-**Форки:** в Settings → Actions → General → Fork pull request workflows должно быть «Require approval for all outside collaborators» (настройка не меняется из кода; проверьте её вручную). Тогда даже при ошибке в условии код форка не стартует без вашего одобрения.
+**Форки:** в Settings → Actions → General → Fork pull request workflows должно быть «Require approval for all outside collaborators» (настройка не меняется из кода; проверьте её вручную).
+
+## Создать токен RUNNER_CHECK_TOKEN (один раз)
+
+Токен нужен только чтобы читать статус раннеров; без него всё идёт в облако.
+
+1. GitHub → Settings (профиля) → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
+2. Имя: `mcwl-runner-check`; срок: на ваше усмотрение (по истечении автовыбор тихо вернётся к облаку, токен надо перевыпустить).
+3. Repository access: Only select repositories → `mc-world-launcher`.
+4. Permissions → Repository permissions → **Administration: Read-only** (больше ничего).
+5. Generate token, скопируйте значение и сохраните секрет (команда спросит значение):
+
+```sh
+gh secret set RUNNER_CHECK_TOKEN -R egorka-dino/mc-world-launcher
+```
 
 ## Включить
 
@@ -26,7 +51,7 @@ gh variable set USE_MAC_RUNNER --body true --repo egorka-dino/mc-world-launcher
 gh variable set USE_MAC_RUNNER --body false --repo egorka-dino/mc-world-launcher
 ```
 
-Все macOS-джобы снова идут в облако. Если Mac выключен или спит при включённой переменной, джобы ждут в очереди (до 24 часов), поэтому перед выключением Mac выключайте переменную.
+Все macOS-джобы снова идут в облако. Спящий или выключенный Mac при включённой переменной не мешает: `pick-runner` увидит его офлайн и выберет облако.
 
 ## Удалить
 
@@ -38,4 +63,4 @@ gh variable set USE_MAC_RUNNER --body false --repo egorka-dino/mc-world-launcher
 ## Заметки
 
 - Раннер работает под вашим пользователем: релиз-джоба получает секреты подписи на этом Mac так же, как в облаке; сборка идёт в `~/actions-runner-mcwl/_work`.
-- Автовыбор «Mac онлайн и свободен, иначе облако» делается следующим шагом.
+- Секрет `RUNNER_CHECK_TOKEN` не попадает в джобы на Mac: он используется только в `pick-runner` на ubuntu.
