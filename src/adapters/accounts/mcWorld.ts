@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { REQUEST_NOT_SENT } from '@core/ports'
 import type { AccountProfile, AccountTokens, McWorldAccountApi, McWorldWardrobeApi } from '@core/ports'
 import { LauncherError } from '@shared/errors'
 import { usernameSchema } from '@shared/settings'
@@ -14,6 +15,21 @@ import { createPkce, listenForCallback } from './loopback'
 export const MC_WORLD_ORIGIN = 'https://mc-world.egorka.fun'
 export const PLAYER_URL = `${MC_WORLD_ORIGIN}/player`
 const CLIENT_ID = 'mc-world-launcher'
+/** Network errors raised before any byte of the request left the machine (Node fetch puts them in `cause`). */
+const NOT_SENT_CODES = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'EADDRNOTAVAIL',
+  'UND_ERR_CONNECT_TIMEOUT',
+])
+
+/** True when the fetch failure shows the connection was never made: every underlying error has a connect-phase code. */
+export function failedBeforeSending(error: unknown): boolean {
+  const cause = (error as { cause?: unknown } | null)?.cause
+  const causes = cause instanceof AggregateError ? cause.errors as unknown[] : [cause]
+  return causes.length > 0 && causes.every((item) => {
+    const code = (item as { code?: unknown } | null)?.code
+    return typeof code === 'string' && NOT_SENT_CODES.has(code)
+  })
+}
 const SCOPE = 'launcher:profile'
 /** Asked for only from the wardrobe, with its own consent page on the site. A refreshed old grant keeps its old scope. */
 export const WARDROBE_SCOPE = 'launcher:wardrobe'
@@ -242,8 +258,8 @@ export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
       return await this.request(new URL(path, this.origin), {
         ...init, redirect: 'error', signal: AbortSignal.timeout(8000),
       })
-    } catch {
-      throw new LauncherError('ACCOUNT_UNAVAILABLE')
+    } catch (e) {
+      throw new LauncherError('ACCOUNT_UNAVAILABLE', failedBeforeSending(e) ? { details: REQUEST_NOT_SENT } : {})
     }
   }
 

@@ -27,6 +27,12 @@ export interface AccountTokens {
   scope?: string | undefined
 }
 
+/**
+ * `details` of the ACCOUNT_UNAVAILABLE error for a request that failed before it reached the site (no network, DNS, refused
+ * connection). A refresh token sent this way was never seen by the site, so it is still the current one.
+ */
+export const REQUEST_NOT_SENT = 'request not sent'
+
 export interface McWorldAccountApi {
   /** Browser consent and code exchange. `scope` defaults to the profile scope of the ordinary sign-in. */
   authorize(signal: AbortSignal, scope?: string): Promise<AccountTokens>
