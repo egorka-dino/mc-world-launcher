@@ -1,0 +1,239 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { LauncherError, toPublicError } from '@shared/errors'
+import type { PublicError } from '@shared/errors'
+import type { HostedConfig, HostedStatus } from '@shared/friends'
+import type { ResolvedJava } from '@shared/java'
+import type { Logger } from '../ports'
+
+/** A running server JVM. */
+export interface ServerProcess {
+  pid: number
+  write(text: string): void
+  onLine(cb: (stream: 'stdout' | 'stderr', line: string) => void): void
+  onExit(cb: (code: number | null, signal: string | null) => void): void
+  kill(signal: 'SIGTERM' | 'SIGKILL'): void
+}
+
+export interface HostedServerDeps {
+  /** The Java for this Minecraft version, installed by the launcher when missing (the same runtime the game uses). */
+  ensureJava(versionId: string, signal: AbortSignal): Promise<ResolvedJava>
+  /** Downloads and verifies the server JAR(s) into `dir`; returns the JAR file name to run. */
+  ensureJar(dir: string, config: HostedConfig, onProgress: (fraction: number) => void, signal: AbortSignal): Promise<string>
+  spawn(javaPath: string, args: string[], cwd: string): ServerProcess
+  /** A free TCP port on 127.0.0.1. */
+  freePort(): Promise<number>
+  memoryMb: () => number
+  logger: Logger
+  /** How long `stop` waits for the world to save before killing the process. */
+  stopTimeoutMs?: number
+  /** How long the first start may take (world generation) before giving up. */
+  startTimeoutMs?: number
+}
+
+export interface HostedServerSnapshot {
+  status: HostedStatus
+  port: number | null
+  progress?: number | undefined
+  error?: PublicError | undefined
+}
+
+const READY = /\]: Done \([\d.,]+s\)!|^Done \([\d.,]+s\)!/
+const LOG_LINES = 500
+
+/** Keys the launcher always controls, whatever is in the file: the server is reachable only through the launcher. */
+export function managedProperties(port: number): Record<string, string> {
+  return {
+    'server-ip': '127.0.0.1',
+    'server-port': String(port),
+    'online-mode': 'false',
+    'enforce-secure-profile': 'false',
+    'enable-rcon': 'false',
+    'enable-query': 'false',
+    'enable-status': 'true',
+    'prevent-proxy-connections': 'false',
+    // Newer servers start with a whitelist; who may join is decided by the launcher (ticket + Login Start name check).
+    'white-list': 'false',
+    'enforce-whitelist': 'false',
+  }
+}
+
+export function configProperties(name: string, c: HostedConfig): Record<string, string> {
+  return {
+    motd: name.replace(/[\r\n]/g, ' ').slice(0, 59),
+    gamemode: c.gameMode,
+    difficulty: c.difficulty,
+    pvp: String(c.pvp),
+    'max-players': String(c.maxPlayers),
+    'spawn-protection': '0',
+  }
+}
+
+export function parseProperties(text: string): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#') || line.startsWith('!')) continue
+    const at = line.search(/[=:]/)
+    if (at <= 0) continue
+    out.set(line.slice(0, at).trim(), line.slice(at + 1).trim())
+  }
+  return out
+}
+
+const serializeProperties = (props: Map<string, string>): string =>
+  `#Minecraft server properties (managed by MC World Launcher)\n${[...props].map(([k, v]) => `${k}=${v.replace(/[\r\n]/g, ' ')}`).join('\n')}\n`
+
+/**
+ * One Minecraft server process on this computer (experimental friends servers). Bound to 127.0.0.1 only; friends reach it
+ * through the launcher's WebRTC pipe. Stopped gracefully with `stop` on stdin so the world is saved.
+ */
+export class HostedServerController {
+  private proc: ServerProcess | null = null
+  private snapshot: HostedServerSnapshot = { status: 'stopped', port: null }
+  private readonly listeners = new Set<(s: HostedServerSnapshot) => void>()
+  private readonly lines: string[] = []
+  private abort: AbortController | null = null
+  private exited: Promise<void> = Promise.resolve()
+
+  constructor(private readonly d: HostedServerDeps) {}
+
+  state(): HostedServerSnapshot {
+    return this.snapshot
+  }
+
+  log(): string[] {
+    return [...this.lines]
+  }
+
+  onChange(cb: (s: HostedServerSnapshot) => void): () => void {
+    this.listeners.add(cb)
+    return () => this.listeners.delete(cb)
+  }
+
+  isActive(): boolean {
+    return this.snapshot.status === 'preparing' || this.snapshot.status === 'starting' || this.snapshot.status === 'running' || this.snapshot.status === 'stopping'
+  }
+
+  private set(next: HostedServerSnapshot): void {
+    this.snapshot = next
+    for (const cb of [...this.listeners]) cb(next)
+  }
+
+  private push(line: string): void {
+    this.lines.push(line)
+    if (this.lines.length > LOG_LINES) this.lines.splice(0, this.lines.length - LOG_LINES)
+  }
+
+  /** First creation: the EULA line (the player accepted it in the dialog) and the settings. The world is generated on first start. */
+  async create(dir: string, name: string, config: HostedConfig): Promise<void> {
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'eula.txt'), `# Accepted by the player in MC World Launcher (https://aka.ms/MinecraftEULA)\neula=true\n`)
+    await this.writeProperties(dir, { ...configProperties(name, config), ...managedProperties(25565) })
+  }
+
+  async updateConfig(dir: string, name: string, config: HostedConfig): Promise<void> {
+    await this.writeProperties(dir, configProperties(name, config))
+  }
+
+  private async writeProperties(dir: string, patch: Record<string, string>): Promise<void> {
+    const file = join(dir, 'server.properties')
+    const props = parseProperties(await readFile(file, 'utf8').catch(() => ''))
+    for (const [k, v] of Object.entries(patch)) props.set(k, v)
+    await writeFile(file, serializeProperties(props))
+  }
+
+  /** Resolves with the port once the server prints "Done"; rejects (and the state is `error`) when it cannot start. */
+  async start(dir: string, config: HostedConfig): Promise<number> {
+    if (this.isActive()) throw new LauncherError('ALREADY_RUNNING')
+    const abort = new AbortController()
+    this.abort = abort
+    this.lines.length = 0
+    this.set({ status: 'preparing', port: null, progress: 0 })
+    try {
+      const java = await this.d.ensureJava(config.version, abort.signal)
+      const jar = await this.d.ensureJar(dir, config, (progress) => {
+        if (this.snapshot.status === 'preparing') this.set({ status: 'preparing', port: null, progress })
+      }, abort.signal)
+      if (abort.signal.aborted) throw new LauncherError('CANCELLED')
+      const port = await this.d.freePort()
+      await this.writeProperties(dir, managedProperties(port))
+      const mem = this.d.memoryMb()
+      const args = [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, '-jar', jar, 'nogui']
+      this.d.logger.info('hosted server starting', { version: config.version, type: config.type, port, memoryMb: mem, java: java.version })
+      this.set({ status: 'starting', port })
+      return await this.run(java.path, args, dir, port, abort.signal)
+    } catch (e) {
+      const error = toPublicError(e)
+      this.proc = null
+      this.set(error.code === 'CANCELLED' ? { status: 'stopped', port: null } : { status: 'error', port: null, error })
+      if (error.code !== 'CANCELLED') this.d.logger.warn('hosted server failed to start', { code: error.code, details: error.details })
+      throw e
+    } finally {
+      if (this.abort === abort) this.abort = null
+    }
+  }
+
+  private run(javaPath: string, args: string[], dir: string, port: number, signal: AbortSignal): Promise<number> {
+    const proc = this.d.spawn(javaPath, args, dir)
+    this.proc = proc
+    let resolveExit!: () => void
+    this.exited = new Promise((r) => (resolveExit = r))
+    return new Promise<number>((resolve, reject) => {
+      let ready = false
+      const timer = setTimeout(() => {
+        if (ready) return
+        reject(new LauncherError('LAUNCH_FAILED', { details: 'the server did not finish starting in time' }))
+        proc.kill('SIGKILL')
+      }, this.d.startTimeoutMs ?? 5 * 60_000)
+      signal.addEventListener('abort', () => {
+        if (!ready) proc.write('stop\n')
+      })
+      proc.onLine((_stream, line) => {
+        this.push(line)
+        if (!ready && READY.test(line)) {
+          ready = true
+          clearTimeout(timer)
+          this.d.logger.info('hosted server ready', { port })
+          this.set({ status: 'running', port })
+          resolve(port)
+        }
+      })
+      proc.onExit((code, sig) => {
+        clearTimeout(timer)
+        if (this.proc === proc) this.proc = null
+        resolveExit()
+        this.d.logger.info('hosted server exited', { code, signal: sig })
+        if (!ready) {
+          const tail = this.lines.slice(-5).join(' | ')
+          reject(signal.aborted ? new LauncherError('CANCELLED') : new LauncherError('LAUNCH_FAILED', { details: `server exited with ${code ?? sig} before it was ready: ${tail}` }))
+          return
+        }
+        if (this.snapshot.status === 'stopping') this.set({ status: 'stopped', port: null })
+        else this.set({ status: 'error', port: null, error: toPublicError(new LauncherError('GAME_CRASHED', { params: { code: code ?? -1 }, details: this.lines.slice(-5).join(' | ') })) })
+      })
+    })
+  }
+
+  /** Saves the world (`stop` on stdin) and waits for the process to end; kills it after the timeout. */
+  async stop(): Promise<void> {
+    if (this.snapshot.status === 'preparing' || (this.snapshot.status === 'starting' && this.abort)) {
+      this.abort?.abort()
+      await this.exited
+      return
+    }
+    const proc = this.proc
+    if (!proc) return
+    this.set({ ...this.snapshot, status: 'stopping' })
+    proc.write('stop\n')
+    const timer = setTimeout(() => {
+      this.d.logger.warn('hosted server did not stop in time; killing it')
+      proc.kill('SIGKILL')
+    }, this.d.stopTimeoutMs ?? 60_000)
+    try {
+      await this.exited
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+}

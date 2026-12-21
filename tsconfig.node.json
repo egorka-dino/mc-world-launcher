@@ -8,6 +8,7 @@
     "src/shared/**/*",
     "src/adapters/**/*",
     "scripts/**/*",
+    "coordinator/src/**/*",
     "tests/**/*",
     "*.config.ts"
   ],

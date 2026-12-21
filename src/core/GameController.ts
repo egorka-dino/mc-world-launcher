@@ -161,6 +161,18 @@ export class GameControllerImpl implements GameController {
     if (!wake.signal.aborted && (result === 'online' || result === 'fallback')) this.play(target, await version)
   }
 
+  /**
+   * Start the game and join `target` (a friend's server through the launcher's local port, or the player's own hosted server).
+   * The game runs `version`; the selected version is not changed for it.
+   */
+  async playAt(target: JoinTarget, version: string): Promise<void> {
+    if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
+    if (version === this.d.settings.get().selectedVersion) return this.play(target)
+    const available = (await this.d.versionAvailable?.(version).catch(() => false)) ?? false
+    if (!available) throw new LauncherError('INVALID_INPUT', { details: `version ${version} is not available` })
+    this.play(target, version)
+  }
+
   /** The server's Minecraft version when it differs from the selected one and can be installed; otherwise none (selected). */
   private async serverVersion(server: LauncherServer): Promise<string | undefined> {
     const version = minecraftVersionOf(server.version)

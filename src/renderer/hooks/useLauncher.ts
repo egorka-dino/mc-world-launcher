@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo, IpcResult, LauncherBridge, Unsubscribe } from '@shared/ipc'
 import type { GameState, InstallStatus } from '@shared/lifecycle'
+import type { FriendsState } from '@shared/friends'
 import type { ServerListState } from '@shared/servers'
 import type { SessionSummary } from '@shared/session'
 import type { Settings, SettingsPatch } from '@shared/settings'
@@ -173,4 +174,10 @@ export function useServers(bridge: LauncherBridge, pollerEnv: () => PollerEnv = 
   // "Кто на сервере": live player counts every 30 s while the window is on screen (paused when hidden or minimized).
   useEffect(() => startPolling(() => invoke(bridge.servers.refreshStatuses), pollerEnv()), [bridge, pollerEnv])
   return { servers: value, refreshServers: refresh }
+}
+
+/** Experimental friends servers: the state from main, kept current by its pushes. */
+export function useFriends(bridge: LauncherBridge) {
+  const { value, setValue } = useBridgeValue<FriendsState>(bridge.friends.state, bridge.on.friendsState)
+  return { friends: value, setFriends: setValue }
 }

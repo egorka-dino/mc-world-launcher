@@ -1,0 +1,100 @@
+/**
+ * Just enough of the Minecraft Java protocol to check who is connecting before a friend's bytes reach the server: the Handshake
+ * packet and, for a login, the Login Start packet with the player's name. Both come before compression and encryption, in every
+ * version the launcher supports. Nothing after them is parsed.
+ */
+
+export type HandshakeVerdict =
+  | { kind: 'more' }
+  | { kind: 'status' }
+  | { kind: 'login'; name: string }
+  | { kind: 'invalid'; reason: string }
+
+/** More than this before the verdict is not a real client. */
+export const MAX_PREFIX_BYTES = 2048
+
+function readVarInt(buf: Uint8Array, offset: number): { value: number; next: number } | null | 'bad' {
+  let value = 0
+  for (let i = 0; i < 5; i++) {
+    if (offset + i >= buf.length) return null
+    const byte = buf[offset + i]!
+    value |= (byte & 0x7f) << (7 * i)
+    if ((byte & 0x80) === 0) return { value, next: offset + i + 1 }
+  }
+  return 'bad'
+}
+
+/** One length-prefixed packet at `offset`: its id and body, or null when it has not fully arrived. */
+function readPacket(buf: Uint8Array, offset: number): { id: number; body: Uint8Array; next: number } | null | 'bad' {
+  const len = readVarInt(buf, offset)
+  if (len === null || len === 'bad') return len
+  if (len.value <= 0 || len.value > MAX_PREFIX_BYTES) return 'bad'
+  if (len.next + len.value > buf.length) return null
+  const packet = buf.subarray(len.next, len.next + len.value)
+  const id = readVarInt(packet, 0)
+  if (id === null || id === 'bad') return 'bad'
+  return { id: id.value, body: packet.subarray(id.next), next: len.next + len.value }
+}
+
+function readString(buf: Uint8Array, offset: number, maxChars: number): { value: string; next: number } | 'bad' {
+  const len = readVarInt(buf, offset)
+  if (len === null || len === 'bad' || len.value < 0 || len.value > maxChars * 4 || len.next + len.value > buf.length) return 'bad'
+  return { value: new TextDecoder().decode(buf.subarray(len.next, len.next + len.value)), next: len.next + len.value }
+}
+
+/** Inspect everything a connection has sent so far (call again with the grown buffer while the verdict is `more`). */
+export function inspectHandshake(buf: Uint8Array): HandshakeVerdict {
+  if (buf.length > 0 && buf[0] === 0xfe) return { kind: 'invalid', reason: 'legacy ping' }
+  const hs = readPacket(buf, 0)
+  if (hs === 'bad') return { kind: 'invalid', reason: 'malformed handshake' }
+  if (hs === null) return buf.length > MAX_PREFIX_BYTES ? { kind: 'invalid', reason: 'too long' } : { kind: 'more' }
+  if (hs.id !== 0x00) return { kind: 'invalid', reason: `unexpected packet ${hs.id}` }
+  const protocol = readVarInt(hs.body, 0)
+  if (protocol === null || protocol === 'bad') return { kind: 'invalid', reason: 'malformed handshake' }
+  const address = readString(hs.body, protocol.next, 255)
+  if (address === 'bad' || address.next + 2 > hs.body.length) return { kind: 'invalid', reason: 'malformed handshake' }
+  const next = readVarInt(hs.body, address.next + 2)
+  if (next === null || next === 'bad') return { kind: 'invalid', reason: 'malformed handshake' }
+  if (next.value === 1) return { kind: 'status' }
+  if (next.value !== 2 && next.value !== 3) return { kind: 'invalid', reason: `next state ${next.value}` }
+  const login = readPacket(buf, hs.next)
+  if (login === 'bad') return { kind: 'invalid', reason: 'malformed login' }
+  if (login === null) return buf.length > MAX_PREFIX_BYTES ? { kind: 'invalid', reason: 'too long' } : { kind: 'more' }
+  if (login.id !== 0x00) return { kind: 'invalid', reason: `unexpected login packet ${login.id}` }
+  const name = readString(login.body, 0, 16)
+  if (name === 'bad') return { kind: 'invalid', reason: 'malformed login' }
+  return { kind: 'login', name: name.value }
+}
+
+// --- encoding (tests and the scripted end-to-end client) ---------------------------------------------------------------
+
+export function varInt(value: number): number[] {
+  const out: number[] = []
+  let v = value >>> 0
+  do {
+    let byte = v & 0x7f
+    v >>>= 7
+    if (v !== 0) byte |= 0x80
+    out.push(byte)
+  } while (v !== 0)
+  return out
+}
+
+const str = (s: string): number[] => {
+  const bytes = [...new TextEncoder().encode(s)]
+  return [...varInt(bytes.length), ...bytes]
+}
+
+export function packet(id: number, body: number[]): Uint8Array {
+  const inner = [...varInt(id), ...body]
+  return Uint8Array.from([...varInt(inner.length), ...inner])
+}
+
+export function handshakePacket(protocol: number, host: string, port: number, nextState: 1 | 2 | 3): Uint8Array {
+  return packet(0x00, [...varInt(protocol), ...str(host), (port >> 8) & 0xff, port & 0xff, ...varInt(nextState)])
+}
+
+/** Login Start as sent since 1.20.2: name + UUID. */
+export function loginStartPacket(name: string, uuid = new Uint8Array(16)): Uint8Array {
+  return packet(0x00, [...str(name), ...uuid])
+}

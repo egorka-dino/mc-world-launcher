@@ -18,6 +18,7 @@ import previewSkin from './assets/preview-skin.png'
 import previewCape from './assets/preview-cape.png'
 import changelog from '../../../CHANGELOG.md?raw'
 import { parseReleaseNotes } from '@shared/releaseNotes.mjs'
+import { createFakeFriends } from './fakeFriends'
 
 declare const __MCWL_FAKE_ERROR__: string
 
@@ -85,6 +86,7 @@ const launcherLog = [
 ]
 
 export function createFakeBridge(initial: GameState = { kind: 'idle', install: 'missing' }) {
+  const fakeFriends = createFakeFriends(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('friends'))
   let game = initial
   let install = game.kind === 'idle' ? game.install : 'missing'
   let missingJava = false
@@ -418,7 +420,10 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
       whatsNew: async () => ok(null),
       dismissWhatsNew: async () => ok(undefined),
     },
+    friends: fakeFriends.friends,
     on: {
+      friendsState: fakeFriends.subscribe,
+      friendsOpen: () => () => undefined,
       gameState: states.subscribe,
       sessionChanged: sessions.subscribe,
       gameLog: logs.subscribe,

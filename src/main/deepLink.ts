@@ -1,11 +1,16 @@
 import { seedWorldSchema } from '@shared/seedWorld'
 import type { SeedWorldLink } from '@shared/seedWorld'
+import { normalizeInviteCode } from '@shared/p2pProtocol'
 
 export const SCHEME = 'mcworld-launcher'
 
 const MAX_LENGTH = 2048
 
-export type DeepLinkAction = { action: 'open' } | ({ action: 'seed-world' } & SeedWorldLink)
+export type DeepLinkAction =
+  | { action: 'open' }
+  | ({ action: 'seed-world' } & SeedWorldLink)
+  /** `mcworld-launcher://friends` turns the experimental friends servers on; `/join?code=` also adds a friend's server. */
+  | { action: 'friends'; code: string | null }
 
 export function parseDeepLink(raw: string): DeepLinkAction | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_LENGTH) return null
@@ -16,6 +21,10 @@ export function parseDeepLink(raw: string): DeepLinkAction | null {
     return null
   }
   if (url.protocol !== `${SCHEME}:`) return null
+  if (url.hostname === 'friends') {
+    const code = url.pathname === '/join' ? normalizeInviteCode(url.searchParams.get('code') ?? '') : null
+    return { action: 'friends', code }
+  }
   if (url.hostname !== 'seed-world') return { action: 'open' }
   const keys = [...url.searchParams.keys()]
   const parsed = seedWorldSchema.safeParse({
@@ -34,6 +43,8 @@ export interface DeepLinkDeps {
   reveal(): void
   /** Queue the validated data for display. Only the renderer's explicit action can launch the game. */
   showSeedWorld?(link: SeedWorldLink): void
+  /** Experimental friends servers: turn them on and, with a code, add that friend's server. */
+  friends?(code: string | null): void
   /** Only the action is logged, never the URL. */
   log(action: DeepLinkAction['action']): void
 }
@@ -44,13 +55,14 @@ export function createDeepLinkHandler(deps: DeepLinkDeps): { onUrl(raw: string):
     deps.log(action.action)
     deps.reveal()
     if (action.action === 'seed-world') deps.showSeedWorld?.({ world: action.world })
+    if (action.action === 'friends') deps.friends?.(action.code)
   }
   return {
     onUrl(raw) {
       const action = parseDeepLink(raw)
       if (!action) return
       if (deps.ready()) handle(action)
-      else if (!pending || action.action === 'seed-world') pending = action
+      else if (!pending || action.action !== 'open') pending = action
     },
     /** Call right after the app is ready and the window is open. */
     onReady() {

@@ -35,6 +35,8 @@ interface SettingsScreenProps {
   onEditNickname(): void
   onOpenLogs?(): void
   waking?: boolean
+  /** Experimental friends servers are on: show the switch that turns them off again. */
+  friendsEnabled?: boolean
 }
 
 function updateStatus(update: UpdateState | undefined): string {
@@ -104,6 +106,7 @@ export default function SettingsScreen({
   onEditNickname,
   onOpenLogs,
   waking = false,
+  friendsEnabled = false,
 }: SettingsScreenProps) {
   const locked = waking || !game || BUSY_KINDS.includes(game.kind)
   const [settingsIssue, setSettingsIssue] = useState<PublicError>()
@@ -189,6 +192,14 @@ export default function SettingsScreen({
             disabled={false}
             onChange={async (showUnverified) => { await saveSetting({ showUnverified }) }}
           />
+          {friendsEnabled && (
+            <SettingsSwitch
+              label={t('friends.experimental')}
+              checked
+              disabled={false}
+              onChange={async (enabled) => { await invoke(() => bridge.friends.setEnabled(enabled)) }}
+            />
+          )}
           <SettingError error={settingsIssue} />
         </section>
       </section>

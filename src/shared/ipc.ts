@@ -5,6 +5,8 @@ import type { GameState } from './lifecycle'
 import { catalogTranslationSchema, modChangeSchema, modDetailsSchema, modListSchema, modSearchSchema } from './mods'
 import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch } from './mods'
 import type { ServerListState } from './servers'
+import { createServerSchema, hostedConfigSchema } from './friends'
+import type { FriendsState, HostedConfig } from './friends'
 import type { SessionSummary } from './session'
 import { seedWorldSchema } from './seedWorld'
 import type { SeedWorld, SeedWorldLink } from './seedWorld'
@@ -80,14 +82,32 @@ export const INVOKE_CHANNELS = [
   'update:apply',
   'update:whatsNew',
   'update:dismissWhatsNew',
+  'friends:state',
+  'friends:setEnabled',
+  'friends:create',
+  'friends:update',
+  'friends:start',
+  'friends:stop',
+  'friends:delete',
+  'friends:playOwn',
+  'friends:serverLog',
+  'friends:openServerDir',
+  'friends:add',
+  'friends:forget',
+  'friends:refresh',
+  'friends:connect',
+  'friends:play',
+  'friends:disconnect',
 ] as const
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
 
 /** Push channels (main → renderer). */
-export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link'] as const
+export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link', 'friends:state', 'friends:open'] as const
 export type PushChannel = (typeof PUSH_CHANNELS)[number]
 
 export const MAX_LOG_LINES = 2000
+
+const friendCodePayload = z.object({ code: z.string().regex(/^[2-9A-HJKMNP-Z]{8}$/) }).strict()
 
 /** Payload schemas, strict (unknown keys rejected). Channels not listed here take no payload. */
 export const ipcPayloadSchemas = {
@@ -109,6 +129,14 @@ export const ipcPayloadSchemas = {
   'wardrobe:texture': wardrobeTexturePayloadSchema,
   'wardrobe:select': wardrobeSelectPayloadSchema,
   'java:validate': z.object({ path: absolutePathSchema }).strict(),
+  'friends:setEnabled': z.object({ enabled: z.boolean() }).strict(),
+  'friends:create': createServerSchema,
+  'friends:update': z.object({ config: hostedConfigSchema }).strict(),
+  'friends:add': z.object({ code: z.string().min(1).max(300) }).strict(),
+  'friends:forget': friendCodePayload,
+  'friends:connect': friendCodePayload,
+  'friends:play': friendCodePayload,
+  'friends:disconnect': friendCodePayload,
   'diag:recentLog': z
     .object({
       lines: z.int().min(1).max(MAX_LOG_LINES),
@@ -218,7 +246,33 @@ export interface LauncherBridge {
     whatsNew(): Promise<IpcResult<WhatsNew | null>>
     dismissWhatsNew(): Promise<IpcResult<void>>
   }
+  /** Experimental servers for friends (hidden until turned on). */
+  friends: {
+    state(): Promise<IpcResult<FriendsState>>
+    setEnabled(enabled: boolean): Promise<IpcResult<FriendsState>>
+    /** `acceptEula`: the player ticked the Minecraft EULA box in the create dialog. */
+    create(config: HostedConfig, acceptEula: true): Promise<IpcResult<FriendsState>>
+    update(config: HostedConfig): Promise<IpcResult<FriendsState>>
+    start(): Promise<IpcResult<FriendsState>>
+    stop(): Promise<IpcResult<FriendsState>>
+    /** Removes the server from the launcher and its room from the coordinator; the world folder stays on disk. */
+    remove(): Promise<IpcResult<FriendsState>>
+    playOwn(): Promise<IpcResult<void>>
+    serverLog(): Promise<IpcResult<string[]>>
+    openServerDir(): Promise<IpcResult<void>>
+    /** A code or share link from a friend. */
+    add(code: string): Promise<IpcResult<FriendsState>>
+    forget(code: string): Promise<IpcResult<FriendsState>>
+    refresh(): Promise<IpcResult<FriendsState>>
+    /** Direct connection only (no game): resolves with the localhost port. Used by tests and diagnostics. */
+    connect(code: string): Promise<IpcResult<number>>
+    play(code: string): Promise<IpcResult<void>>
+    disconnect(code: string): Promise<IpcResult<void>>
+  }
   on: {
+    friendsState(cb: (state: FriendsState) => void): Unsubscribe
+    /** A friends link was opened: show the friends screen. */
+    friendsOpen(cb: () => void): Unsubscribe
     gameState(cb: (state: GameState) => void): Unsubscribe
     /** Batched lines, at most 4 batches per second. */
     gameLog(cb: (lines: string[]) => void): Unsubscribe

@@ -39,7 +39,8 @@ export default defineConfig(({ mode }) => ({
   preload: {
     resolve: { alias },
     // Sandboxed preload scripts cannot be ES modules (ARCHITECTURE §12): force CommonJS.
-    build: { rollupOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } } },
+    // `netWorker` is the preload of the hidden network window (friends servers, experimental): it needs Node, so that window is not sandboxed.
+    build: { rollupOptions: { input: { index: resolve('src/preload/index.ts'), netWorker: resolve('src/preload/netWorker.ts') }, output: { format: 'cjs', entryFileNames: '[name].cjs' } } },
   },
   renderer: {
     resolve: { alias },

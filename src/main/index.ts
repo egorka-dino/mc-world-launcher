@@ -25,6 +25,7 @@ import { WindowsNsisUpdater } from './update/windowsNsisUpdater'
 import { createLogBatcher, createStatePusher } from './throttle'
 import { attachCloseGuard } from './closeGuard'
 import { createMainWindow } from './window'
+import { NetWindow } from './friends/netWindow'
 import { attachWindowPrefs, restoreBounds } from './windowPrefs'
 
 // Must run before app.getPath('userData') is read anywhere (ARCHITECTURE §7).
@@ -36,6 +37,11 @@ if (e2e.userDataDir) app.setPath('userData', e2e.userDataDir)
 if (e2e.debugPort) app.commandLine.appendSwitch('remote-debugging-port', e2e.debugPort)
 
 const preloadPath = fileURLToPath(new URL('../preload/index.cjs', import.meta.url))
+const netPreloadPath = fileURLToPath(new URL('../preload/netWorker.cjs', import.meta.url))
+// Friends servers (experimental): Chromium hides this computer's LAN addresses behind mDNS names in WebRTC. Real addresses
+// let two launchers on the same network connect directly even where mDNS does not work. Only the hidden network window uses WebRTC.
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns')
+const netWindow = new NetWindow(netPreloadPath)
 const rendererFile = fileURLToPath(new URL('../renderer/index.html', import.meta.url))
 
 /** The renderer dev server is honoured only in development; a packaged app ignores ELECTRON_RENDERER_URL. */
@@ -67,6 +73,9 @@ function buildContainer(store: ReturnType<typeof createElectronStore>): Containe
     updateState: () => updateService?.state() ?? { kind: 'idle' },
     serversUrl: resolveServersUrl(process.env),
     siteOrigin: resolveSiteOrigin(process.env),
+    net: netWindow,
+    coordinatorUrl: e2e.coordinatorUrl,
+    onlyCandidates: e2e.onlyCandidates,
     accountPlatform: {
       secrets: {
         available: async () => process.platform !== 'linux' && await safeStorage.isAsyncEncryptionAvailable(),
@@ -179,6 +188,7 @@ function registerIpc(c: Container, update: UpdateService): void {
     update,
     redact: c.redact,
     approveJava: c.approveJava,
+    friends: c.friends,
     takeSeedWorldLink: () => {
       const link = seedWorldLink
       seedWorldLink = null
@@ -226,6 +236,7 @@ function wirePushes(c: Container, win: BrowserWindow): void {
     c.controller.subscribe(createStatePusher((s) => send('game:state', s))),
     c.session.onChange((s) => send('session:changed', s)),
     c.servers.onChange((s) => send('servers:state', s)),
+    c.friends.onChange((s) => send('friends:state', s)),
     ...(updateService ? [updateService.subscribe((s) => send('update:state', s))] : []),
   ]
   const batcher = createLogBatcher((lines) => send('game:log', lines))
@@ -251,6 +262,8 @@ function openMainWindow(c: Container): void {
     c.controller.cancelWake()
     c.session.accounts?.cancelSignIn()
     mainWindow = null
+    // The hidden network window would keep `window-all-closed` from firing.
+    app.quit()
   })
 }
 
@@ -270,6 +283,13 @@ const deepLinks = createDeepLinkHandler({
   showSeedWorld: (link) => {
     seedWorldLink = link
     mainWindow?.webContents.send('world:link')
+  },
+  friends: (code) => {
+    const c = container
+    if (!c) return
+    c.friends.setEnabled(true)
+    mainWindow?.webContents.send('friends:open')
+    if (code) void c.friends.addFriend(code).catch((e: unknown) => c.logger.warn('could not add the friend server from the link', { error: String(e) }))
   },
 })
 
@@ -300,8 +320,20 @@ if (!app.requestSingleInstanceLock()) {
   // handoff (marker written, helper started or failed) finish, then quit for real. Later before-quit events pass straight through.
   let quitHandled = false
   let quitPending = false
+  // A running friends server is stopped with `stop` first so its world is saved.
+  let serverStopping = false
   app.on('before-quit', (event) => {
     container?.controller.cancelWake()
+    const friends = container?.friends
+    if (!serverStopping && friends) {
+      serverStopping = true
+      event.preventDefault()
+      void friends.shutdown().finally(() => {
+        netWindow.close()
+        app.quit()
+      })
+      return
+    }
     if (quitHandled || (!quitPending && !updateService?.canApplyOnQuit())) return
     event.preventDefault()
     if (quitPending) return

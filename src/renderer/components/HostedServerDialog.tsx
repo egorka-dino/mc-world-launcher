@@ -1,0 +1,96 @@
+import { useId, useRef, useState } from 'react'
+import type { PublicError } from '@shared/errors'
+import { DEFAULT_HOSTED_CONFIG, DIFFICULTIES, GAME_MODES, HOSTED_VERSIONS, MAX_PLAYERS, MIN_PLAYERS } from '@shared/friends'
+import type { FriendsState, HostedConfig } from '@shared/friends'
+import type { IpcResult } from '@shared/ipc'
+import { SERVER_TYPES } from '@shared/p2pProtocol'
+import { invoke } from '../bridge'
+import { errorCopy, t } from '../i18n/t'
+import { Button } from './ui/Button'
+import { Overlay } from './ui/Overlay'
+
+const EULA_URL = 'https://aka.ms/MinecraftEULA'
+const typeLabel = { vanilla: 'Vanilla', fabric: 'Fabric' } as const
+
+/** "Создать сервер" and the settings of an existing one (then version and type are fixed and the EULA was already accepted). */
+export function HostedServerDialog({ initial, onSubmit, onDismiss }: {
+  /** The existing server's settings; undefined when creating. */
+  initial?: HostedConfig | undefined
+  onSubmit(config: HostedConfig, acceptEula: true): Promise<IpcResult<FriendsState>>
+  onDismiss(): void
+}) {
+  const id = useId()
+  const first = useRef<HTMLSelectElement>(null)
+  const creating = !initial
+  const [config, setConfig] = useState<HostedConfig>(initial ?? DEFAULT_HOSTED_CONFIG)
+  const [eula, setEula] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<PublicError>()
+  const set = <K extends keyof HostedConfig>(key: K, value: HostedConfig[K]) => setConfig((c) => ({ ...c, [key]: value }))
+  const copy = error && errorCopy(error)
+
+  async function submit() {
+    setPending(true)
+    setError(undefined)
+    const result = await invoke(() => onSubmit(config, true))
+    setPending(false)
+    if (result.ok) onDismiss()
+    else setError(result.error)
+  }
+
+  return (
+    <Overlay aria-labelledby={id} initialFocus={first} className="w-[440px]" onDismiss={() => { if (!pending) onDismiss() }}>
+      <form className="space-y-4 p-5" onSubmit={(event) => { event.preventDefault(); void submit() }}>
+        <h2 id={id} className="text-xl font-semibold">{t(creating ? 'friends.newServer' : 'friends.edit')}</h2>
+        <div className="grid grid-cols-[7rem_1fr] items-center gap-x-3 gap-y-3 text-sm">
+          <label htmlFor={`${id}-version`}>{t('friends.version')}</label>
+          <select id={`${id}-version`} ref={first} className="ui-input" value={config.version} disabled={!creating} onChange={(e) => set('version', e.currentTarget.value)}>
+            {HOSTED_VERSIONS.map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+          <span id={`${id}-type`}>{t('friends.type')}</span>
+          <div role="group" aria-labelledby={`${id}-type`} className="flex gap-1">
+            {SERVER_TYPES.map((type) => (
+              <Button key={type} aria-pressed={config.type === type} disabled={!creating} className="flex-1 aria-pressed:bg-selected aria-pressed:text-selected-text" onClick={() => set('type', type)}>
+                {typeLabel[type]}
+              </Button>
+            ))}
+          </div>
+          <label htmlFor={`${id}-mode`}>{t('friends.gameMode')}</label>
+          <select id={`${id}-mode`} className="ui-input" value={config.gameMode} onChange={(e) => set('gameMode', e.currentTarget.value as HostedConfig['gameMode'])}>
+            {GAME_MODES.map((m) => <option key={m} value={m}>{t(`friends.mode.${m}`)}</option>)}
+          </select>
+          <label htmlFor={`${id}-difficulty`}>{t('friends.difficulty')}</label>
+          <select id={`${id}-difficulty`} className="ui-input" value={config.difficulty} onChange={(e) => set('difficulty', e.currentTarget.value as HostedConfig['difficulty'])}>
+            {DIFFICULTIES.map((d) => <option key={d} value={d}>{t(`friends.difficulty.${d}`)}</option>)}
+          </select>
+          <label htmlFor={`${id}-pvp`}>{t('friends.pvp')}</label>
+          <input id={`${id}-pvp`} type="checkbox" role="switch" className="size-5 accent-[var(--color-accent)]" checked={config.pvp} onChange={(e) => set('pvp', e.currentTarget.checked)} />
+          <label htmlFor={`${id}-max`}>{t('friends.maxPlayers')}</label>
+          <input
+            id={`${id}-max`}
+            type="number"
+            className="ui-input w-24"
+            min={MIN_PLAYERS}
+            max={MAX_PLAYERS}
+            value={config.maxPlayers}
+            onChange={(e) => set('maxPlayers', Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, Math.round(Number(e.currentTarget.value) || MIN_PLAYERS))))}
+          />
+        </div>
+        {creating && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4 accent-[var(--color-accent)]" checked={eula} onChange={(e) => setEula(e.currentTarget.checked)} />
+            <span>
+              {t('friends.eula')}{' '}
+              <a href={EULA_URL} target="_blank" rel="noreferrer" className="underline">{t('friends.eulaLink')}</a>
+            </span>
+          </label>
+        )}
+        {copy && <p role="alert" className="text-sm text-danger-text"><strong>{copy.title}.</strong> {copy.hint}</p>}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onDismiss} disabled={pending}>{t('friends.cancel')}</Button>
+          <Button type="submit" variant="primary" disabled={pending || (creating && !eula)}>{t(creating ? 'friends.create' : 'friends.save')}</Button>
+        </div>
+      </form>
+    </Overlay>
+  )
+}

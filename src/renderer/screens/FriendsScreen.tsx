@@ -1,0 +1,319 @@
+import { useEffect, useId, useState } from 'react'
+import {
+  BadgeCheck, CircleAlert, Crown, Folder, Link2, LoaderCircle, Moon, Play, Plus, Power, Server, SlidersHorizontal, SquareTerminal,
+  Sun, CircleHelp, Trash2, Unplug, X,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import type { PublicError } from '@shared/errors'
+import { describePath, shareLink } from '@shared/friends'
+import type { FriendServer, FriendsState, HostedPeer, HostedServerState } from '@shared/friends'
+import type { IpcResult, LauncherBridge } from '@shared/ipc'
+import { formatInviteCode } from '@shared/p2pProtocol'
+import { invoke } from '../bridge'
+import { HostedServerDialog } from '../components/HostedServerDialog'
+import { PlayerHead } from '../components/PlayerHead'
+import { StatusIcon } from '../components/Status'
+import { Button, IconButton } from '../components/ui/Button'
+import { Input } from '../components/ui/Input'
+import { Overlay } from '../components/ui/Overlay'
+import { errorCopy, t } from '../i18n/t'
+
+const typeLabel = { vanilla: 'Vanilla', fabric: 'Fabric' } as const
+const hostedTone = { stopped: 'idle', preparing: 'busy', starting: 'busy', running: 'ok', stopping: 'busy', error: 'error' } as const
+
+function ErrorLine({ error }: { error: PublicError | undefined }) {
+  if (!error) return null
+  const copy = errorCopy(error)
+  return (
+    <p role="alert" className="text-sm text-danger-text" title={error.details}>
+      <strong>{copy.title}.</strong> {copy.hint}
+    </p>
+  )
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success(t('friends.copied'))
+  } catch {
+    // the clipboard is unavailable: nothing to do
+  }
+}
+
+function PeerRow({ peer }: { peer: HostedPeer }) {
+  return (
+    <li className="flex items-center gap-2 py-1 text-sm">
+      <PlayerHead nickname={peer.nickname} size={22} />
+      <span className="font-mono">{peer.nickname}</span>
+      {peer.verified && <StatusIcon icon={BadgeCheck} tone="ok" size={14} label={t('friends.verified')} />}
+      {peer.state === 'connecting' && <StatusIcon icon={LoaderCircle} spin tone="busy" size={14} label={t('friends.connecting')} />}
+      {peer.state === 'connected' && (
+        <span className="font-mono text-[12px] text-text-soft" title={t('friends.connected')}>
+          {peer.path ? describePath(peer.path) : t('friends.connected')}
+        </span>
+      )}
+      {peer.state === 'failed' && <StatusIcon icon={CircleAlert} tone="error" size={14} label={`${t('friends.failed')}: ${peer.reason ?? ''}`} />}
+    </li>
+  )
+}
+
+function HostedServer({ bridge, hosted, perform, onEdit, onLog }: {
+  bridge: LauncherBridge
+  hosted: HostedServerState
+  perform(action: () => Promise<IpcResult<unknown>>): Promise<void>
+  onEdit(): void
+  onLog(): void
+}) {
+  const busy = hosted.status === 'preparing' || hosted.status === 'starting' || hosted.status === 'stopping'
+  const running = hosted.status === 'running'
+  const [confirm, setConfirm] = useState(false)
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-3">
+        <span className={`launcher-tile server-tile ${hostedTone[hosted.status] === 'error' ? 'idle' : hostedTone[hosted.status]}`} aria-hidden>
+          <Server size={16} strokeWidth={1.8} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-semibold">{hosted.name}</p>
+          <div className="server-meta">
+            <StatusIcon
+              icon={busy ? LoaderCircle : running ? Sun : hosted.status === 'error' ? CircleAlert : Moon}
+              spin={busy}
+              tone={hostedTone[hosted.status]}
+              size={13}
+              label={t(`friends.status.${hosted.status}`)}
+            />
+            <span>{hosted.config.version}</span>
+            <span>{typeLabel[hosted.config.type]}</span>
+            {running && (
+              <StatusIcon icon={Link2} tone={hosted.online ? 'ok' : 'warn'} size={13} label={t(hosted.online ? 'friends.online' : 'friends.notOnline')} />
+            )}
+            {hosted.status === 'preparing' && hosted.progress !== undefined && <span>{Math.round(hosted.progress * 100)}%</span>}
+          </div>
+        </div>
+        {hosted.code && (
+          <button type="button" className="ui-button font-mono" title={t('friends.copyLink')} onClick={() => void copyText(shareLink(hosted.code!))}>
+            {formatInviteCode(hosted.code)}
+          </button>
+        )}
+        <IconButton label={t(running || busy ? 'friends.stop' : 'friends.start')} disabled={hosted.status === 'stopping'} aria-pressed={running} onClick={() => void perform(running || busy ? bridge.friends.stop : bridge.friends.start)}>
+          <Power size={18} strokeWidth={1.8} aria-hidden />
+        </IconButton>
+        <IconButton label={t('friends.playOwn')} disabled={!running} onClick={() => void perform(bridge.friends.playOwn)}>
+          <Play size={18} strokeWidth={1.8} aria-hidden />
+        </IconButton>
+        <IconButton label={t('friends.edit')} disabled={running || busy} onClick={onEdit}>
+          <SlidersHorizontal size={18} strokeWidth={1.8} aria-hidden />
+        </IconButton>
+        <IconButton label={t('friends.log')} onClick={onLog}>
+          <SquareTerminal size={18} strokeWidth={1.8} aria-hidden />
+        </IconButton>
+        <IconButton label={t('friends.folder')} onClick={() => void perform(bridge.friends.openServerDir)}>
+          <Folder size={18} strokeWidth={1.8} aria-hidden />
+        </IconButton>
+        <IconButton label={t('friends.delete')} disabled={busy} onClick={() => setConfirm(true)}>
+          <Trash2 size={18} strokeWidth={1.8} aria-hidden />
+        </IconButton>
+      </div>
+      {hosted.status === 'preparing' && hosted.progress !== undefined && (
+        <progress className="h-1.5 w-full accent-[var(--color-accent)]" value={hosted.progress} max={1} />
+      )}
+      <ErrorLine error={hosted.error} />
+      {running && hosted.peers.length > 0 && (
+        <ul aria-label={t('friends.players')} className="border-t border-border pt-1">
+          {hosted.peers.map((peer) => <PeerRow key={peer.peer} peer={peer} />)}
+        </ul>
+      )}
+      {confirm && (
+        <Overlay aria-label={t('friends.delete')} className="w-[380px]" onDismiss={() => setConfirm(false)}>
+          <div className="space-y-4 p-5">
+            <p>{t('friends.deleteConfirm')}</p>
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setConfirm(false)}>{t('friends.cancel')}</Button>
+              <Button variant="danger" onClick={() => { setConfirm(false); void perform(bridge.friends.remove) }}>{t('friends.delete')}</Button>
+            </div>
+          </div>
+        </Overlay>
+      )}
+    </div>
+  )
+}
+
+function FriendRow({ friend, disabled, onPlay, onForget, onDisconnect }: {
+  friend: FriendServer
+  disabled: boolean
+  onPlay(): void
+  onForget(): void
+  onDisconnect(): void
+}) {
+  const c = friend.connection
+  const status = friend.online === true
+    ? { icon: Sun, tone: 'ok' as const, label: t('friends.serverOnline') }
+    : friend.online === false
+      ? { icon: Moon, tone: 'idle' as const, label: t('friends.serverOffline') }
+      : { icon: CircleHelp, tone: 'idle' as const, label: t('friends.serverUnknown') }
+  return (
+    <li className="server-row">
+      <span className={`launcher-tile server-tile ${status.tone}`} aria-hidden>
+        <Server size={16} strokeWidth={1.8} />
+      </span>
+      <div className="min-w-0">
+        <p className="truncate font-semibold" title={friend.name}>{friend.name}</p>
+        <div className="server-meta">
+          <StatusIcon icon={status.icon} tone={status.tone} size={13} label={status.label} />
+          <span>{friend.version}</span>
+          <span>{typeLabel[friend.type]}</span>
+          <StatusIcon icon={Crown} tone="idle" size={12} label={t('friends.host')} />
+          <span className="font-mono">{friend.hostNickname}</span>
+          {c.state === 'connecting' && <StatusIcon icon={LoaderCircle} spin tone="busy" size={13} label={t('friends.connecting')} />}
+          {c.state === 'connected' && (
+            <StatusIcon icon={Link2} tone="ok" size={13} label={`${t('friends.connected')}${c.path ? ` · ${describePath(c.path)}` : ''}`} />
+          )}
+        </div>
+      </div>
+      <div className="col-start-3 flex items-center">
+        {c.state === 'connected' && (
+          <IconButton label={t('friends.disconnect')} onClick={onDisconnect}>
+            <Unplug size={16} strokeWidth={1.8} aria-hidden />
+          </IconButton>
+        )}
+        <IconButton label={t('friends.remove')} onClick={onForget}>
+          <X size={16} strokeWidth={1.8} aria-hidden />
+        </IconButton>
+      </div>
+      <Button className="server-play" title={t('friends.playOn', { name: friend.name })} aria-label={t('friends.playOn', { name: friend.name })} disabled={disabled || c.state === 'connecting'} onClick={onPlay}>
+        <Play size={15} strokeWidth={1.8} aria-hidden />
+      </Button>
+      {c.state === 'failed' && (
+        <div className="server-note">
+          <ErrorLine error={c.reason && !c.error.details ? { ...c.error, details: c.reason } : c.error} />
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** Experimental: the player's own server for friends and the friends' servers added by code. */
+export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
+  bridge: LauncherBridge
+  friends: FriendsState | undefined
+  /** The game is busy (installing, running…): no new launch. */
+  gameLocked: boolean
+  onNeedNickname(): void
+}) {
+  const inputId = useId()
+  const [dialog, setDialog] = useState<'create' | 'edit' | null>(null)
+  const [log, setLog] = useState<string[] | null>(null)
+  const [code, setCode] = useState('')
+  const [error, setError] = useState<PublicError>()
+  const [adding, setAdding] = useState(false)
+
+  // Online status of the friends' servers while this screen is open.
+  useEffect(() => {
+    void invoke(bridge.friends.refresh)
+    const timer = window.setInterval(() => void invoke(bridge.friends.refresh), 20_000)
+    return () => window.clearInterval(timer)
+  }, [bridge])
+
+  async function perform(action: () => Promise<IpcResult<unknown>>) {
+    setError(undefined)
+    const result = await invoke(action)
+    if (!result.ok) {
+      if (result.error.code === 'NICKNAME_REQUIRED' || result.error.code === 'NICKNAME_INVALID') onNeedNickname()
+      else setError(result.error)
+    }
+  }
+
+  async function add() {
+    if (!code.trim()) return
+    setAdding(true)
+    setError(undefined)
+    const result = await invoke(() => bridge.friends.add(code))
+    setAdding(false)
+    if (result.ok) setCode('')
+    else setError(result.error)
+  }
+
+  const hosted = friends?.hosted ?? null
+  return (
+    <div className="workspace-page">
+      <h1>{t('nav.friends')}</h1>
+      <section className="workspace-panel" aria-label={t('friends.myServer')}>
+        <h2 className="mb-2 text-lg font-semibold">{t('friends.myServer')}</h2>
+        {!friends ? (
+          <StatusIcon icon={LoaderCircle} spin tone="busy" size={20} label={t('app.load')} />
+        ) : hosted ? (
+          <HostedServer
+            bridge={bridge}
+            hosted={hosted}
+            perform={perform}
+            onEdit={() => setDialog('edit')}
+            onLog={async () => {
+              const r = await invoke(bridge.friends.serverLog)
+              setLog(r.ok ? r.value : [])
+            }}
+          />
+        ) : (
+          <Button variant="primary" onClick={() => setDialog('create')}>
+            <Plus size={16} aria-hidden />
+            {t('friends.create')}
+          </Button>
+        )}
+      </section>
+      <section className="workspace-panel mt-3" aria-label={t('friends.friendServers')}>
+        <h2 className="mb-2 text-lg font-semibold">{t('friends.friendServers')}</h2>
+        <form className="mb-2 flex items-center gap-1" onSubmit={(event) => { event.preventDefault(); void add() }}>
+          <Input
+            id={inputId}
+            aria-label={t('friends.code')}
+            placeholder="XXXX-XXXX"
+            className="min-w-0 flex-1 font-mono"
+            value={code}
+            maxLength={300}
+            onChange={(event) => setCode(event.currentTarget.value)}
+          />
+          <IconButton type="submit" label={t('friends.add')} disabled={adding || !code.trim()}>
+            {adding ? <LoaderCircle size={18} className="animate-spin" aria-hidden /> : <Plus size={18} strokeWidth={1.8} aria-hidden />}
+          </IconButton>
+        </form>
+        {friends && friends.friends.length > 0 && (
+          <ul className="grid gap-1">
+            {friends.friends.map((friend) => (
+              <FriendRow
+                key={friend.code}
+                friend={friend}
+                disabled={gameLocked}
+                onPlay={() => void perform(() => bridge.friends.play(friend.code))}
+                onForget={() => void perform(() => bridge.friends.forget(friend.code))}
+                onDisconnect={() => void perform(() => bridge.friends.disconnect(friend.code))}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+      <div className="mt-3">
+        <ErrorLine error={error} />
+      </div>
+      {dialog && (
+        <HostedServerDialog
+          initial={dialog === 'edit' ? hosted?.config : undefined}
+          onSubmit={(config, acceptEula) => (dialog === 'edit' ? bridge.friends.update(config) : bridge.friends.create(config, acceptEula))}
+          onDismiss={() => setDialog(null)}
+        />
+      )}
+      {log && (
+        <Overlay aria-label={t('friends.log')} className="w-[min(760px,92vw)]" onDismiss={() => setLog(null)}>
+          <div className="space-y-3 p-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold">{t('friends.log')}</h2>
+              <IconButton label={t('common.close')} onClick={() => setLog(null)}>
+                <X size={17} aria-hidden />
+              </IconButton>
+            </div>
+            <pre className="max-h-[60vh] overflow-auto rounded-sm bg-code-bg p-3 font-mono text-[12px] text-code-text">{log.join('\n') || '—'}</pre>
+          </div>
+        </Overlay>
+      )}
+    </div>
+  )
+}

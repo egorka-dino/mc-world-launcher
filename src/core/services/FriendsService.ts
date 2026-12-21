@@ -1,0 +1,411 @@
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { LauncherError, isLauncherError, publicError, toPublicError } from '@shared/errors'
+import type { ErrorCode } from '@shared/errors'
+import { COORDINATOR_URL, EMPTY_FRIENDS_STATE, describePath, hostedConfigSchema } from '@shared/friends'
+import type { FriendConnection, FriendServer, FriendsState, HostedConfig, HostedPeer, HostedServerState, PathInfo } from '@shared/friends'
+import type { Unsubscribe } from '@shared/ipc'
+import { normalizeInviteCode } from '@shared/p2pProtocol'
+import type { CoordinatorError, CreateRoomRequest, CreateRoomResponse, RoomInfo, ServerType, TicketRequest, TicketResponse } from '@shared/p2pProtocol'
+import type { NetCommand, NetEvent } from '@shared/netWorker'
+import type { JoinTarget } from '@shared/servers'
+import type { KeyValueStore, Logger } from '../ports'
+import type { HostedServerController } from './HostedServer'
+
+export class CoordinatorFailure extends Error {
+  constructor(readonly status: number, readonly code: CoordinatorError | 'network') {
+    super(`coordinator: ${code} (${status})`)
+  }
+}
+
+export interface CoordinatorApi {
+  createRoom(req: CreateRoomRequest): Promise<CreateRoomResponse>
+  info(code: string): Promise<RoomInfo>
+  ticket(code: string, req: TicketRequest): Promise<TicketResponse>
+  remove(code: string, hostToken: string): Promise<void>
+}
+
+export interface NetPort {
+  send(cmd: NetCommand): Promise<void>
+  onEvent(cb: (e: NetEvent) => void): Unsubscribe
+}
+
+export interface FriendsDeps {
+  store: KeyValueStore
+  server: HostedServerController
+  net: NetPort
+  coordinator: CoordinatorApi
+  serversDir: string
+  /** The current nickname, or null when none is set. */
+  nickname(): string | null
+  /** Runs `use` with the selected MC World account's access token; null when no account is selected. */
+  withAccountToken<T>(use: (token: string) => Promise<T>): Promise<T> | null
+  /** Starts the game and joins the server at `target` (installs that version first when needed). */
+  play(target: JoinTarget, version: string): Promise<void>
+  /** Notified whenever the game stops running. */
+  onGameStopped(cb: () => void): Unsubscribe
+  logger: Logger
+  /** One JSON line per connection attempt with the ICE result (logs/p2p.jsonl), to measure how often direct works. */
+  record(entry: object): void
+  coordinatorUrl?: string
+  /** Test builds only: offer only ICE candidates of this type (e.g. `srflx`) to force the STUN path on one machine. */
+  onlyCandidates?: string | undefined
+  now?: () => number
+}
+
+interface SavedHosted {
+  id: string
+  name: string
+  config: HostedConfig
+  code: string | null
+  hostToken: string | null
+}
+type SavedFriend = Pick<FriendServer, 'code' | 'name' | 'version' | 'type' | 'hostNickname'>
+
+const ENABLED = 'friends.enabled'
+const HOSTED = 'friends.hosted'
+const FRIENDS = 'friends.list'
+
+const COORDINATOR_TO_CODE: Partial<Record<CoordinatorError | 'network', ErrorCode>> = {
+  network: 'FRIENDS_OFFLINE',
+  not_found: 'INVITE_NOT_FOUND',
+  host_offline: 'HOST_OFFLINE',
+  name_taken: 'NAME_TAKEN',
+  room_full: 'HOST_OFFLINE',
+  account_invalid: 'ACCOUNT_REAUTH_REQUIRED',
+}
+
+function fromCoordinator(e: unknown): LauncherError {
+  if (isLauncherError(e)) return e
+  if (e instanceof CoordinatorFailure) return new LauncherError(COORDINATOR_TO_CODE[e.code] ?? 'FRIENDS_OFFLINE', { details: e.message })
+  return new LauncherError('FRIENDS_OFFLINE', { cause: e })
+}
+
+/**
+ * Experimental friends servers: the player's own hosted server (with its room on the coordinator) and the friends' servers
+ * added by invite code, with their online status and the direct connection used to play on them.
+ */
+export class FriendsService {
+  private readonly listeners = new Set<(s: FriendsState) => void>()
+  private hostedOnline = false
+  private peers: HostedPeer[] = []
+  private readonly online = new Map<string, boolean | null>()
+  private readonly connections = new Map<string, FriendConnection>()
+  private readonly pending = new Map<number, { resolve: (v: { port: number; path: PathInfo | null }) => void; reject: (e: unknown) => void }>()
+  private nextId = 1
+  private hostError: HostedServerState['error']
+  /** Friend server the running game was started for: its connection closes when the game stops. */
+  private playingOn: string | null = null
+
+  constructor(private readonly d: FriendsDeps) {
+    d.server.onChange(() => this.publish())
+    d.net.onEvent((e) => this.onNet(e))
+    d.onGameStopped(() => {
+      const code = this.playingOn
+      this.playingOn = null
+      if (code) this.disconnect(code)
+    })
+  }
+
+  private get url(): string {
+    return this.d.coordinatorUrl ?? COORDINATOR_URL
+  }
+
+  // --- state ------------------------------------------------------------------------------------------------------
+
+  enabled(): boolean {
+    return this.d.store.get<boolean>(ENABLED) === true
+  }
+
+  setEnabled(on: boolean): FriendsState {
+    this.d.store.set(ENABLED, on)
+    this.d.logger.info('friends servers (experimental)', { enabled: on })
+    return this.publish()
+  }
+
+  private saved(): SavedHosted | undefined {
+    const raw = this.d.store.get<SavedHosted>(HOSTED)
+    return raw && hostedConfigSchema.safeParse(raw.config).success ? raw : undefined
+  }
+
+  private savedFriends(): SavedFriend[] {
+    const raw = this.d.store.get<SavedFriend[]>(FRIENDS)
+    return Array.isArray(raw) ? raw.filter((f) => typeof f?.code === 'string' && normalizeInviteCode(f.code) === f.code) : []
+  }
+
+  state(): FriendsState {
+    if (!this.enabled()) return EMPTY_FRIENDS_STATE
+    const saved = this.saved()
+    const snap = this.d.server.state()
+    const hosted: HostedServerState | null = saved
+      ? {
+          name: saved.name, config: saved.config, status: snap.status, progress: snap.progress, code: saved.code,
+          online: snap.status === 'running' && this.hostedOnline, peers: snap.status === 'running' ? this.peers : [],
+          error: snap.error ?? this.hostError,
+        }
+      : null
+    const friends = this.savedFriends().map((f): FriendServer => ({
+      ...f, online: this.online.get(f.code) ?? null, connection: this.connections.get(f.code) ?? { state: 'idle' },
+    }))
+    return { enabled: true, hosted, friends }
+  }
+
+  onChange(cb: (s: FriendsState) => void): Unsubscribe {
+    this.listeners.add(cb)
+    return () => this.listeners.delete(cb)
+  }
+
+  private publish(): FriendsState {
+    const s = this.state()
+    for (const cb of [...this.listeners]) cb(s)
+    return s
+  }
+
+  private requireEnabled(): void {
+    if (!this.enabled()) throw new LauncherError('INVALID_INPUT', { details: 'friends servers are turned off' })
+  }
+
+  // --- own server -------------------------------------------------------------------------------------------------
+
+  async createServer(config: HostedConfig): Promise<FriendsState> {
+    this.requireEnabled()
+    if (this.saved()) throw new LauncherError('INVALID_INPUT', { details: 'a server already exists' })
+    const nickname = this.d.nickname()
+    if (!nickname) throw new LauncherError('NICKNAME_REQUIRED')
+    const id = randomUUID()
+    const name = `Сервер ${nickname}`
+    await this.d.server.create(join(this.d.serversDir, id), name, config)
+    this.d.store.set(HOSTED, { id, name, config, code: null, hostToken: null } satisfies SavedHosted)
+    this.d.logger.info('hosted server created', { version: config.version, type: config.type })
+    // The room can also be created on the first start when the coordinator is unreachable now.
+    await this.ensureRoom().catch((e: unknown) => this.d.logger.warn('could not create the room yet', { error: String(e) }))
+    return this.publish()
+  }
+
+  async updateServer(config: HostedConfig): Promise<FriendsState> {
+    this.requireEnabled()
+    const saved = this.saved()
+    if (!saved) throw new LauncherError('INVALID_INPUT')
+    if (this.d.server.isActive()) throw new LauncherError('ALREADY_RUNNING')
+    // The version and type are fixed: an existing world must not be opened by an older or different server.
+    const next = { ...config, version: saved.config.version, type: saved.config.type }
+    await this.d.server.updateConfig(join(this.d.serversDir, saved.id), saved.name, next)
+    this.d.store.set(HOSTED, { ...saved, config: next })
+    return this.publish()
+  }
+
+  private async ensureRoom(): Promise<SavedHosted> {
+    const saved = this.saved()
+    if (!saved) throw new LauncherError('INVALID_INPUT')
+    if (saved.code && saved.hostToken) {
+      // Recreate the room when the coordinator forgot it (unused for 30 days).
+      const exists = await this.d.coordinator.info(saved.code).then(() => true, (e: unknown) => !(e instanceof CoordinatorFailure && e.code === 'not_found'))
+      if (exists) return saved
+    }
+    const nickname = this.d.nickname()
+    if (!nickname) throw new LauncherError('NICKNAME_REQUIRED')
+    const room = await this.d.coordinator.createRoom({ name: saved.name, version: saved.config.version, type: saved.config.type, hostNickname: nickname }).catch((e: unknown) => {
+      throw fromCoordinator(e)
+    })
+    const next = { ...saved, code: room.code, hostToken: room.hostToken }
+    this.d.store.set(HOSTED, next)
+    this.d.logger.info('friends room created', { code: room.code })
+    return next
+  }
+
+  async startServer(): Promise<FriendsState> {
+    this.requireEnabled()
+    const saved = this.saved()
+    if (!saved) throw new LauncherError('INVALID_INPUT')
+    this.hostError = undefined
+    let room: SavedHosted
+    try {
+      room = await this.ensureRoom()
+    } catch (e) {
+      this.hostError = toPublicError(e)
+      this.publish()
+      throw e
+    }
+    void this.d.server.start(join(this.d.serversDir, saved.id), saved.config).then(
+      (port) => {
+        this.d.logger.info('friends room going online', { code: room.code })
+        void this.d.net.send({ t: 'host-start', coordinatorUrl: this.url, code: room.code!, hostToken: room.hostToken!, serverPort: port, onlyCandidates: this.d.onlyCandidates })
+      },
+      () => undefined, // the controller's state carries the error
+    )
+    return this.publish()
+  }
+
+  async stopServer(): Promise<FriendsState> {
+    await this.d.net.send({ t: 'host-stop' })
+    this.hostedOnline = false
+    this.peers = []
+    await this.d.server.stop()
+    return this.publish()
+  }
+
+  async deleteServer(): Promise<FriendsState> {
+    const saved = this.saved()
+    if (!saved) return this.publish()
+    await this.stopServer()
+    if (saved.code && saved.hostToken) await this.d.coordinator.remove(saved.code, saved.hostToken).catch((e: unknown) => this.d.logger.warn('could not delete the room', { error: String(e) }))
+    this.d.store.set(HOSTED, undefined)
+    this.d.logger.info('hosted server removed from the launcher (world folder kept)', { id: saved.id })
+    return this.publish()
+  }
+
+  serverDir(): string | null {
+    const saved = this.saved()
+    return saved ? join(this.d.serversDir, saved.id) : null
+  }
+
+  serverLog(): string[] {
+    return this.d.server.log()
+  }
+
+  async playOwn(): Promise<void> {
+    const saved = this.saved()
+    const { status, port } = this.d.server.state()
+    if (!saved || status !== 'running' || !port) throw new LauncherError('INVALID_INPUT', { details: 'the server is not running' })
+    this.playingOn = null
+    await this.d.play({ host: '127.0.0.1', port }, saved.config.version)
+  }
+
+  // --- friends' servers -------------------------------------------------------------------------------------------
+
+  async addFriend(raw: string): Promise<FriendsState> {
+    this.requireEnabled()
+    const code = normalizeInviteCode(raw)
+    if (!code) throw new LauncherError('INVITE_NOT_FOUND')
+    if (this.saved()?.code === code) throw new LauncherError('INVALID_INPUT', { details: 'this is your own server' })
+    const info = await this.d.coordinator.info(code).catch((e: unknown) => {
+      throw fromCoordinator(e)
+    })
+    const entry: SavedFriend = { code, name: info.name, version: info.version, type: info.type as ServerType, hostNickname: info.hostNickname }
+    this.d.store.set(FRIENDS, [entry, ...this.savedFriends().filter((f) => f.code !== code)])
+    this.online.set(code, info.online)
+    this.d.logger.info('friend server added', { code })
+    return this.publish()
+  }
+
+  removeFriend(code: string): FriendsState {
+    this.disconnect(code)
+    this.d.store.set(FRIENDS, this.savedFriends().filter((f) => f.code !== code))
+    this.online.delete(code)
+    return this.publish()
+  }
+
+  /** Online status (and name changes) of every friend server; failures leave the last value. */
+  async refresh(): Promise<FriendsState> {
+    if (!this.enabled()) return this.state()
+    const list = this.savedFriends()
+    await Promise.all(list.map(async (f) => {
+      try {
+        const info = await this.d.coordinator.info(f.code)
+        this.online.set(f.code, info.online)
+        if (info.name !== f.name || info.hostNickname !== f.hostNickname) {
+          this.d.store.set(FRIENDS, this.savedFriends().map((x) => (x.code === f.code ? { ...x, name: info.name, hostNickname: info.hostNickname } : x)))
+        }
+      } catch (e) {
+        if (e instanceof CoordinatorFailure && e.code === 'not_found') this.online.set(f.code, false)
+      }
+    }))
+    return this.publish()
+  }
+
+  /** Direct connection to a friend's server; resolves with the localhost port the game connects to. */
+  async connect(code: string): Promise<number> {
+    this.requireEnabled()
+    const friend = this.savedFriends().find((f) => f.code === code)
+    if (!friend) throw new LauncherError('INVITE_NOT_FOUND')
+    const current = this.connections.get(code)
+    if (current?.state === 'connected') return current.port
+    const nickname = this.d.nickname()
+    if (!nickname) throw new LauncherError('NICKNAME_REQUIRED')
+    this.connections.set(code, { state: 'connecting' })
+    this.publish()
+    const started = (this.d.now ?? Date.now)()
+    try {
+      const ticket = await (this.d.withAccountToken((token) => this.d.coordinator.ticket(code, { nickname, mcworldToken: token })) ??
+        this.d.coordinator.ticket(code, { nickname })).catch((e: unknown) => {
+        throw fromCoordinator(e)
+      })
+      this.online.set(code, true)
+      const id = this.nextId++
+      const result = await new Promise<{ port: number; path: PathInfo | null }>((resolve, reject) => {
+        this.pending.set(id, { resolve, reject })
+        void this.d.net.send({ t: 'guest-connect', id, coordinatorUrl: this.url, code, ticket: ticket.ticket, onlyCandidates: this.d.onlyCandidates }).catch(reject)
+      }).finally(() => this.pending.delete(id))
+      this.connections.set(code, { state: 'connected', port: result.port, path: result.path ?? undefined })
+      this.d.record({ at: new Date().toISOString(), role: 'guest', result: 'direct', path: result.path, ms: (this.d.now ?? Date.now)() - started, verified: ticket.verified })
+      this.publish()
+      return result.port
+    } catch (e) {
+      const error = toPublicError(e)
+      this.connections.set(code, { state: 'failed', error, reason: error.details })
+      if (error.code === 'HOST_OFFLINE') this.online.set(code, false)
+      if (error.code === 'P2P_FAILED') this.d.record({ at: new Date().toISOString(), role: 'guest', result: 'failed', reason: error.details, ms: (this.d.now ?? Date.now)() - started })
+      this.publish()
+      throw e
+    }
+  }
+
+  disconnect(code: string): void {
+    if (!this.connections.has(code)) return
+    this.connections.delete(code)
+    void this.d.net.send({ t: 'guest-close', code })
+    this.publish()
+  }
+
+  async playFriend(code: string): Promise<void> {
+    const friend = this.savedFriends().find((f) => f.code === code)
+    if (!friend) throw new LauncherError('INVITE_NOT_FOUND')
+    const port = await this.connect(code)
+    this.playingOn = code
+    try {
+      await this.d.play({ host: '127.0.0.1', port }, friend.version)
+    } catch (e) {
+      this.playingOn = null
+      throw e
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    for (const code of [...this.connections.keys()]) this.disconnect(code)
+    await this.stopServer().catch(() => undefined)
+  }
+
+  private onNet(e: NetEvent): void {
+    if (e.t === 'log') {
+      this.d.logger[e.level](e.msg, e.data)
+      return
+    }
+    if (e.t === 'host-state') {
+      for (const p of e.peers) {
+        const before = this.peers.find((x) => x.peer === p.peer)
+        if (before?.state !== p.state && p.state !== 'connecting') {
+          this.d.record({ at: new Date().toISOString(), role: 'host', result: p.state === 'connected' ? 'direct' : 'failed', path: p.path, reason: p.reason, verified: p.verified })
+        }
+      }
+      this.hostedOnline = e.online
+      this.peers = e.peers
+      this.publish()
+      return
+    }
+    if (e.t === 'guest-connected') {
+      this.d.logger.info('friend server connection ready', { code: e.code, port: e.port, path: e.path ? describePath(e.path) : 'unknown' })
+      this.pending.get(e.id)?.resolve({ port: e.port, path: e.path })
+      return
+    }
+    if (e.t === 'guest-failed') {
+      const code: ErrorCode = e.kind === 'host-left' ? 'HOST_OFFLINE' : e.kind === 'coordinator' ? 'FRIENDS_OFFLINE' : 'P2P_FAILED'
+      this.pending.get(e.id)?.reject(new LauncherError(code, { details: e.reason }))
+      return
+    }
+    if (e.t === 'guest-lost') {
+      if (!this.connections.has(e.code)) return
+      this.connections.set(e.code, { state: 'failed', error: publicError('P2P_FAILED'), reason: e.reason })
+      this.publish()
+    }
+  }
+}

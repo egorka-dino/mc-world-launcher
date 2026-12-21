@@ -1,4 +1,4 @@
-import { Box, House, Layers, Settings, Shirt } from 'lucide-react'
+import { Box, House, Layers, Settings, Shirt, Users } from 'lucide-react'
 import { t } from '../i18n/t'
 import { IconButton } from './ui/Button'
 
@@ -7,6 +7,7 @@ const destinations = {
   builds: { icon: Layers, label: 'nav.builds' },
   wardrobe: { icon: Shirt, label: 'nav.wardrobe' },
   catalog: { icon: Box, label: 'nav.catalog' },
+  friends: { icon: Users, label: 'nav.friends' },
   settings: { icon: Settings, label: 'settings.title' },
 } as const
 
@@ -16,8 +17,11 @@ export function Navigation({
   selected,
   waking,
   settingsShortcut,
+  friends = false,
   onNavigate,
 }: {
+  /** The experimental friends servers are turned on. */
+  friends?: boolean
   selected: Destination | undefined
   waking: boolean
   settingsShortcut?: string | undefined
@@ -25,7 +29,7 @@ export function Navigation({
 }) {
   return (
     <nav className="navigation-rail" aria-label={t('nav.label')}>
-      {(Object.keys(destinations) as Destination[]).map((destination) => {
+      {(Object.keys(destinations) as Destination[]).filter((d) => d !== 'friends' || friends).map((destination) => {
         const { icon: Icon, label } = destinations[destination]
         return (
           <IconButton
