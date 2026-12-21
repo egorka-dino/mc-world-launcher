@@ -44,6 +44,7 @@ export const ERROR_CODES = [
   'HOST_OFFLINE',
   'NAME_TAKEN',
   'P2P_FAILED',
+  'P2P_VPN',
   'SERVER_FAILED',
   'UNKNOWN',
 ] as const
@@ -110,6 +111,7 @@ export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   HOST_OFFLINE: 'The friend\'s server is offline',
   NAME_TAKEN: 'This nickname is already used on the friend\'s server',
   P2P_FAILED: 'No direct connection to the friend\'s computer',
+  P2P_VPN: 'No direct connection to the friend\'s computer while a VPN carries the internet traffic',
   SERVER_FAILED: 'The server could not start',
   UNKNOWN: 'Unexpected error',
 }

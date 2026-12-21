@@ -14,7 +14,7 @@ export type NetEvent =
   | { t: 'ready' }
   | { t: 'host-state'; online: boolean; peers: HostedPeer[] }
   | { t: 'guest-connected'; id: number; code: string; port: number; path: PathInfo | null }
-  | { t: 'guest-failed'; id: number; code: string; kind: 'coordinator' | 'ice' | 'timeout' | 'host-left'; reason: string }
+  | { t: 'guest-failed'; id: number; code: string; kind: 'coordinator' | 'ice' | 'timeout' | 'host-left'; reason: string; vpn?: string | null }
   | { t: 'guest-lost'; code: string; reason: string }
   | { t: 'log'; level: 'info' | 'warn'; msg: string; data?: object | undefined }
 

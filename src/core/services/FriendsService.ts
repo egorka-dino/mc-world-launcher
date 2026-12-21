@@ -351,7 +351,7 @@ export class FriendsService {
       const error = toPublicError(e)
       this.connections.set(code, { state: 'failed', error, reason: error.details })
       if (error.code === 'HOST_OFFLINE') this.online.set(code, false)
-      if (error.code === 'P2P_FAILED') this.d.record({ at: new Date().toISOString(), role: 'guest', result: 'failed', reason: error.details, ms: (this.d.now ?? Date.now)() - started })
+      if (error.code === 'P2P_FAILED' || error.code === 'P2P_VPN') this.d.record({ at: new Date().toISOString(), role: 'guest', result: 'failed', reason: error.details, ms: (this.d.now ?? Date.now)() - started })
       this.publish()
       throw e
     }
@@ -405,7 +405,7 @@ export class FriendsService {
       return
     }
     if (e.t === 'guest-failed') {
-      const code: ErrorCode = e.kind === 'host-left' ? 'HOST_OFFLINE' : e.kind === 'coordinator' ? 'FRIENDS_OFFLINE' : 'P2P_FAILED'
+      const code: ErrorCode = e.kind === 'host-left' ? 'HOST_OFFLINE' : e.kind === 'coordinator' ? 'FRIENDS_OFFLINE' : e.vpn ? 'P2P_VPN' : 'P2P_FAILED'
       this.pending.get(e.id)?.reject(new LauncherError(code, { details: e.reason }))
       return
     }

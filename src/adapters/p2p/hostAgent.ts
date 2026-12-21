@@ -6,7 +6,8 @@ import type { HostedPeer } from '@shared/friends'
 import { inspectHandshake } from './mcHandshake'
 import { iceFailureReason, selectedPath } from './diagnose'
 import { pipe, toBytes } from './pipe'
-import { candidateType } from './rtc'
+import { LocalCandidates, RemoteCandidates } from './candidates'
+import type { NetDiagnostics } from './candidates'
 import type { ChannelLike, NetLog, PeerFactory, PeerLike, SocketFactory, SocketLike } from './rtc'
 
 export interface HostAgentOptions {
@@ -22,6 +23,7 @@ export interface HostAgentOptions {
   onState(state: { online: boolean; peers: HostedPeer[] }): void
   /** Test builds only: drop local ICE candidates of other types (to force and measure the STUN path on one machine). */
   onlyCandidates?: string | undefined
+  diag?: NetDiagnostics | undefined
   connectTimeoutMs?: number
   maxChannelsPerPeer?: number
 }
@@ -31,8 +33,9 @@ interface PeerState {
   pc: PeerLike
   remoteSet: boolean
   queued: SignalData[]
-  localTypes: string[]
-  remoteTypes: string[]
+  local: LocalCandidates
+  remote: RemoteCandidates
+  vpn: string | null
   channels: Set<ChannelLike>
   timer: ReturnType<typeof setTimeout> | undefined
 }
@@ -135,25 +138,25 @@ export class HostAgent {
     this.drop(peer)
     for (const [id, p] of this.peers) if (p.info.nickname.toLowerCase() === nickname.toLowerCase()) this.drop(id) // reconnect
     const pc = this.o.peer({ iceServers: [{ urls: [...STUN_SERVERS] }] })
+    const local = new LocalCandidates({
+      send: (candidate) => this.send({ t: 'signal', peer, data: { candidate } }),
+      only: this.o.onlyCandidates,
+    })
     const state: PeerState = {
-      info: { peer, nickname, verified, state: 'connecting' }, pc, remoteSet: false, queued: [], localTypes: [], remoteTypes: [],
+      info: { peer, nickname, verified, state: 'connecting' }, pc, remoteSet: false, queued: [], local, remote: new RemoteCandidates(), vpn: null,
       channels: new Set(), timer: undefined,
     }
     this.peers.set(peer, state)
     this.o.log.info('p2p host: friend joining', { peer, nickname, verified })
-    pc.onicecandidate = (ev) => {
-      const c = ev.candidate
-      if (!c) return this.send({ t: 'signal', peer, data: { candidate: null } })
-      if (!c.candidate) return
-      const type = c.type ?? candidateType(c.candidate)
-      if (this.o.onlyCandidates && type !== this.o.onlyCandidates) return
-      state.localTypes.push(type)
-      this.send({ t: 'signal', peer, data: { candidate: { candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex } } })
-    }
+    void this.o.diag?.env().then((env) => {
+      state.vpn = env.vpn
+      this.o.log.info('p2p host: network', { internet: env.internetInterface ?? 'unknown', vpn: env.vpn ?? 'no' })
+    }).catch(() => undefined)
+    pc.onicecandidate = (ev) => local.add(ev.candidate)
     pc.onconnectionstatechange = () => {
       if (this.peers.get(peer) !== state) return
       if (pc.connectionState === 'connected' && state.info.state !== 'connected') void this.connected(state)
-      if (pc.connectionState === 'failed') this.failed(state, iceFailureReason(state.localTypes, state.remoteTypes))
+      if (pc.connectionState === 'failed') this.failed(state, this.reason(state))
       if (pc.connectionState === 'closed' || (pc.connectionState === 'disconnected' && state.info.state === 'connected')) {
         this.o.log.info('p2p host: friend disconnected', { peer, nickname, state: pc.connectionState })
         if (pc.connectionState === 'closed') this.drop(peer)
@@ -161,7 +164,7 @@ export class HostAgent {
     }
     pc.ondatachannel = (ev) => this.channel(state, ev.channel)
     state.timer = setTimeout(() => {
-      if (state.info.state === 'connecting') this.failed(state, `no connection after ${(this.o.connectTimeoutMs ?? 30_000) / 1000} s; ${iceFailureReason(state.localTypes, state.remoteTypes)}`)
+      if (state.info.state === 'connecting') this.failed(state, `no connection after ${(this.o.connectTimeoutMs ?? 30_000) / 1000} s; ${this.reason(state)}`)
     }, this.o.connectTimeoutMs ?? 30_000)
     this.emit()
   }
@@ -169,10 +172,17 @@ export class HostAgent {
   private async connected(state: PeerState): Promise<void> {
     clearTimeout(state.timer)
     state.info.state = 'connected'
-    const path = await selectedPath(state.pc).catch(() => null)
+    const path = await selectedPath(state.pc, this.o.diag?.interfaceOf).catch(() => null)
     if (path) state.info.path = path
-    this.o.log.info('p2p host: friend connected directly', { nickname: state.info.nickname, path: path ? describePath(path) : 'unknown', local: state.localTypes.join(','), remote: state.remoteTypes.join(',') })
+    this.o.log.info('p2p host: friend connected directly', {
+      nickname: state.info.nickname, path: path ? describePath(path) : 'unknown', iface: path?.iface ?? 'unknown', vpn: state.vpn ?? 'no',
+      local: state.local.types.join(','), remote: state.remote.types.join(','),
+    })
     this.emit()
+  }
+
+  private reason(state: PeerState): string {
+    return iceFailureReason(state.local, state.remote, state.vpn)
   }
 
   private failed(state: PeerState, reason: string): void {
@@ -220,7 +230,7 @@ export class HostAgent {
 
   private async addCandidate(state: PeerState, data: SignalData): Promise<void> {
     if (!('candidate' in data)) return
-    if (data.candidate) state.remoteTypes.push(candidateType(data.candidate.candidate))
+    if (data.candidate) state.remote.add(data.candidate.candidate)
     await state.pc.addIceCandidate(data.candidate).catch((e: unknown) => this.o.log.warn('p2p host: bad remote candidate', { error: String(e) }))
   }
 

@@ -104,6 +104,8 @@ export interface PathInfo {
   protocol: string
   ipv6: boolean
   rttMs: number | null
+  /** Name of the local network adapter the pair uses (en0, utun4, Wi-Fi…), when known. */
+  iface?: string
 }
 
 export const describePath = (p: PathInfo): string =>

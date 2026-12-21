@@ -4,12 +4,18 @@ import { GuestAgent, P2pError } from './guestAgent'
 export type { NetCommand, NetEvent } from '@shared/netWorker'
 import { HostAgent } from './hostAgent'
 import type { NetLog, PeerFactory, SocketFactory } from './rtc'
+import type { NetDiagnostics } from './candidates'
 
 /**
  * Runs inside the hidden network window (src/preload/netWorker.ts): Chromium's WebRTC and WebSocket plus Node's `net`, so
  * game bytes go from a TCP socket straight into a data channel in one process. Main only sends commands.
  */
-export function createNetWorker(rtc: { peer: PeerFactory; socket: SocketFactory }, emit: (e: NetEvent) => void): (cmd: NetCommand) => void {
+export function createNetWorker(
+  rtc: { peer: PeerFactory; socket: SocketFactory },
+  emit: (e: NetEvent) => void,
+  /** Routing diagnostics (Node; absent in tests): VPN on the internet route, adapter of the selected pair. */
+  diag?: NetDiagnostics,
+): (cmd: NetCommand) => void {
   const log: NetLog = {
     info: (msg, data) => emit({ t: 'log', level: 'info', msg, data }),
     warn: (msg, data) => emit({ t: 'log', level: 'warn', msg, data }),
@@ -22,7 +28,7 @@ export function createNetWorker(rtc: { peer: PeerFactory; socket: SocketFactory 
       host?.stop()
       host = new HostAgent({
         coordinatorUrl: cmd.coordinatorUrl, code: cmd.code, hostToken: cmd.hostToken, serverPort: cmd.serverPort,
-        peer: rtc.peer, socket: rtc.socket, log, onlyCandidates: cmd.onlyCandidates,
+        peer: rtc.peer, socket: rtc.socket, log, onlyCandidates: cmd.onlyCandidates, diag,
         connect: (port) => createConnection({ host: '127.0.0.1', port }),
         onState: (s) => emit({ t: 'host-state', online: s.online, peers: s.peers }),
       })
@@ -34,7 +40,7 @@ export function createNetWorker(rtc: { peer: PeerFactory; socket: SocketFactory 
       guests.get(cmd.code)?.close()
       const agent = new GuestAgent({
         coordinatorUrl: cmd.coordinatorUrl, code: cmd.code, ticket: cmd.ticket, peer: rtc.peer, socket: rtc.socket, log,
-        onlyCandidates: cmd.onlyCandidates,
+        onlyCandidates: cmd.onlyCandidates, diag,
         listen: (onConnection) => new Promise((resolve, reject) => {
           const server = createServer(onConnection)
           server.once('error', reject)
@@ -50,7 +56,10 @@ export function createNetWorker(rtc: { peer: PeerFactory; socket: SocketFactory 
         ({ port, path }) => emit({ t: 'guest-connected', id: cmd.id, code: cmd.code, port, path }),
         (e: unknown) => {
           if (guests.get(cmd.code) === agent) guests.delete(cmd.code)
-          emit({ t: 'guest-failed', id: cmd.id, code: cmd.code, kind: e instanceof P2pError ? e.kind : 'ice', reason: e instanceof Error ? e.message : String(e) })
+          emit({
+            t: 'guest-failed', id: cmd.id, code: cmd.code, kind: e instanceof P2pError ? e.kind : 'ice', reason: e instanceof Error ? e.message : String(e),
+            vpn: e instanceof P2pError ? e.vpn : null,
+          })
         },
       )
     } else if (cmd.t === 'guest-close') {

@@ -4,7 +4,8 @@ import { STUN_SERVERS, describePath } from '@shared/p2pProtocol'
 import type { PathInfo } from '@shared/friends'
 import { iceFailureReason, selectedPath } from './diagnose'
 import { pipe } from './pipe'
-import { candidateType } from './rtc'
+import { LocalCandidates, RemoteCandidates } from './candidates'
+import type { NetDiagnostics } from './candidates'
 import type { ChannelLike, NetLog, PeerFactory, PeerLike, SocketFactory, SocketLike } from './rtc'
 
 export interface GuestAgentOptions {
@@ -19,11 +20,12 @@ export interface GuestAgentOptions {
   /** After `connect()` resolved: the direct connection to the host is gone. */
   onLost(reason: string): void
   onlyCandidates?: string | undefined
+  diag?: NetDiagnostics | undefined
   timeoutMs?: number
 }
 
 export class P2pError extends Error {
-  constructor(readonly kind: 'coordinator' | 'ice' | 'timeout' | 'host-left', message: string) {
+  constructor(readonly kind: 'coordinator' | 'ice' | 'timeout' | 'host-left', message: string, readonly vpn: string | null = null) {
     super(message)
   }
 }
@@ -40,13 +42,24 @@ export class GuestAgent {
   private server: Server | null = null
   private remoteSet = false
   private readonly queued: SignalData[] = []
-  private readonly localTypes: string[] = []
-  private readonly remoteTypes: string[] = []
+  private readonly local: LocalCandidates
+  private readonly remote = new RemoteCandidates()
+  /** The VPN or tunnel interface internet traffic goes through, when there is one (diagnostics only). */
+  private vpn: string | null = null
   private readonly channels = new Set<ChannelLike>()
   private closed = false
   private connected = false
 
-  constructor(private readonly o: GuestAgentOptions) {}
+  constructor(private readonly o: GuestAgentOptions) {
+    this.local = new LocalCandidates({
+      send: (candidate) => this.send({ t: 'signal', data: { candidate } }),
+      only: o.onlyCandidates,
+    })
+  }
+
+  private reason(): string {
+    return iceFailureReason(this.local, this.remote, this.vpn)
+  }
 
   connect(): Promise<{ port: number; path: PathInfo | null }> {
     return new Promise((resolve, reject) => {
@@ -60,7 +73,11 @@ export class GuestAgent {
         reject(err)
       }
       const timeoutMs = this.o.timeoutMs ?? 25_000
-      const timer = setTimeout(() => fail(new P2pError('timeout', `no direct connection after ${timeoutMs / 1000} s; ${iceFailureReason(this.localTypes, this.remoteTypes)}`)), timeoutMs)
+      const timer = setTimeout(() => fail(new P2pError('timeout', `no direct connection after ${timeoutMs / 1000} s; ${this.reason()}`, this.vpn)), timeoutMs)
+      void this.o.diag?.env().then((env) => {
+        this.vpn = env.vpn
+        this.o.log.info('p2p guest: network', { code: this.o.code, internet: env.internetInterface ?? 'unknown', vpn: env.vpn ?? 'no' })
+      }).catch(() => undefined)
 
       const ws = this.o.socket(wsUrl(this.o.coordinatorUrl, `/v1/rooms/${this.o.code}/guest?ticket=${encodeURIComponent(this.o.ticket)}`))
       this.ws = ws
@@ -84,7 +101,7 @@ export class GuestAgent {
 
       this.onReady = async () => {
         if (settled) return
-        const path = await selectedPath(this.pc!).catch(() => null)
+        const path = await selectedPath(this.pc!, this.o.diag?.interfaceOf).catch(() => null)
         try {
           this.server = await this.o.listen((socket) => this.game(socket))
         } catch (e) {
@@ -95,12 +112,15 @@ export class GuestAgent {
         settled = true
         clearTimeout(timer)
         this.connected = true
-        this.o.log.info('p2p guest: connected directly', { code: this.o.code, path: path ? describePath(path) : 'unknown', local: this.localTypes.join(','), remote: this.remoteTypes.join(',') })
+        this.o.log.info('p2p guest: connected directly', {
+          code: this.o.code, path: path ? describePath(path) : 'unknown', iface: path?.iface ?? 'unknown', vpn: this.vpn ?? 'no',
+          local: this.local.types.join(','), remote: this.remote.types.join(','),
+        })
         // The coordinator is not needed any more.
         this.ws?.close(1000, 'connected')
         resolve({ port, path })
       }
-      this.onFailed = () => fail(new P2pError('ice', iceFailureReason(this.localTypes, this.remoteTypes)))
+      this.onFailed = () => fail(new P2pError('ice', this.reason(), this.vpn))
     })
   }
 
@@ -124,15 +144,7 @@ export class GuestAgent {
   private async offer(): Promise<void> {
     const pc = this.o.peer({ iceServers: [{ urls: [...STUN_SERVERS] }] })
     this.pc = pc
-    pc.onicecandidate = (ev) => {
-      const c = ev.candidate
-      if (!c) return this.send({ t: 'signal', data: { candidate: null } })
-      if (!c.candidate) return
-      const type = c.type ?? candidateType(c.candidate)
-      if (this.o.onlyCandidates && type !== this.o.onlyCandidates) return
-      this.localTypes.push(type)
-      this.send({ t: 'signal', data: { candidate: { candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex } } })
-    }
+    pc.onicecandidate = (ev) => this.local.add(ev.candidate)
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'disconnected') {
         if (!this.connected) {
@@ -178,7 +190,7 @@ export class GuestAgent {
 
   private async add(pc: PeerLike, data: SignalData): Promise<void> {
     if (!('candidate' in data)) return
-    if (data.candidate) this.remoteTypes.push(candidateType(data.candidate.candidate))
+    if (data.candidate) this.remote.add(data.candidate.candidate)
     await pc.addIceCandidate(data.candidate).catch((e: unknown) => this.o.log.warn('p2p guest: bad remote candidate', { error: String(e) }))
   }
 
