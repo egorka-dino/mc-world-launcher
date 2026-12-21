@@ -247,9 +247,16 @@ export class FriendsService {
   async deleteServer(): Promise<FriendsState> {
     const saved = this.saved()
     if (!saved) return this.publish()
-    await this.stopServer()
-    if (saved.code && saved.hostToken) await this.d.coordinator.remove(saved.code, saved.hostToken).catch((e: unknown) => this.d.logger.warn('could not delete the room', { error: String(e) }))
-    this.d.store.set(HOSTED, undefined)
+    // Nothing remote may keep the server in the launcher: a stop or coordinator failure is logged and removal goes on.
+    await this.stopServer().catch((e: unknown) => this.d.logger.warn('could not stop the server before removing it', { error: String(e) }))
+    if (saved.code && saved.hostToken) {
+      await this.d.coordinator.remove(saved.code, saved.hostToken).catch((e: unknown) => {
+        if (e instanceof CoordinatorFailure && e.code === 'not_found') this.d.logger.info('the room was already gone', { code: saved.code })
+        else this.d.logger.warn('could not delete the room (it expires on its own)', { error: String(e) })
+      })
+    }
+    // null, not undefined: the config store refuses undefined values (it would throw and keep the server).
+    this.d.store.set(HOSTED, null)
     this.d.logger.info('hosted server removed from the launcher (world folder kept)', { id: saved.id })
     return this.publish()
   }
