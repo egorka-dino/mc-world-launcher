@@ -1,0 +1,180 @@
+/**
+ * MC World friends coordinator: a free Cloudflare Worker with one SQLite-backed Durable Object per room. It introduces a host
+ * launcher and its friends' launchers so they can open a direct WebRTC connection; it never carries game traffic.
+ * Hibernatable WebSockets keep idle rooms free: the host's keep-alive pings are answered without waking the object.
+ */
+import { CODE_ALPHABET, CODE_LENGTH, PING, PONG, PROTOCOL_VERSION, formatInviteCode, normalizeInviteCode } from '../../src/shared/p2pProtocol'
+import { RoomCore } from './room'
+import type { LiveSocket, Result, RoomEnv, SocketMeta } from './room'
+import { joinPage } from './joinPage'
+
+// Minimal Cloudflare runtime types (no @cloudflare/workers-types dependency in the launcher repo).
+interface CfWebSocket {
+  readyState: number
+  send(text: string): void
+  close(code?: number, reason?: string): void
+  serializeAttachment(value: unknown): void
+  deserializeAttachment(): unknown
+}
+interface DurableObjectState {
+  storage: RoomEnv['storage'] & { setAlarm(at: number): Promise<void> }
+  acceptWebSocket(ws: CfWebSocket, tags?: string[]): void
+  getWebSockets(tag?: string): CfWebSocket[]
+  setWebSocketAutoResponse(pair: unknown): void
+  getWebSocketAutoResponseTimestamp(ws: CfWebSocket): Date | null
+}
+interface DurableObjectStub { fetch(req: Request): Promise<Response> }
+interface DurableObjectNamespace { idFromName(name: string): unknown; get(id: unknown): DurableObjectStub }
+interface Env { ROOMS: DurableObjectNamespace; SITE_ORIGIN?: string }
+declare const WebSocketPair: { new (): { 0: CfWebSocket; 1: CfWebSocket } }
+declare const WebSocketRequestResponsePair: { new (request: string, response: string): unknown }
+
+const SITE = 'https://mc-world.egorka.fun'
+const ROOM_TTL_MS = 30 * 24 * 3600 * 1000
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
+const reply = <T>(r: Result<T>): Response => (r.ok ? json(r.value ?? {}) : json({ error: r.error }, r.status))
+
+function randomToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24))
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function randomCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(CODE_LENGTH))
+  return [...bytes].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('')
+}
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function readJson(req: Request): Promise<unknown> {
+  const text = await req.text()
+  if (text.length > 16_384) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url)
+    const parts = url.pathname.split('/').filter(Boolean)
+    if (url.pathname === '/' || url.pathname === '/v1') return json({ service: 'mcwl-coordinator', protocol: PROTOCOL_VERSION })
+    if (parts[0] === 'j' && parts.length === 2) {
+      const code = normalizeInviteCode(parts[1] ?? '')
+      if (!code) return new Response('Not found', { status: 404 })
+      return new Response(joinPage(formatInviteCode(code), `mcworld-launcher://friends/join?code=${code}`), {
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" },
+      })
+    }
+    if (parts[0] !== 'v1' || parts[1] !== 'rooms') return json({ error: 'not_found' }, 404)
+    const room = (code: string) => env.ROOMS.get(env.ROOMS.idFromName(code))
+    if (parts.length === 2 && req.method === 'POST') {
+      const body = await readJson(req)
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = randomCode()
+        const res = await room(code).fetch(new Request(`https://room/create?code=${code}`, { method: 'POST', body: JSON.stringify(body) }))
+        if (res.status !== 409) return res
+      }
+      return json({ error: 'exists' }, 503)
+    }
+    const code = normalizeInviteCode(parts[2] ?? '')
+    if (!code) return json({ error: 'not_found' }, 404)
+    const action = parts[3] ?? 'info'
+    if (parts.length > 4 || !['info', 'tickets', 'host', 'guest'].includes(action)) return json({ error: 'not_found' }, 404)
+    return room(code).fetch(new Request(`https://room/${action}?${url.searchParams.toString()}`, req))
+  },
+}
+
+/** One room. Storage: the room's metadata, nickname claims and unexpired tickets. */
+export class Room {
+  private readonly core: RoomCore
+
+  constructor(private readonly state: DurableObjectState, env: Env) {
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG))
+    const site = env.SITE_ORIGIN ?? SITE
+    this.core = new RoomCore({
+      storage: state.storage,
+      now: () => Date.now(),
+      randomToken,
+      sha256,
+      sockets: () => state.getWebSockets().filter((ws) => ws.readyState === 1).map((ws): LiveSocket => ({
+        ws,
+        meta: ws.deserializeAttachment() as SocketMeta,
+        lastPing: state.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? null,
+      })),
+      verifyAccount: async (token) => {
+        const res = await fetch(`${site}/api/launcher/me`, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } })
+        if (!res.ok) return null
+        const body = (await res.json()) as { nickname?: unknown }
+        return typeof body.nickname === 'string' ? body.nickname : null
+      },
+    })
+  }
+
+  async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url)
+    const action = url.pathname.slice(1)
+    if (action === 'create' && req.method === 'POST') {
+      const r = await this.core.create(url.searchParams.get('code') ?? '', await readJson(req))
+      if (r.ok) await this.state.storage.setAlarm(Date.now() + ROOM_TTL_MS)
+      return reply(r)
+    }
+    if (action === 'info' && req.method === 'GET') return reply(await this.core.info())
+    if (action === 'info' && req.method === 'DELETE') return reply(await this.core.remove(bearer(req)))
+    if (action === 'tickets' && req.method === 'POST') return reply(await this.core.ticket(await readJson(req)))
+    if ((action === 'host' || action === 'guest') && req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+      let meta: SocketMeta
+      if (action === 'host') {
+        const r = await this.core.checkHost(url.searchParams.get('token'))
+        if (!r.ok) return reply(r)
+        meta = { role: 'host', openedAt: Date.now() }
+        await this.state.storage.setAlarm(Date.now() + ROOM_TTL_MS)
+      } else {
+        const r = await this.core.redeem(url.searchParams.get('ticket'))
+        if (!r.ok) return reply(r)
+        meta = r.value
+      }
+      const pair = new WebSocketPair()
+      const server = pair[1]
+      this.state.acceptWebSocket(server, [meta.role])
+      server.serializeAttachment(meta)
+      this.core.opened(server, meta)
+      return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
+    }
+    return json({ error: 'not_found' }, 404)
+  }
+
+  webSocketMessage(ws: CfWebSocket, message: string | ArrayBuffer): void {
+    if (typeof message !== 'string') return ws.close(1003, 'text only')
+    this.core.message(ws, ws.deserializeAttachment() as SocketMeta, message)
+  }
+
+  webSocketClose(ws: CfWebSocket): void {
+    this.core.closed(ws.deserializeAttachment() as SocketMeta)
+  }
+
+  webSocketError(ws: CfWebSocket): void {
+    this.core.closed(ws.deserializeAttachment() as SocketMeta)
+  }
+
+  /** Rooms nobody hosted for 30 days are forgotten. */
+  async alarm(): Promise<void> {
+    if (this.core.hostOnline()) {
+      await this.state.storage.setAlarm(Date.now() + ROOM_TTL_MS)
+      return
+    }
+    await this.state.storage.deleteAll()
+  }
+}
+
+function bearer(req: Request): string | null {
+  const h = req.headers.get('authorization') ?? ''
+  return h.startsWith('Bearer ') ? h.slice(7) : null
+}

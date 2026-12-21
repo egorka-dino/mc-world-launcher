@@ -15,6 +15,7 @@ import { TopBar } from './components/TopBar'
 import { WhatsNew } from './components/WhatsNew'
 import {
   useAppInfo,
+  useFriends,
   useGameState,
   useServers,
   useSession,
@@ -50,6 +51,7 @@ function Launcher({
   const update = useUpdateState(bridge)
   const { value: whatsNew, setValue: setWhatsNew } = useWhatsNew(bridge)
   const { servers, refreshServers } = useServers(bridge)
+  const { friends } = useFriends(bridge)
   const waking = servers?.join?.kind === 'waking'
   // The X on the ready banner hides it until the next start.
   const [updateDismissed, setUpdateDismissed] = useState(false)
@@ -114,6 +116,9 @@ function Launcher({
     }
   }, [bridge])
 
+  // A friends link (`mcworld-launcher://friends/...`) opens its screen.
+  useEffect(() => bridge.on.friendsOpen(() => navigate('friends')), [bridge, navigate])
+
   useEffect(() => {
     function shortcuts(event: KeyboardEvent) {
       if (event.defaultPrevented || nickname || document.querySelector('dialog[open]')) return
@@ -154,6 +159,7 @@ function Launcher({
         mac={mac}
         onNeedNickname={(draft, serverId) => setNickname({ draft, play: true, serverId })}
         servers={servers}
+        friends={friends}
         refreshServers={() => void refreshServers()}
         onOpenLogs={() => openLogs('launcher')}
         update={update}

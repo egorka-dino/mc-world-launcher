@@ -1,6 +1,7 @@
 import { mkdtempSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { FriendsService } from '../../src/core/services/FriendsService'
 import { describe, expect, it, vi } from 'vitest'
 import { createIpcHandlers, isTrustedSender } from '../../src/main/ipc'
 import type { IpcDeps } from '../../src/main/ipc'
@@ -74,6 +75,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     redact: (s) => s.replaceAll('/Users/kid', '~'),
     approveJava: spies.approveJava,
     takeSeedWorldLink: () => null,
+    friends: { state: () => ({ hosted: null, friends: [] }), serverDir: () => null } as unknown as FriendsService,
     ...over,
   }
   return { d, handlers: createIpcHandlers(d), spies, setState: (s: GameState) => (state = s) }
@@ -369,6 +371,11 @@ describe('preload bridge', () => {
     const item = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
     await b.wardrobe.list(account, 'skins', null); await b.wardrobe.texture(account, 'capes', item, 3)
     await b.wardrobe.select(account, 'capes', null, item)
+    const cfg = { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 } as const
+    await b.friends.state(); await b.friends.create(cfg, true); await b.friends.update(cfg)
+    await b.friends.start(); await b.friends.stop(); await b.friends.remove(); await b.friends.playOwn(); await b.friends.serverLog()
+    await b.friends.openServerDir(); await b.friends.add('P9MXR4TA'); await b.friends.forget('P9MXR4TA'); await b.friends.refresh()
+    await b.friends.connect('P9MXR4TA'); await b.friends.play('P9MXR4TA'); await b.friends.disconnect('P9MXR4TA')
   }
 
   it('uses exactly the contract channels, with the right payload shapes', async () => {
@@ -382,6 +389,8 @@ describe('preload bridge', () => {
     expect(payload['diag:recentLog']).toEqual({ lines: 5 })
     expect(payload['game:playServer']).toEqual({ serverId: 'srv-1' })
     expect(payload['game:primary']).toBeUndefined()
+    expect(payload['friends:create']).toEqual({ config: expect.objectContaining({ version: '26.3' }), acceptEula: true })
+    expect(payload['friends:play']).toEqual({ code: 'P9MXR4TA' })
     expect(payload['wardrobe:list']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'skins', cursor: null })
     expect(payload['wardrobe:texture']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', revision: 3 })
     expect(payload['wardrobe:select']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: null, previousId: '7c9e6679-7425-40de-944b-e07fc1f90ae7' })
@@ -389,7 +398,7 @@ describe('preload bridge', () => {
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'game', 'java', 'mods', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'friends', 'game', 'java', 'mods', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 
@@ -397,7 +406,7 @@ describe('preload bridge', () => {
     const { ipc, listeners } = fakeIpc()
     const b = createBridge(ipc)
     const got: unknown[] = []
-    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world'))]
+    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world')), b.on.friendsState((s) => got.push(s)), b.on.friendsOpen(() => got.push('friends'))]
     expect([...listeners.keys()].sort()).toEqual([...PUSH_CHANNELS].sort())
     for (const l of listeners.get('game:log')!) l({}, ['a'] as never)
     expect(got).toEqual([['a']])

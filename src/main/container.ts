@@ -42,6 +42,14 @@ import { createRedactor } from '@shared/redact'
 import type { ResourcePackChoice, ResourcePackSetId } from '@shared/resourcePacks'
 import type { UpdateState } from '@shared/update'
 import { ModCatalog } from '@adapters/minecraft/modCatalog'
+import { appendFileSync } from 'node:fs'
+import { HttpCoordinator } from '@adapters/p2p/coordinatorClient'
+import { ensureServerJar } from '@adapters/hosting/serverJars'
+import { freePort, spawnServer } from '@adapters/hosting/serverProcess'
+import { HostedServerController } from '@core/services/HostedServer'
+import { FriendsService } from '@core/services/FriendsService'
+import type { NetPort } from '@core/services/FriendsService'
+import { COORDINATOR_URL } from '@shared/friends'
 import { Modrinth } from '@adapters/minecraft/modrinth'
 import { CatalogTranslations, McWorldCatalogTranslator } from '@adapters/minecraft/catalogTranslations'
 import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch } from '@shared/mods'
@@ -63,6 +71,11 @@ export interface ContainerInput {
   accountPlatform?: { secrets: SecretStorage; openExternal(url: string): Promise<void> }
   /** The MC World site for sign-in and the wardrobe. Only a local test build (`--mode e2e`) passes a mock origin. */
   siteOrigin?: string | undefined
+  /** The hidden network window for the experimental friends servers (Electron); without it nothing can connect. */
+  net?: NetPort | undefined
+  /** Test builds only: another coordinator, and/or offer only one ICE candidate type. */
+  coordinatorUrl?: string | undefined
+  onlyCandidates?: string | undefined
 }
 
 export interface Container {
@@ -89,6 +102,8 @@ export interface Container {
   controller: GameControllerImpl
   /** Call with a path that came out of the native file dialog (and nothing else). */
   approveJava: (path: string) => void
+  /** Experimental servers for friends. */
+  friends: FriendsService
 }
 
 /** Composition root: builds adapters and services (ARCHITECTURE §3). Electron-free so tests can build it with a temp dir. */
@@ -269,6 +284,48 @@ export function createContainer(input: ContainerInput): Container {
       },
     },
   })
+  const hostedServer = new HostedServerController({
+    ensureJava: (versionId, signal) => java.ensure(versionId, () => undefined, signal),
+    ensureJar: (dir, config, onProgress, signal) => ensureServerJar({ getMeta: (id) => versions.getMeta(id) }, dir, config.version, config.type, onProgress, signal),
+    spawn: spawnServer,
+    freePort,
+    // A small server for a few friends: a quarter of the game's memory budget is plenty, within 1-3 GB.
+    memoryMb: () => Math.min(3072, Math.max(1024, Math.round(input.system.totalMemoryMb / 8 / 512) * 512)),
+    logger,
+  })
+  const noNet: NetPort = { send: async () => { throw new LauncherError('P2P_FAILED', { details: 'no network window' }) }, onEvent: () => () => undefined }
+  const friends = new FriendsService({
+    store: input.store,
+    server: hostedServer,
+    net: input.net ?? noNet,
+    coordinator: new HttpCoordinator(input.coordinatorUrl ?? COORDINATOR_URL),
+    coordinatorUrl: input.coordinatorUrl ?? COORDINATOR_URL,
+    onlyCandidates: input.onlyCandidates,
+    serversDir: join(paths.userData, 'servers'),
+    nickname: () => session.get().nickname,
+    withAccountToken: (use) => {
+      const id = accounts?.selected
+      return accounts && id ? accounts.forSelected(id, use) : null
+    },
+    play: (target, version) => controller.playAt(target, version),
+    onGameStopped: (cb) => {
+      let running = false
+      return controller.subscribe((s) => {
+        const now = s.kind === 'running' || s.kind === 'launching' || s.kind === 'stopping'
+        if (running && !now) cb()
+        running = now
+      })
+    },
+    logger,
+    record: (entry) => {
+      try {
+        appendFileSync(join(paths.logsDir, 'p2p.jsonl'), `${JSON.stringify(entry)}\n`)
+      } catch {
+        // measurement only
+      }
+    },
+  })
+
   return {
     paths,
     logger,
@@ -297,5 +354,6 @@ export function createContainer(input: ContainerInput): Container {
     diagnostics,
     controller,
     approveJava: (path) => approvedJava.approve(path),
+    friends,
   }
 }

@@ -24,6 +24,8 @@ import { IconButton } from '../components/ui/Button'
 import { BuildsScreen } from './BuildsScreen'
 import { CatalogScreen } from './CatalogScreen'
 import { WardrobeScreen } from './WardrobeScreen'
+import { FriendsScreen } from './FriendsScreen'
+import type { FriendsState } from '@shared/friends'
 import { Navigation } from '../components/Navigation'
 import type { Destination } from '../components/Navigation'
 import { UpdateBanner, updateBannerState } from '../components/UpdateBanner'
@@ -64,6 +66,8 @@ interface PlayScreenProps {
   update?: UpdateState | undefined
   updateDismissed?: boolean
   onDismissUpdate?(): void
+  /** Friends servers. */
+  friends?: FriendsState | undefined
 }
 
 const settingsErrors = new Set<ErrorCode>([
@@ -104,6 +108,7 @@ export default function PlayScreen({
   onDismissUpdate,
   servers,
   refreshServers,
+  friends,
 }: PlayScreenProps) {
   const activeAccount = session?.accounts?.find((account) => account.id === session.activeAccountId)
   const [headRevision, setHeadRevision] = useState(0)
@@ -253,6 +258,8 @@ export default function PlayScreen({
               accountHead={accountHead}
               onSkinChanged={() => setHeadRevision((value) => value + 1)}
             />
+          ) : destination === 'friends' && friends ? (
+            <FriendsScreen bridge={bridge} friends={friends} gameLocked={launchLocked || accountBlocked} onNeedNickname={() => onNeedNickname(draft)} />
           ) : destination === 'catalog' ? (
             <CatalogScreen key={JSON.stringify([settings?.gameDir, selected])} bridge={bridge.mods} version={selected} locked={launchLocked} />
           ) : (

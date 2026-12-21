@@ -73,11 +73,6 @@ jobs:
       - run: pnpm test
       - run: pnpm dist:win
       - run: node scripts/verify-release-assets.mjs dist (node -p "require('./package.json').version") --windows
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: windows-x64
-          path: dist/MC-World-Launcher-windows-x64-setup.exe
-          if-no-files-found: error
       - name: Package the older launcher fixture for the Windows update test
         shell: bash
         run: |
@@ -86,6 +81,66 @@ jobs:
       - name: Verify the signed Windows update end to end
         timeout-minutes: 8
         run: node scripts/test-windows-update.mjs dist/e2e-old dist
+      # The downloadable test installer gets its own version (scripts/ci-version.mjs), shown in the launcher, so it cannot be
+      # mistaken for the release. The checks above use the plain build: a prerelease feed is refused by the updater on purpose.
+      - name: Build the test installer with a CI version
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          version=$(node scripts/ci-version.mjs)
+          echo "Test build version: $version"
+          pnpm build
+          pnpm exec electron-builder --win nsis --x64 --publish never --config.extraMetadata.version="$version" --config.directories.output=dist/test
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: windows-x64
+          path: dist/test/MC-World-Launcher-windows-x64-setup.exe
+          if-no-files-found: error
+
+  # A downloadable ad-hoc signed universal build for testing a pull request on a Mac, like the Windows artifact. Releases are built by release.yml.
+  mac:
+    if: github.event_name == 'pull_request'
+    # The owner's Mac when it is online and idle, else the cloud: decided by pick-runner (docs/self-hosted-runner.md).
+    needs: pick-runner
+    runs-on: ${{ fromJSON(needs.pick-runner.outputs.runs-on) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Ad-hoc signed universal build (like `pnpm dist:mac`) with its own version (scripts/ci-version.mjs), shown in the launcher.
+      - name: Build the test app with a CI version
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+          MCWL_ADHOC_SIGN: '1'
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          version=$(node scripts/ci-version.mjs)
+          echo "Test build version: $version"
+          echo "CI_VERSION=$version" >> "$GITHUB_ENV"
+          pnpm build
+          pnpm exec electron-builder --mac --universal --publish never --config.extraMetadata.version="$version"
+      - name: Check the app in the dmg
+        run: |
+          set -euo pipefail
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" dist/MC-World-Launcher-mac-universal.dmg
+          trap 'hdiutil detach "$mnt" -force >/dev/null || true' EXIT
+          scripts/verify-mac-app.sh "$mnt/MC World Launcher.app" "$CI_VERSION"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: mac-universal
+          path: dist/MC-World-Launcher-mac-universal.dmg
+          if-no-files-found: error
 
   # Real Mojang endpoints: allowed to fail on transient network errors, never blocks a merge.
   network:

@@ -1,4 +1,4 @@
-import { Box, House, Layers, Settings, Shirt } from 'lucide-react'
+import { Box, House, Layers, Settings, Shirt, Users } from 'lucide-react'
 import { t } from '../i18n/t'
 import { IconButton } from './ui/Button'
 
@@ -7,6 +7,7 @@ const destinations = {
   builds: { icon: Layers, label: 'nav.builds' },
   wardrobe: { icon: Shirt, label: 'nav.wardrobe' },
   catalog: { icon: Box, label: 'nav.catalog' },
+  friends: { icon: Users, label: 'nav.friends' },
   settings: { icon: Settings, label: 'settings.title' },
 } as const
 

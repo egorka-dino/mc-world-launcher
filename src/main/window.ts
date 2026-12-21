@@ -9,6 +9,8 @@ export function isAllowedExternalUrl(raw: string): boolean {
     const url = new URL(raw)
     if (url.protocol !== 'https:' || url.username || url.password) return false
     return EXTERNAL_HOST_ALLOW_LIST.includes(url.hostname) ||
+      // The Minecraft EULA, linked from "Создать сервер" (friends servers).
+      url.href === 'https://aka.ms/MinecraftEULA' ||
       (url.origin === 'https://modrinth.com' && /^\/(mod|shader|resourcepack)\/[a-z\d-]+\/?$/i.test(url.pathname))
   } catch {
     return false

@@ -23,6 +23,13 @@ const valid: Record<IpcPayloadChannel, unknown> = {
   'wardrobe:list': { accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'skins', cursor: null },
   'wardrobe:texture': { accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', revision: 2 },
   'wardrobe:select': { accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: null, previousId: '7c9e6679-7425-40de-944b-e07fc1f90ae7' },
+  'friends:create': { config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 }, acceptEula: true },
+  'friends:update': { config: { version: '26.3', type: 'vanilla', gameMode: 'creative', difficulty: 'peaceful', pvp: false, maxPlayers: 2 } },
+  'friends:add': { code: 'https://example.workers.dev/j/ABCD-EFGH' },
+  'friends:forget': { code: 'ABCDEFGH' },
+  'friends:connect': { code: 'ABCDEFGH' },
+  'friends:play': { code: 'ABCDEFGH' },
+  'friends:disconnect': { code: 'ABCDEFGH' },
 }
 
 describe('IPC payload schemas', () => {

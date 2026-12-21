@@ -13,6 +13,8 @@ import type { McWorldAccounts } from '@core/services/McWorldAccounts'
 import type { WardrobeService } from '@core/services/WardrobeService'
 import type { WardrobeKind } from '@shared/wardrobe'
 import type { Container } from './container'
+import type { FriendsService } from '@core/services/FriendsService'
+import type { HostedConfig } from '@shared/friends'
 import type { CatalogTranslationRequest, ModChange, ModDetailsRequest, ModSearch } from '@shared/mods'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
@@ -42,6 +44,7 @@ export interface IpcDeps {
   /** Remember a Java the player chose in the native dialog (the only way a custom Java becomes runnable). */
   approveJava: (path: string) => void
   takeSeedWorldLink(): SeedWorldLink | null
+  friends: FriendsService
 }
 
 export type IpcHandler = (payload: unknown) => Promise<IpcResult<unknown>>
@@ -197,6 +200,26 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'update:apply': plain(() => d.update.apply()),
     'update:whatsNew': plain(() => d.update.whatsNew()),
     'update:dismissWhatsNew': plain(() => d.update.dismissWhatsNew()),
+    'friends:state': plain(() => d.friends.state()),
+    'friends:create': guarded('friends:create', (p: { config: HostedConfig }) => notWhileUpdating(() => d.friends.createServer(p.config))),
+    'friends:update': guarded('friends:update', (p: { config: HostedConfig }) => d.friends.updateServer(p.config)),
+    'friends:start': plain(() => notWhileUpdating(() => d.friends.startServer())),
+    'friends:stop': plain(() => d.friends.stopServer()),
+    'friends:delete': plain(() => d.friends.deleteServer()),
+    'friends:playOwn': plain(() => notWhileUpdating(() => d.friends.playOwn())),
+    'friends:serverLog': plain(() => d.friends.serverLog()),
+    'friends:openServerDir': plain(async () => {
+      const dir = d.friends.serverDir()
+      if (!dir) throw new LauncherError('INVALID_INPUT')
+      await mkdir(dir, { recursive: true })
+      await d.platform.openPath(dir)
+    }),
+    'friends:add': guarded('friends:add', (p: { code: string }) => d.friends.addFriend(p.code)),
+    'friends:forget': guarded('friends:forget', (p: { code: string }) => d.friends.removeFriend(p.code)),
+    'friends:refresh': plain(() => d.friends.refresh()),
+    'friends:connect': guarded('friends:connect', (p: { code: string }) => d.friends.connect(p.code)),
+    'friends:play': guarded('friends:play', (p: { code: string }) => notWhileUpdating(() => d.friends.playFriend(p.code))),
+    'friends:disconnect': guarded('friends:disconnect', (p: { code: string }) => d.friends.disconnect(p.code)),
     'diag:recentLog': guarded('diag:recentLog', (p: { lines: number; source?: 'game' | 'launcher' }) => d.diagnostics.recentLog(p.source ?? 'game', p.lines)),
   }
   // Compile-time/ runtime guard: every channel in the contract has a handler.
