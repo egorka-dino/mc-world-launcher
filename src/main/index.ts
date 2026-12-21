@@ -287,7 +287,6 @@ const deepLinks = createDeepLinkHandler({
   friends: (code) => {
     const c = container
     if (!c) return
-    c.friends.setEnabled(true)
     mainWindow?.webContents.send('friends:open')
     if (code) void c.friends.addFriend(code).catch((e: unknown) => c.logger.warn('could not add the friend server from the link', { error: String(e) }))
   },

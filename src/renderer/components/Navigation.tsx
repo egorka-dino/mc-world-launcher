@@ -17,11 +17,8 @@ export function Navigation({
   selected,
   waking,
   settingsShortcut,
-  friends = false,
   onNavigate,
 }: {
-  /** The experimental friends servers are turned on. */
-  friends?: boolean
   selected: Destination | undefined
   waking: boolean
   settingsShortcut?: string | undefined
@@ -29,7 +26,7 @@ export function Navigation({
 }) {
   return (
     <nav className="navigation-rail" aria-label={t('nav.label')}>
-      {(Object.keys(destinations) as Destination[]).filter((d) => d !== 'friends' || friends).map((destination) => {
+      {(Object.keys(destinations) as Destination[]).map((destination) => {
         const { icon: Icon, label } = destinations[destination]
         return (
           <IconButton

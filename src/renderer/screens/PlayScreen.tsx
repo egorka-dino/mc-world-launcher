@@ -66,7 +66,7 @@ interface PlayScreenProps {
   update?: UpdateState | undefined
   updateDismissed?: boolean
   onDismissUpdate?(): void
-  /** Experimental friends servers. */
+  /** Friends servers. */
   friends?: FriendsState | undefined
 }
 
@@ -241,7 +241,6 @@ export default function PlayScreen({
           selected={showLog ? undefined : destination}
           waking={waking}
           settingsShortcut={`${modifier},`}
-          friends={friends?.enabled ?? false}
           onNavigate={(next) => onNavigate?.(next)}
         />
         <main className="workspace-stage" key={showLog ? 'log' : destination}>
@@ -259,7 +258,7 @@ export default function PlayScreen({
               accountHead={accountHead}
               onSkinChanged={() => setHeadRevision((value) => value + 1)}
             />
-          ) : destination === 'friends' && friends?.enabled ? (
+          ) : destination === 'friends' && friends ? (
             <FriendsScreen bridge={bridge} friends={friends} gameLocked={launchLocked || accountBlocked} onNeedNickname={() => onNeedNickname(draft)} />
           ) : destination === 'catalog' ? (
             <CatalogScreen key={JSON.stringify([settings?.gameDir, selected])} bridge={bridge.mods} version={selected} locked={launchLocked} />

@@ -116,7 +116,7 @@ function Launcher({
     }
   }, [bridge])
 
-  // A friends link (`mcworld-launcher://friends/...`) turns the feature on and opens its screen.
+  // A friends link (`mcworld-launcher://friends/...`) opens its screen.
   useEffect(() => bridge.on.friendsOpen(() => navigate('friends')), [bridge, navigate])
 
   useEffect(() => {
@@ -186,7 +186,6 @@ function Launcher({
             onBack={goBack}
             onEditNickname={editNickname}
             onOpenLogs={() => openLogs('launcher')}
-            friendsEnabled={friends?.enabled ?? false}
           />
         }
       />

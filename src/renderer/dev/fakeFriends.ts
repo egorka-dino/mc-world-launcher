@@ -14,12 +14,12 @@ const sampleFriends: FriendServer[] = [
 ]
 
 /**
- * `pnpm dev:ui` stand-in for the experimental friends servers. `?friends=off|empty|host|running|failed` picks a start state;
+ * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed` picks a start state;
  * buttons then walk through the real sequence (create → prepare → start → friends connect).
  */
 export function createFakeFriends(scenario: string | null): { friends: LauncherBridge['friends']; subscribe: LauncherBridge['on']['friendsState'] } {
   const listeners = new Set<(s: FriendsState) => void>()
-  let state: FriendsState = { enabled: scenario !== 'off', hosted: null, friends: scenario === 'empty' ? [] : sampleFriends }
+  let state: FriendsState = { hosted: null, friends: scenario === 'empty' ? [] : sampleFriends }
   const hosted = (patch: Partial<HostedServerState>): HostedServerState => ({
     name: 'Сервер Steve', config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 },
     status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], ...state.hosted, ...patch,
@@ -51,7 +51,6 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
 
   const friends: LauncherBridge['friends'] = {
     state: async () => ok(state),
-    setEnabled: async (enabled) => set({ ...state, enabled }),
     create: async (config, acceptEula) => {
       if (!ipcPayloadSchemas['friends:create'].safeParse({ config, acceptEula }).success) return fail('INVALID_INPUT')
       await wait(400)

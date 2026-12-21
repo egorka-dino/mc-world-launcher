@@ -61,7 +61,6 @@ export const ru = {
   'friends.difficulty.easy': 'Лёгкая',
   'friends.difficulty.normal': 'Нормальная',
   'friends.difficulty.hard': 'Сложная',
-  'friends.experimental': 'Серверы для друзей (эксперимент)',
   'profile.local': 'Локальный профиль',
   'builds.loading': 'Загружаем версии Minecraft…',
   'builds.failed': 'Не удалось загрузить версии Minecraft.',

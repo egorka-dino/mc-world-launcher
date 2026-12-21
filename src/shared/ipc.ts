@@ -83,7 +83,6 @@ export const INVOKE_CHANNELS = [
   'update:whatsNew',
   'update:dismissWhatsNew',
   'friends:state',
-  'friends:setEnabled',
   'friends:create',
   'friends:update',
   'friends:start',
@@ -129,7 +128,6 @@ export const ipcPayloadSchemas = {
   'wardrobe:texture': wardrobeTexturePayloadSchema,
   'wardrobe:select': wardrobeSelectPayloadSchema,
   'java:validate': z.object({ path: absolutePathSchema }).strict(),
-  'friends:setEnabled': z.object({ enabled: z.boolean() }).strict(),
   'friends:create': createServerSchema,
   'friends:update': z.object({ config: hostedConfigSchema }).strict(),
   'friends:add': z.object({ code: z.string().min(1).max(300) }).strict(),
@@ -246,10 +244,9 @@ export interface LauncherBridge {
     whatsNew(): Promise<IpcResult<WhatsNew | null>>
     dismissWhatsNew(): Promise<IpcResult<void>>
   }
-  /** Experimental servers for friends (hidden until turned on). */
+  /** Experimental servers for friends . */
   friends: {
     state(): Promise<IpcResult<FriendsState>>
-    setEnabled(enabled: boolean): Promise<IpcResult<FriendsState>>
     /** `acceptEula`: the player ticked the Minecraft EULA box in the create dialog. */
     create(config: HostedConfig, acceptEula: true): Promise<IpcResult<FriendsState>>
     update(config: HostedConfig): Promise<IpcResult<FriendsState>>

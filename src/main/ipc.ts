@@ -201,7 +201,6 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'update:whatsNew': plain(() => d.update.whatsNew()),
     'update:dismissWhatsNew': plain(() => d.update.dismissWhatsNew()),
     'friends:state': plain(() => d.friends.state()),
-    'friends:setEnabled': guarded('friends:setEnabled', (p: { enabled: boolean }) => d.friends.setEnabled(p.enabled)),
     'friends:create': guarded('friends:create', (p: { config: HostedConfig }) => notWhileUpdating(() => d.friends.createServer(p.config))),
     'friends:update': guarded('friends:update', (p: { config: HostedConfig }) => d.friends.updateServer(p.config)),
     'friends:start': plain(() => notWhileUpdating(() => d.friends.startServer())),

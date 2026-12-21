@@ -18,7 +18,6 @@ function confLikeStore(initial: Record<string, unknown>) {
 
 function service(remove: () => Promise<void>, opts: { stopFails?: boolean } = {}) {
   const store = confLikeStore({
-    'friends.enabled': true,
     'friends.hosted': { id: 'srv', name: 'Сервер Steve', config: DEFAULT_HOSTED_CONFIG, code: 'P9MXR4TA', hostToken: 'token' },
     'friends.list': [{ code: 'ABCDEFGH', name: 'Сервер Alex', hostNickname: 'Alex', version: '26.3', type: 'vanilla' }],
   })

@@ -176,7 +176,7 @@ export function useServers(bridge: LauncherBridge, pollerEnv: () => PollerEnv = 
   return { servers: value, refreshServers: refresh }
 }
 
-/** Experimental friends servers: the state from main, kept current by its pushes. */
+/** Friends servers: the state from main, kept current by its pushes. */
 export function useFriends(bridge: LauncherBridge) {
   const { value, setValue } = useBridgeValue<FriendsState>(bridge.friends.state, bridge.on.friendsState)
   return { friends: value, setFriends: setValue }

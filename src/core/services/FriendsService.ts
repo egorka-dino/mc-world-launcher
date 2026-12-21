@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { LauncherError, isLauncherError, publicError, toPublicError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
-import { COORDINATOR_URL, EMPTY_FRIENDS_STATE, describePath, hostedConfigSchema } from '@shared/friends'
+import { COORDINATOR_URL, describePath, hostedConfigSchema } from '@shared/friends'
 import type { FriendConnection, FriendServer, FriendsState, HostedConfig, HostedPeer, HostedServerState, PathInfo } from '@shared/friends'
 import type { Unsubscribe } from '@shared/ipc'
 import { normalizeInviteCode } from '@shared/p2pProtocol'
@@ -62,7 +62,6 @@ interface SavedHosted {
 }
 type SavedFriend = Pick<FriendServer, 'code' | 'name' | 'version' | 'type' | 'hostNickname'>
 
-const ENABLED = 'friends.enabled'
 const HOSTED = 'friends.hosted'
 const FRIENDS = 'friends.list'
 
@@ -82,7 +81,7 @@ function fromCoordinator(e: unknown): LauncherError {
 }
 
 /**
- * Experimental friends servers: the player's own hosted server (with its room on the coordinator) and the friends' servers
+ * Friends servers: the player's own hosted server (with its room on the coordinator) and the friends' servers
  * added by invite code, with their online status and the direct connection used to play on them.
  */
 export class FriendsService {
@@ -113,16 +112,6 @@ export class FriendsService {
 
   // --- state ------------------------------------------------------------------------------------------------------
 
-  enabled(): boolean {
-    return this.d.store.get<boolean>(ENABLED) === true
-  }
-
-  setEnabled(on: boolean): FriendsState {
-    this.d.store.set(ENABLED, on)
-    this.d.logger.info('friends servers (experimental)', { enabled: on })
-    return this.publish()
-  }
-
   private saved(): SavedHosted | undefined {
     const raw = this.d.store.get<SavedHosted>(HOSTED)
     return raw && hostedConfigSchema.safeParse(raw.config).success ? raw : undefined
@@ -134,7 +123,6 @@ export class FriendsService {
   }
 
   state(): FriendsState {
-    if (!this.enabled()) return EMPTY_FRIENDS_STATE
     const saved = this.saved()
     const snap = this.d.server.state()
     const hosted: HostedServerState | null = saved
@@ -147,7 +135,7 @@ export class FriendsService {
     const friends = this.savedFriends().map((f): FriendServer => ({
       ...f, online: this.online.get(f.code) ?? null, connection: this.connections.get(f.code) ?? { state: 'idle' },
     }))
-    return { enabled: true, hosted, friends }
+    return { hosted, friends }
   }
 
   onChange(cb: (s: FriendsState) => void): Unsubscribe {
@@ -161,14 +149,9 @@ export class FriendsService {
     return s
   }
 
-  private requireEnabled(): void {
-    if (!this.enabled()) throw new LauncherError('INVALID_INPUT', { details: 'friends servers are turned off' })
-  }
-
   // --- own server -------------------------------------------------------------------------------------------------
 
   async createServer(config: HostedConfig): Promise<FriendsState> {
-    this.requireEnabled()
     if (this.saved()) throw new LauncherError('INVALID_INPUT', { details: 'a server already exists' })
     const nickname = this.d.nickname()
     if (!nickname) throw new LauncherError('NICKNAME_REQUIRED')
@@ -183,7 +166,6 @@ export class FriendsService {
   }
 
   async updateServer(config: HostedConfig): Promise<FriendsState> {
-    this.requireEnabled()
     const saved = this.saved()
     if (!saved) throw new LauncherError('INVALID_INPUT')
     if (this.d.server.isActive()) throw new LauncherError('ALREADY_RUNNING')
@@ -214,7 +196,6 @@ export class FriendsService {
   }
 
   async startServer(): Promise<FriendsState> {
-    this.requireEnabled()
     const saved = this.saved()
     if (!saved) throw new LauncherError('INVALID_INPUT')
     this.hostError = undefined
@@ -281,7 +262,6 @@ export class FriendsService {
   // --- friends' servers -------------------------------------------------------------------------------------------
 
   async addFriend(raw: string): Promise<FriendsState> {
-    this.requireEnabled()
     const code = normalizeInviteCode(raw)
     if (!code) throw new LauncherError('INVITE_NOT_FOUND')
     if (this.saved()?.code === code) throw new LauncherError('INVALID_INPUT', { details: 'this is your own server' })
@@ -304,7 +284,6 @@ export class FriendsService {
 
   /** Online status (and name changes) of every friend server; failures leave the last value. */
   async refresh(): Promise<FriendsState> {
-    if (!this.enabled()) return this.state()
     const list = this.savedFriends()
     await Promise.all(list.map(async (f) => {
       try {
@@ -322,7 +301,6 @@ export class FriendsService {
 
   /** Direct connection to a friend's server; resolves with the localhost port the game connects to. */
   async connect(code: string): Promise<number> {
-    this.requireEnabled()
     const friend = this.savedFriends().find((f) => f.code === code)
     if (!friend) throw new LauncherError('INVITE_NOT_FOUND')
     const current = this.connections.get(code)

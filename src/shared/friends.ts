@@ -6,7 +6,7 @@ import { SUPPORTED_VERSIONS } from './versions'
 
 /**
  * Experimental "server for friends": the launcher runs a Minecraft server on this computer and friends' launchers reach it over a
- * direct WebRTC connection introduced by the free coordinator (coordinator/). Hidden unless the experimental flag is on.
+ * direct WebRTC connection introduced by the free coordinator (coordinator/).
  */
 
 /** The deployed coordinator (a separate free Cloudflare Worker, see coordinator/README.md). */
@@ -93,11 +93,9 @@ export interface FriendServer {
 }
 
 export interface FriendsState {
-  enabled: boolean
   hosted: HostedServerState | null
   friends: FriendServer[]
 }
 
-export const EMPTY_FRIENDS_STATE: FriendsState = { enabled: false, hosted: null, friends: [] }
 
 export const isNickname = (s: string): boolean => NICKNAME_RE.test(s)

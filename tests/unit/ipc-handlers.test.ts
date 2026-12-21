@@ -75,7 +75,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     redact: (s) => s.replaceAll('/Users/kid', '~'),
     approveJava: spies.approveJava,
     takeSeedWorldLink: () => null,
-    friends: { state: () => ({ enabled: false, hosted: null, friends: [] }), serverDir: () => null } as unknown as FriendsService,
+    friends: { state: () => ({ hosted: null, friends: [] }), serverDir: () => null } as unknown as FriendsService,
     ...over,
   }
   return { d, handlers: createIpcHandlers(d), spies, setState: (s: GameState) => (state = s) }
@@ -372,7 +372,7 @@ describe('preload bridge', () => {
     await b.wardrobe.list(account, 'skins', null); await b.wardrobe.texture(account, 'capes', item, 3)
     await b.wardrobe.select(account, 'capes', null, item)
     const cfg = { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 } as const
-    await b.friends.state(); await b.friends.setEnabled(true); await b.friends.create(cfg, true); await b.friends.update(cfg)
+    await b.friends.state(); await b.friends.create(cfg, true); await b.friends.update(cfg)
     await b.friends.start(); await b.friends.stop(); await b.friends.remove(); await b.friends.playOwn(); await b.friends.serverLog()
     await b.friends.openServerDir(); await b.friends.add('P9MXR4TA'); await b.friends.forget('P9MXR4TA'); await b.friends.refresh()
     await b.friends.connect('P9MXR4TA'); await b.friends.play('P9MXR4TA'); await b.friends.disconnect('P9MXR4TA')

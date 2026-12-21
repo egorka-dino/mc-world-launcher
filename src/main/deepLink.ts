@@ -9,7 +9,7 @@ const MAX_LENGTH = 2048
 export type DeepLinkAction =
   | { action: 'open' }
   | ({ action: 'seed-world' } & SeedWorldLink)
-  /** `mcworld-launcher://friends` turns the experimental friends servers on; `/join?code=` also adds a friend's server. */
+  /** `mcworld-launcher://friends` opens the friends screen; `/join?code=` also adds a friend's server. */
   | { action: 'friends'; code: string | null }
 
 export function parseDeepLink(raw: string): DeepLinkAction | null {
@@ -43,7 +43,7 @@ export interface DeepLinkDeps {
   reveal(): void
   /** Queue the validated data for display. Only the renderer's explicit action can launch the game. */
   showSeedWorld?(link: SeedWorldLink): void
-  /** Experimental friends servers: turn them on and, with a code, add that friend's server. */
+  /** Friends servers: open the screen and, with a code, add that friend's server. */
   friends?(code: string | null): void
   /** Only the action is logged, never the URL. */
   log(action: DeepLinkAction['action']): void

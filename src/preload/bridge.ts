@@ -86,7 +86,6 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
     },
     friends: {
       state: () => call('friends:state'),
-      setEnabled: (enabled) => call('friends:setEnabled', { enabled }),
       create: (config, acceptEula) => call('friends:create', { config, acceptEula }),
       update: (config) => call('friends:update', { config }),
       start: () => call('friends:start'),

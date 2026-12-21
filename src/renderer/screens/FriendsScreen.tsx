@@ -193,7 +193,7 @@ function FriendRow({ friend, disabled, onPlay, onForget, onDisconnect }: {
   )
 }
 
-/** Experimental: the player's own server for friends and the friends' servers added by code. */
+/** The player's own server for friends and the friends' servers added by code. */
 export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
   bridge: LauncherBridge
   friends: FriendsState | undefined
