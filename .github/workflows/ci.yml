@@ -87,6 +87,36 @@ jobs:
         timeout-minutes: 8
         run: node scripts/test-windows-update.mjs dist/e2e-old dist
 
+  # A downloadable ad-hoc signed universal build for testing a pull request on a Mac, like the Windows artifact. Releases are built by release.yml.
+  mac:
+    if: github.event_name == 'pull_request'
+    # The owner's Mac when it is online and idle, else the cloud: decided by pick-runner (docs/self-hosted-runner.md).
+    needs: pick-runner
+    runs-on: ${{ fromJSON(needs.pick-runner.outputs.runs-on) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm dist:mac
+      - name: Check the app in the dmg
+        run: |
+          set -euo pipefail
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" dist/MC-World-Launcher-mac-universal.dmg
+          trap 'hdiutil detach "$mnt" -force >/dev/null || true' EXIT
+          scripts/verify-mac-app.sh "$mnt/MC World Launcher.app" "$(node -p "require('./package.json').version")"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: mac-universal
+          path: dist/MC-World-Launcher-mac-universal.dmg
+          if-no-files-found: error
+
   # Real Mojang endpoints: allowed to fail on transient network errors, never blocks a merge.
   network:
     # The owner's Mac when it is online and idle, else the cloud: decided by pick-runner (docs/self-hosted-runner.md).

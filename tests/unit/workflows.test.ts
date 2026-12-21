@@ -67,11 +67,11 @@ describe('GitHub workflows', () => {
 
   it('macOS jobs take their runner from pick-runner (Mac if idle, else cloud); Windows and ubuntu jobs keep their runners', () => {
     const runsOn = 'runs-on: ${{ fromJSON(needs.pick-runner.outputs.runs-on) }}'
-    expect(workflows['ci.yml'].split(runsOn)).toHaveLength(3) // check, network
+    expect(workflows['ci.yml'].split(runsOn)).toHaveLength(4) // check, mac, network
     expect(release.split(runsOn)).toHaveLength(2) // build
     for (const text of Object.values(workflows)) {
       expect(text).toContain('node scripts/pick-runner.mjs')
-      expect(text.match(/needs: pick-runner/g)).toHaveLength(text === release ? 1 : 2)
+      expect(text.match(/needs: pick-runner/g)).toHaveLength(text === release ? 1 : 3)
       expect(text.match(/RUNNER_CHECK_TOKEN: \$\{\{ secrets\.RUNNER_CHECK_TOKEN \}\}/g)).toHaveLength(1)
     }
     for (const text of Object.values(workflows)) {
