@@ -1,6 +1,6 @@
 ---
 verified: 2026-12-21
-source: egorka-dino/mc-world-launcher v0.19.0
+source: egorka-dino/mc-world-launcher@v0.19.0
 ---
 
 # Как играть с другом на своём сервере ("Друзья")?
