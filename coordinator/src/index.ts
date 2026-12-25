@@ -7,6 +7,9 @@ import { CODE_ALPHABET, CODE_LENGTH, PING, PONG, PROTOCOL_VERSION, formatInviteC
 import { RoomCore } from './room'
 import type { LiveSocket, Result, RoomEnv, SocketMeta } from './room'
 import { joinPage } from './joinPage'
+import { LINK_ACCOUNT_RE } from '../../src/shared/linkProtocol'
+import { AccountCore } from './account'
+import type { AccountEnv, AccountResult, LinkSocket, LinkSocketMeta } from './account'
 
 // Minimal Cloudflare runtime types (no @cloudflare/workers-types dependency in the launcher repo).
 interface CfWebSocket {
@@ -17,7 +20,7 @@ interface CfWebSocket {
   deserializeAttachment(): unknown
 }
 interface DurableObjectState {
-  storage: RoomEnv['storage'] & { setAlarm(at: number): Promise<void> }
+  storage: RoomEnv['storage'] & Pick<AccountEnv['storage'], 'list'> & { setAlarm(at: number): Promise<void> }
   acceptWebSocket(ws: CfWebSocket, tags?: string[]): void
   getWebSockets(tag?: string): CfWebSocket[]
   setWebSocketAutoResponse(pair: unknown): void
@@ -25,7 +28,13 @@ interface DurableObjectState {
 }
 interface DurableObjectStub { fetch(req: Request): Promise<Response> }
 interface DurableObjectNamespace { idFromName(name: string): unknown; get(id: unknown): DurableObjectStub }
-interface Env { ROOMS: DurableObjectNamespace; SITE_ORIGIN?: string }
+interface Env {
+  ROOMS: DurableObjectNamespace
+  ACCOUNTS: DurableObjectNamespace
+  SITE_ORIGIN?: string
+  /** Shared with the site only (`wrangler secret put LAUNCHER_LINK_SECRET`). Without it nobody can leave actions. */
+  LAUNCHER_LINK_SECRET?: string
+}
 declare const WebSocketPair: { new (): { 0: CfWebSocket; 1: CfWebSocket } }
 declare const WebSocketRequestResponsePair: { new (request: string, response: string): unknown }
 
@@ -34,7 +43,7 @@ const ROOM_TTL_MS = 30 * 24 * 3600 * 1000
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
-const reply = <T>(r: Result<T>): Response => (r.ok ? json(r.value ?? {}) : json({ error: r.error }, r.status))
+const reply = <T>(r: Result<T> | AccountResult<T>): Response => (r.ok ? json(r.value ?? {}) : json({ error: r.error }, r.status))
 
 function randomToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(24))
@@ -51,9 +60,9 @@ async function sha256(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-async function readJson(req: Request): Promise<unknown> {
+async function readJson(req: Request, limit = 16_384): Promise<unknown> {
   const text = await req.text()
-  if (text.length > 16_384) return null
+  if (text.length > limit) return null
   try {
     return JSON.parse(text)
   } catch {
@@ -73,6 +82,8 @@ export default {
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" },
       })
     }
+    if (parts[0] === 'v1' && parts[1] === 'link') return launcherLink(req, env, url, parts)
+    if (parts[0] === 'v1' && parts[1] === 'accounts') return siteLink(req, env, url, parts)
     if (parts[0] !== 'v1' || parts[1] !== 'rooms') return json({ error: 'not_found' }, 404)
     const room = (code: string) => env.ROOMS.get(env.ROOMS.idFromName(code))
     if (parts.length === 2 && req.method === 'POST') {
@@ -90,6 +101,102 @@ export default {
     if (parts.length > 4 || !['info', 'tickets', 'host', 'guest'].includes(action)) return json({ error: 'not_found' }, 404)
     return room(code).fetch(new Request(`https://room/${action}?${url.searchParams.toString()}`, req))
   },
+}
+
+const account = (env: Env, id: string) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName(id))
+
+/** The launcher's side: `POST /v1/link/tickets` with its MC World token, then the socket with the one-time ticket. */
+async function launcherLink(req: Request, env: Env, url: URL, parts: string[]): Promise<Response> {
+  if (parts.length === 3 && parts[2] === 'tickets' && req.method === 'POST') {
+    const token = bearer(req)
+    if (!token || token.length > 8192) return json({ error: 'unauthorized' }, 401)
+    // The site says whose token it is; the launcher cannot name an account itself.
+    const res = await fetch(`${env.SITE_ORIGIN ?? SITE}/api/launcher/link`, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } }).catch(() => null)
+    if (res?.status === 401 || res?.status === 403) return json({ error: 'account_invalid' }, 401)
+    const id = res?.ok ? ((await res.json().catch(() => null)) as { account?: unknown } | null)?.account : null
+    if (typeof id !== 'string' || !LINK_ACCOUNT_RE.test(id)) return json({ error: 'unavailable' }, 503)
+    const made = await account(env, id).fetch(new Request('https://account/ticket', { method: 'POST', body: JSON.stringify(await readJson(req)) }))
+    if (!made.ok) return made
+    return json({ ticket: `${id}.${((await made.json()) as { ticket: string }).ticket}` })
+  }
+  if (parts.length === 3 && parts[2] === 'socket' && req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+    const [id = '', ticket = ''] = (url.searchParams.get('ticket') ?? '').split('.')
+    if (!LINK_ACCOUNT_RE.test(id)) return json({ error: 'unauthorized' }, 401)
+    return account(env, id).fetch(new Request(`https://account/socket?account=${id}&ticket=${encodeURIComponent(ticket)}`, req))
+  }
+  return json({ error: 'not_found' }, 404)
+}
+
+/** The site's side. Only the site knows the secret, and it takes the account from the signed-in session. */
+async function siteLink(req: Request, env: Env, url: URL, parts: string[]): Promise<Response> {
+  if (!env.LAUNCHER_LINK_SECRET || !(await sameSecret(bearer(req), env.LAUNCHER_LINK_SECRET))) return json({ error: 'unauthorized' }, 401)
+  const [, , id = '', what, action] = parts
+  if (!LINK_ACCOUNT_RE.test(id)) return json({ error: 'not_found' }, 404)
+  if (parts.length === 4 && what === 'servers' && req.method === 'GET') return account(env, id).fetch(new Request('https://account/servers'))
+  if (parts.length === 4 && what === 'actions' && req.method === 'POST') return account(env, id).fetch(new Request('https://account/act', { method: 'POST', body: JSON.stringify(await readJson(req, 70_000)) }))
+  if (parts.length === 5 && what === 'actions' && req.method === 'GET') return account(env, id).fetch(new Request(`https://account/state?id=${encodeURIComponent(action ?? '')}&wait=${Number(url.searchParams.get('wait')) || 0}`))
+  return json({ error: 'not_found' }, 404)
+}
+
+/** Compares digests, so the time says nothing about the secret. */
+async function sameSecret(given: string | null, secret: string): Promise<boolean> {
+  return given !== null && (await sha256(given)) === (await sha256(secret))
+}
+
+/** One MC World account: its launchers, their servers and the actions of the site. */
+export class Account {
+  private readonly core: AccountCore
+
+  constructor(private readonly state: DurableObjectState) {
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG))
+    this.core = new AccountCore({
+      storage: state.storage,
+      now: () => Date.now(),
+      randomToken,
+      sha256,
+      sockets: () => state.getWebSockets().filter((ws) => ws.readyState === 1).map((ws): LinkSocket => ({
+        ws, meta: ws.deserializeAttachment() as LinkSocketMeta, lastPing: state.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? null,
+      })),
+    })
+  }
+
+  async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url)
+    if (url.pathname === '/ticket') {
+      await this.state.storage.setAlarm(Date.now() + ROOM_TTL_MS)
+      return reply(await this.core.ticket(((await readJson(req)) as { device?: unknown } | null)?.device))
+    }
+    if (url.pathname === '/servers') return json(await this.core.servers())
+    if (url.pathname === '/act') {
+      return reply(await this.core.act(await readJson(req, 70_000)))
+    }
+    if (url.pathname === '/state') return reply(await this.core.wait(url.searchParams.get('id') ?? '', Math.min(25_000, Math.max(0, Number(url.searchParams.get('wait'))))))
+    if (url.pathname === '/socket') {
+      const r = await this.core.redeem(url.searchParams.get('ticket'))
+      if (!r.ok) return reply(r)
+      const meta: LinkSocketMeta = { role: 'launcher', device: r.value.device, account: url.searchParams.get('account') ?? '', openedAt: Date.now() }
+      const pair = new WebSocketPair()
+      this.state.acceptWebSocket(pair[1], [meta.role])
+      pair[1].serializeAttachment(meta)
+      await this.core.opened(pair[1], meta)
+      return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
+    }
+    return json({ error: 'not_found' }, 404)
+  }
+
+  async webSocketMessage(ws: CfWebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== 'string') return ws.close(1003, 'text only')
+    await this.core.message(ws, ws.deserializeAttachment() as LinkSocketMeta, message)
+  }
+
+  async webSocketClose(ws: CfWebSocket): Promise<void> {
+    await this.core.closed(ws.deserializeAttachment() as LinkSocketMeta)
+  }
+
+  async alarm(): Promise<void> {
+    if (await this.core.cleanup()) await this.state.storage.setAlarm(Date.now() + ROOM_TTL_MS)
+    else await this.state.storage.deleteAll()
+  }
 }
 
 /** One room. Storage: the room's metadata, nickname claims and unexpired tickets. */
