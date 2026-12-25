@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { freePort, spawnServer } from '../../src/adapters/hosting/serverProcess'
 import { HostedServerController, parseProperties } from '../../src/core/services/HostedServer'
 import type { HostedConfig } from '../../src/shared/friends'
@@ -75,6 +75,33 @@ describe('hosted server controller', () => {
     await c.stop()
     expect(Date.now() - started).toBeGreaterThanOrEqual(1400)
     expect(c.state().status).toBe('stopped')
+  })
+
+  it('a stop at the very last moment before the process leaves no Java behind', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mcwl-srv-')), spawn = vi.fn()
+    let port: (n: number) => void = () => undefined, asked: () => void = () => undefined
+    const waiting = new Promise<void>((r) => { asked = r })
+    const { c } = controller({ spawn, freePort: () => { asked(); return new Promise((r) => { port = r }) } })
+    const started = expect(c.start(dir, config)).rejects.toMatchObject({ code: 'CANCELLED' })
+    await waiting
+    const stopped = c.stop()
+    port(25599)
+    await Promise.all([stopped, started])
+    expect(spawn).not.toHaveBeenCalled()
+    expect(c.state()).toMatchObject({ status: 'stopped', port: null })
+  })
+
+  it.each(['ok', 'hang'])('a stop while the server is starting ends it for good and is no crash (%s)', async (mode) => {
+    const dir = await mkdtemp(join(tmpdir(), 'mcwl-srv-'))
+    await writeFile(join(dir, 'fake-mode'), mode)
+    const { c } = controller(), seen: string[] = []
+    await c.create(dir, 'x', config)
+    c.onChange((s) => { seen.push(s.status); if (s.status === 'starting') setTimeout(() => void c.stop(), 0) })
+    await expect(c.start(dir, config)).rejects.toMatchObject({ code: 'CANCELLED' })
+    expect(c.state().status).toBe('stopped')
+    expect(seen).not.toContain('error')
+    expect(seen).not.toContain('running')
+    expect(c.isActive()).toBe(false)
   })
 
   it('a failed download leaves an error state and nothing running', async () => {

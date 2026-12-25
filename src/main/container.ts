@@ -317,6 +317,7 @@ export function createContainer(input: ContainerInput): Container {
     onlyCandidates: input.onlyCandidates,
     serversDir: join(paths.userData, 'servers'),
     nickname: () => session.get().nickname,
+    account: () => accounts?.signedIn?.key ?? null,
     withAccountToken: (use) => {
       const id = accounts?.selected
       return accounts && id ? accounts.forSelected(id, use) : null
@@ -353,7 +354,7 @@ export function createContainer(input: ContainerInput): Container {
   })
   const link = new LauncherLink({
     store: input.store,
-    account: () => accounts?.selected ?? null,
+    account: () => accounts?.signedIn?.id ?? null,
     ticket: async (device): Promise<LinkTicket> => {
       const id = accounts?.selected
       if (!accounts || !id) return { problem: 'none' }
@@ -364,11 +365,12 @@ export function createContainer(input: ContainerInput): Container {
       }
     },
     socket: (ticket) => new WebSocket(`${coordinatorUrl.replace(/^http/, 'ws')}/v1/link/socket?ticket=${encodeURIComponent(ticket)}`) as unknown as LinkSocketLike,
-    servers: (owner) => friends.linkServers(owner),
+    servers: () => friends.linkServers(),
     perform: (serverId, action) => actions.perform(serverId, action),
     onState: (state) => friends.setLink(state),
     logger,
   })
+  session.onChange(friends.accountChanged)
   session.onChange(link.sync)
   friends.onChange(link.publish)
 

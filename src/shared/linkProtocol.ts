@@ -79,8 +79,8 @@ export interface NewLinkAction { id: string; serverId: string; ttlMs: number; ac
 
 export const LINK_TICKET_TTL_MS = 60_000
 /** The launcher proves its sign-in again this often: a revoked sign-in loses the link soon. */
-export const LINK_RENEW_MS = 50 * 60_000
-export const LINK_MAX_AGE_MS = 65 * 60_000
+export const LINK_RENEW_MS = 15 * 60_000
+export const LINK_MAX_AGE_MS = 25 * 60_000
 export const LINK_PING_MS = 30_000
 export const LINK_STALE_MS = 75_000
 export const LINK_MIN_TTL_MS = 5_000

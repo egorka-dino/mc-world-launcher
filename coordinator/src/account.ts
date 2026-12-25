@@ -80,7 +80,6 @@ export class AccountCore {
   /** A one-time pass for the launcher's socket. The caller has already asked the site who the launcher is. */
   async ticket(device: unknown): Promise<AccountResult<{ ticket: string }>> {
     if (!isId(device)) return fail(400, 'bad_request')
-    for (const [key, t] of await this.env.storage.list<StoredTicket>({ prefix: 'ticket:' })) if (t.expiresAt < this.env.now()) await this.env.storage.delete(key)
     const ticket = this.env.randomToken()
     await this.env.storage.put(ticketKey(await this.env.sha256(ticket)), { device, expiresAt: this.env.now() + LINK_TICKET_TTL_MS } satisfies StoredTicket)
     return ok({ ticket })
@@ -212,15 +211,15 @@ export class AccountCore {
 
   private wake(id: string): void { for (const done of [...(this.waiters.get(id) ?? [])]) done() }
 
-  /** Forgets finished actions and launchers nobody opens any more. Returns whether anything is left. */
-  async cleanup(): Promise<boolean> {
+  /** Forgets old passes, finished actions and launchers nobody opens any more. Returns when there will be something to forget again; null — nothing is left. */
+  async cleanup(): Promise<number | null> {
     const now = this.env.now()
-    let left = false
-    for (const [key, a] of await this.actions()) if (now > Math.max(a.expiresAt, a.startedAt ? a.startedAt + LINK_RUN_MS : 0) + LINK_KEEP_MS) await this.env.storage.delete(key); else left = true
-    for (const [key, d] of await this.devices()) {
-      if (now - d.seenAt > DEVICE_TTL_MS && !this.live(key.slice('device:'.length))) await this.env.storage.delete(key); else left = true
-    }
-    return left
+    let next = Infinity
+    const keep = async (key: string, until: number) => { if (now > until) await this.env.storage.delete(key); else next = Math.min(next, until + 1) }
+    for (const [key, t] of await this.env.storage.list<StoredTicket>({ prefix: 'ticket:' })) await keep(key, t.expiresAt)
+    for (const [key, a] of await this.actions()) await keep(key, Math.max(a.expiresAt, a.startedAt ? a.startedAt + LINK_RUN_MS : 0) + LINK_KEEP_MS)
+    for (const [key, d] of await this.devices()) await keep(key, (this.live(key.slice('device:'.length)) ? now : d.seenAt) + DEVICE_TTL_MS)
+    return next === Infinity ? null : next
   }
 }
 

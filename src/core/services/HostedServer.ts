@@ -109,6 +109,8 @@ export class HostedServerController {
   private readonly lines: string[] = []
   private abort: AbortController | null = null
   private exited: Promise<void> = Promise.resolve()
+  /** The end of the latest start, good or bad. */
+  private settled: Promise<void> = Promise.resolve()
 
   constructor(private readonly d: HostedServerDeps) {
     this.console = new ServerConsole({
@@ -177,6 +179,8 @@ export class HostedServerController {
     if (this.isActive()) throw new LauncherError('ALREADY_RUNNING')
     const abort = new AbortController()
     this.abort = abort
+    let settle!: () => void
+    this.settled = new Promise((r) => (settle = r))
     this.lines.length = 0
     this.set({ status: 'preparing', port: null, progress: 0 })
     try {
@@ -184,9 +188,10 @@ export class HostedServerController {
       const jar = await this.d.ensureJar(dir, config, (progress) => {
         if (this.snapshot.status === 'preparing') this.set({ status: 'preparing', port: null, progress })
       }, abort.signal)
-      if (abort.signal.aborted) throw new LauncherError('CANCELLED')
       const port = await this.d.freePort()
       await this.writeProperties(dir, managedProperties(port))
+      // The last look before the process: after this line `stop` finds it.
+      if (abort.signal.aborted) throw new LauncherError('CANCELLED')
       const mem = this.d.memoryMb()
       const args = [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, '-jar', jar, 'nogui']
       this.d.logger.info('hosted server starting', { version: config.version, type: config.type, port, memoryMb: mem, java: java.version })
@@ -201,6 +206,7 @@ export class HostedServerController {
       throw e
     } finally {
       if (this.abort === abort) this.abort = null
+      settle()
     }
   }
 
@@ -222,7 +228,7 @@ export class HostedServerController {
       proc.onLine((_stream, line) => {
         this.push(line)
         if (ready) this.console.line(line)
-        if (!ready && READY.test(line)) {
+        if (!ready && !signal.aborted && READY.test(line)) {
           ready = true
           clearTimeout(timer)
           this.d.logger.info('hosted server ready', { port })
@@ -247,23 +253,22 @@ export class HostedServerController {
     })
   }
 
-  /** Saves the world (`stop` on stdin) and waits for the process to end; kills it after the timeout. */
+  /** Saves the world (`stop` on stdin) and waits for the process to end; kills it after the timeout. A start in progress is called off. */
   async stop(): Promise<void> {
-    if (this.snapshot.status === 'preparing' || (this.snapshot.status === 'starting' && this.abort)) {
-      this.abort?.abort()
-      await this.exited
-      return
+    const starting = this.abort
+    if (starting) starting.abort()
+    else if (!this.proc) return
+    else {
+      this.set({ ...this.snapshot, status: 'stopping' })
+      this.proc.write('stop\n')
     }
-    const proc = this.proc
-    if (!proc) return
-    this.set({ ...this.snapshot, status: 'stopping' })
-    proc.write('stop\n')
     const timer = setTimeout(() => {
+      if (!this.proc) return
       this.d.logger.warn('hosted server did not stop in time; killing it')
-      proc.kill('SIGKILL')
+      this.proc.kill('SIGKILL')
     }, this.d.stopTimeoutMs ?? 60_000)
     try {
-      await this.exited
+      await (starting ? this.settled : this.exited)
     } finally {
       clearTimeout(timer)
     }

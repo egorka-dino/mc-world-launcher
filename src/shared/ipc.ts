@@ -88,6 +88,7 @@ export const INVOKE_CHANNELS = [
   'friends:start',
   'friends:stop',
   'friends:delete',
+  'friends:site',
   'friends:playOwn',
   'friends:serverLog',
   'friends:openServerDir',
@@ -135,6 +136,7 @@ export const ipcPayloadSchemas = {
   'friends:start': ownServerPayload,
   'friends:stop': ownServerPayload,
   'friends:delete': ownServerPayload,
+  'friends:site': ownServerPayload.extend({ on: z.boolean() }).strict(),
   'friends:playOwn': ownServerPayload,
   'friends:serverLog': ownServerPayload,
   'friends:openServerDir': ownServerPayload,
@@ -263,6 +265,8 @@ export interface LauncherBridge {
     stop(id: string): Promise<IpcResult<FriendsState>>
     /** Removes the server from the launcher and its room from the coordinator; the world folder stays on disk. */
     remove(id: string): Promise<IpcResult<FriendsState>>
+    /** The player lets the signed-in account manage the server from the MC World site, or takes that back. */
+    site(id: string, on: boolean): Promise<IpcResult<FriendsState>>
     playOwn(id: string): Promise<IpcResult<void>>
     serverLog(id: string): Promise<IpcResult<string[]>>
     openServerDir(id: string): Promise<IpcResult<void>>

@@ -29,7 +29,7 @@ async function setup(type: HostedType = 'vanilla', mode = 'ok', commandTimeoutMs
   const friends = new FriendsService({
     store: { get: (k: string) => data.get(k), set: (k: string, v: unknown) => void data.set(k, v) }, server, serversDir, logger,
     net: { send: async () => undefined, onEvent: () => () => undefined }, coordinator: { createRoom: async () => ({ code: 'ABCDEFGH', hostToken: 't' }), info: async () => ({}) },
-    nickname: () => 'Steve', withAccountToken: () => null, onGameStopped: () => () => undefined, record: () => undefined,
+    nickname: () => 'Steve', account: () => null, withAccountToken: () => null, onGameStopped: () => () => undefined, record: () => undefined,
   } as unknown as FriendsDeps)
   let zip: Buffer = Buffer.alloc(0)
   const actions = new OwnServerActions({ friends, server, files: ownServerFiles, download: async () => zip, siteOrigin: 'https://site.test', logger, pauseMs: 10 })

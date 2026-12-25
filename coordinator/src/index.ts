@@ -112,8 +112,10 @@ async function launcherLink(req: Request, env: Env, url: URL, parts: string[]): 
     if (!token || token.length > 8192) return json({ error: 'unauthorized' }, 401)
     // The site says whose token it is; the launcher cannot name an account itself.
     const res = await fetch(`${env.SITE_ORIGIN ?? SITE}/api/launcher/link`, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } }).catch(() => null)
-    if (res?.status === 401 || res?.status === 403) return json({ error: 'account_invalid' }, 401)
-    const id = res?.ok ? ((await res.json().catch(() => null)) as { account?: unknown } | null)?.account : null
+    const said = (await res?.json().catch(() => null)) as { account?: unknown; error?: unknown } | null | undefined
+    // The launcher drops the sign-in after this answer, so it must be the site's own: a guard in front of it also says 401 and 403.
+    if (res?.status === 401 && said?.error === 'invalid_token') return json({ error: 'account_invalid' }, 401)
+    const id = res?.ok ? said?.account : null
     if (typeof id !== 'string' || !LINK_ACCOUNT_RE.test(id)) return json({ error: 'unavailable' }, 503)
     const made = await account(env, id).fetch(new Request('https://account/ticket', { method: 'POST', body: JSON.stringify(await readJson(req)) }))
     if (!made.ok) return made
@@ -163,12 +165,15 @@ export class Account {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url)
     if (url.pathname === '/ticket') {
-      await this.state.storage.setAlarm(Date.now() + ROOM_TTL_MS)
-      return reply(await this.core.ticket(((await readJson(req)) as { device?: unknown } | null)?.device))
+      const made = await this.core.ticket(((await readJson(req)) as { device?: unknown } | null)?.device)
+      await this.tidyLater()
+      return reply(made)
     }
     if (url.pathname === '/servers') return json(await this.core.servers())
     if (url.pathname === '/act') {
-      return reply(await this.core.act(await readJson(req, 70_000)))
+      const taken = await this.core.act(await readJson(req, 70_000))
+      await this.tidyLater()
+      return reply(taken)
     }
     if (url.pathname === '/state') return reply(await this.core.wait(url.searchParams.get('id') ?? '', Math.min(25_000, Math.max(0, Number(url.searchParams.get('wait'))))))
     if (url.pathname === '/socket') {
@@ -194,8 +199,14 @@ export class Account {
   }
 
   async alarm(): Promise<void> {
-    if (await this.core.cleanup()) await this.state.storage.setAlarm(Date.now() + ROOM_TTL_MS)
-    else await this.state.storage.deleteAll()
+    if (!(await this.tidyLater())) await this.state.storage.deleteAll()
+  }
+
+  /** Forgets what is over and comes back when the next thing will be: a command of a child does not lie here for a month. */
+  private async tidyLater(): Promise<boolean> {
+    const next = await this.core.cleanup()
+    if (next !== null) await this.state.storage.setAlarm(Math.max(next, Date.now() + 1000))
+    return next !== null
   }
 }
 

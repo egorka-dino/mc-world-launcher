@@ -206,6 +206,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'friends:start': guarded('friends:start', (p: { id: string }) => notWhileUpdating(() => d.friends.startServer(p.id))),
     'friends:stop': guarded('friends:stop', (p: { id: string }) => d.friends.stopServer(p.id)),
     'friends:delete': guarded('friends:delete', (p: { id: string }) => d.friends.deleteServer(p.id)),
+    'friends:site': guarded('friends:site', (p: { id: string; on: boolean }) => d.friends.setSite(p.id, p.on)),
     'friends:playOwn': guarded('friends:playOwn', (p: { id: string }) => notWhileUpdating(() => d.friends.playOwn(p.id))),
     'friends:serverLog': guarded('friends:serverLog', (p: { id: string }) => d.friends.serverLog(p.id)),
     'friends:openServerDir': guarded('friends:openServerDir', async (p: { id: string }) => {

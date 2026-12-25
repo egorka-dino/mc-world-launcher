@@ -48,12 +48,33 @@ const tokenSchema = z.object({
 
 const grantErrorSchema = z.object({ error: z.string() })
 
+/** A big file over a slow line may take minutes; it is given up only when nothing comes at all, or after a very long time. */
+class Quiet {
+  private readonly stop = new AbortController()
+  private readonly whole: ReturnType<typeof setTimeout>
+  private silence: ReturnType<typeof setTimeout> | undefined
+  readonly signal = this.stop.signal
+  constructor(private readonly quietMs: number, mostMs: number) {
+    this.whole = setTimeout(() => this.stop.abort(), mostMs)
+    this.heard()
+  }
+  readonly heard = (): void => {
+    clearTimeout(this.silence)
+    this.silence = setTimeout(() => this.stop.abort(), this.quietMs)
+  }
+  end(): void {
+    clearTimeout(this.whole)
+    clearTimeout(this.silence)
+  }
+}
+
 export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
   constructor(
     private readonly openExternal: (url: string) => Promise<void>,
     private readonly request: typeof fetch = fetch,
     /** The site. Only a local test build (`--mode e2e`) passes another origin, a mock on 127.0.0.1. */
     private readonly origin: string = MC_WORLD_ORIGIN,
+    private readonly fileWait = { quietMs: 20_000, mostMs: 10 * 60_000 },
   ) {}
 
   async authorize(signal: AbortSignal): Promise<AccountTokens> {
@@ -128,10 +149,23 @@ export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
 
   /** A file the site prepared for an own server of this account; the caller knows its size and hash from the action. */
   async serverFile(token: string, file: { sha256: string; size: number }): Promise<Buffer> {
-    const response = await this.get(`/api/launcher/server-files/${file.sha256}`, token)
-    if (response.status === 401) { await response.body?.cancel(); throw new LauncherError('ACCOUNT_REAUTH_REQUIRED') }
+    const quiet = new Quiet(this.fileWait.quietMs, this.fileWait.mostMs)
+    try {
+      return await this.readServerFile(token, file, quiet)
+    } finally {
+      quiet.end()
+    }
+  }
+
+  private async readServerFile(token: string, file: { sha256: string; size: number }, quiet: Quiet): Promise<Buffer> {
+    const response = await this.fetch(`/api/launcher/server-files/${file.sha256}`, { headers: { Authorization: `Bearer ${token}` } }, quiet.signal)
+    if (response.status === 401) {
+      const said = await response.json().catch(() => null) as { error?: unknown } | null
+      if (said?.error === 'invalid_token') throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
+      throw new LauncherError('ACCOUNT_UNAVAILABLE', { details: 'server file HTTP 401' })
+    }
     if (!response.ok) { await response.body?.cancel(); throw new LauncherError('DOWNLOAD_FAILED', { details: `server file HTTP ${response.status}` }) }
-    const bytes = Buffer.from(await this.limitedBody(response, file.size))
+    const bytes = Buffer.from(await this.limitedBody(response, file.size, quiet.heard))
     if (bytes.length !== file.size || createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new LauncherError('CHECKSUM_MISMATCH', { details: 'server file' })
     return bytes
   }
@@ -198,7 +232,7 @@ export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
     throw new LauncherError('ACCOUNT_UNAVAILABLE', { details })
   }
 
-  private async limitedBody(response: Response, limit: number): Promise<Uint8Array> {
+  private async limitedBody(response: Response, limit: number, onChunk?: () => void): Promise<Uint8Array> {
     const declared = Number(response.headers.get('content-length'))
     if (Number.isFinite(declared) && declared > limit) {
       await response.body?.cancel()
@@ -212,6 +246,7 @@ export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
+        onChunk?.()
         size += value.byteLength
         if (size > limit) {
           await reader.cancel()
@@ -262,10 +297,10 @@ export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
     return this.fetch('/oauth/token', { method: 'POST', body: new URLSearchParams({ client_id: CLIENT_ID, ...fields }) })
   }
 
-  private async fetch(path: string, init: RequestInit): Promise<Response> {
+  private async fetch(path: string, init: RequestInit, signal: AbortSignal = AbortSignal.timeout(8000)): Promise<Response> {
     try {
       return await this.request(new URL(path, this.origin), {
-        ...init, redirect: 'error', signal: AbortSignal.timeout(8000),
+        ...init, redirect: 'error', signal,
       })
     } catch (e) {
       throw new LauncherError('ACCOUNT_UNAVAILABLE', failedBeforeSending(e) ? { details: REQUEST_NOT_SENT } : {})

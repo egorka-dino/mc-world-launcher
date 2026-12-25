@@ -29,15 +29,18 @@ export class HttpCoordinator implements CoordinatorApi {
     return json as T
   }
 
-  /** A pass for the link with the site. 401 is thrown, so the caller can renew the account's token once. */
+  /**
+   * A pass for the link with the site. Only the plain word of the site that the sign-in is over is thrown, so the caller renews the
+   * token once; any other refusal (a guard in front of the site, an error on the way) is a matter of time and costs nobody the sign-in.
+   */
   async linkTicket(token: string, device: string): Promise<LinkTicket> {
     const res = await this.fetchImpl(`${this.origin}/v1/link/tickets`, {
       method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify({ device }), signal: AbortSignal.timeout(15_000),
     })
-    const json = (await res.json().catch(() => null)) as { ticket?: unknown } | null
+    const json = (await res.json().catch(() => null)) as { ticket?: unknown; error?: unknown } | null
     if (res.ok && typeof json?.ticket === 'string' && /^[a-f0-9]{64}\.[\w-]{16,128}$/.test(json.ticket)) return { ticket: json.ticket }
-    if (res.status === 401) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
+    if (res.status === 401 && json?.error === 'account_invalid') throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
     return { problem: res.status === 404 ? 'unsupported' : 'offline' }
   }
 

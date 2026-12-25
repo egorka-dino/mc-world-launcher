@@ -12,6 +12,12 @@ npx wrangler deploy        # deploys mcwl-coordinator to <account>.workers.dev
 The same Worker links the MC World site with the launcher of the servers' owner: one more Durable Object (`Account`) per account
 keeps the list of servers and short-lived typed actions. An account is an opaque hash given by the site.
 
+The link in short:
+- A launcher proves its account with a one-time ticket and a new socket every 15 minutes; a socket older than 25 minutes is closed.
+- `401 account_invalid` is answered only when the site itself said `401 invalid_token`. Every other trouble with the site is a 503, and the launcher keeps its sign-in.
+- Close code 4000 means that another launcher with the same device id took the link. It is not a reason to reconnect at once.
+- Repeating an action with the same id returns the action already left. An alarm deletes finished and expired actions and tickets.
+
 Protocol: `src/shared/p2pProtocol.ts`, `src/shared/linkProtocol.ts`. Account logic: `src/account.ts` (`tests/unit/coordinator-account.test.ts`). Room logic: `src/room.ts` (unit tests in `tests/unit/coordinator-room.test.ts`).
 
 | Request | Who | What |

@@ -34,6 +34,12 @@ export class McWorldAccounts {
 
   get selected(): string | null { return this.saved.selected }
 
+  /** The selected account while its sign-in works, and what stays the same for it after every new sign-in. */
+  get signedIn(): { id: string; key: string } | null {
+    const account = this.saved.accounts.find(({ id }) => id === this.selected)
+    return account && !this.closing.has(account.id) && !this.needsLogin(account) ? { id: account.id, key: account.accountKey ?? account.id } : null
+  }
+
   async restoreAccountKeys(): Promise<void> {
     const records = new Map<string, StoredAccount>()
     const dropped: StoredAccount[] = []

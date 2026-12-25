@@ -138,9 +138,24 @@ describe('the link of an account', () => {
     await m.act()
     await launcher.drop()
     m.tick(60_000 + LINK_KEEP_MS + 1)
-    expect(await m.core.cleanup()).toBe(true)
+    const next = (await m.core.cleanup())!
+    expect(next).toBeGreaterThan(1_000_000 + DEVICE_TTL_MS)
     expect([...m.data.keys()].some((k) => k.startsWith('action:'))).toBe(false)
     m.tick(DEVICE_TTL_MS)
-    expect(await m.core.cleanup()).toBe(false)
+    expect(await m.core.cleanup()).toBeNull()
+  })
+
+  it('says when to come back: a finished command is forgotten in minutes, not in a month', async () => {
+    const m = make(), launcher = await m.connect(), id = randomUUID()
+    await m.core.ticket(DEVICE)
+    expect(await m.core.cleanup()).toBe(1_000_000 + LINK_TICKET_TTL_MS + 1)
+    await m.act({ id, action: { kind: 'command.run', command: 'give Steve minecraft:stick' } })
+    await launcher.say({ t: 'result', id, result: { ok: true, value: {} } })
+    m.tick(LINK_TICKET_TTL_MS + 1)
+    const next = (await m.core.cleanup())!
+    expect(next).toBe(1_000_000 + 60_000 + LINK_KEEP_MS + 1)
+    m.tick(next - 1_000_000 - LINK_TICKET_TTL_MS - 1)
+    await m.core.cleanup()
+    expect([...m.data.keys()].filter((k) => !k.startsWith('device:'))).toEqual([])
   })
 })

@@ -12,13 +12,56 @@ const give = /^give (?:@[paresn](?:\[[^\]]*\])?|[A-Za-z0-9_]{1,16}) minecraft:[a
 const summon = /^summon minecraft:[a-z0-9_]+ (?:[~^]?-?\d*\.?\d*) (?:[~^]?-?\d*\.?\d*) (?:[~^]?-?\d*\.?\d*)(?= |$)/
 const seedCheck = /^execute in minecraft:overworld positioned -?[0-9]+ (?:~|-?[0-9]+) -?[0-9]+ (?:run locate structure|if biome ~ ~ ~) (?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/
 
+/** Where an item or a mob keeps the data of a block, a creature or a click: the generators of the site never fill these. */
+const CARRIERS = /^(?:minecraft:)?(?:entity_data|block_entity_data|bucket_entity_data|blockentitytag|entitytag|click_event|clickevent)$/i
+const NAMED: Record<string, string> = { n: '\n', t: '\t', b: '\b', f: '\f', r: '\r', s: ' ', '\\': '\\', '"': '"', "'": "'" }
+
+/** The strings of a command as Minecraft will read them, with their escapes undone; null when one of them is written in an unknown way. */
+function strings(command: string): { text: string; key: boolean }[] | null {
+  const found: { text: string; key: boolean }[] = []
+  for (let at = 0; at < command.length; at++) {
+    const quote = command[at]
+    if (quote !== '"' && quote !== "'") continue
+    let text = ''
+    for (at++; command[at] !== quote; at++) {
+      if (at >= command.length) return null
+      if (command[at] !== '\\') { text += command[at]; continue }
+      const kind = command[++at] ?? '', length = { x: 2, u: 4, U: 8 }[kind]
+      if (length === undefined) {
+        if (!(kind in NAMED)) return null
+        text += NAMED[kind]
+        continue
+      }
+      const code = command.slice(at + 1, at + 1 + length)
+      if (code.length !== length || !/^[0-9a-f]+$/i.test(code) || parseInt(code, 16) > 0x10ffff) return null
+      text += String.fromCodePoint(parseInt(code, 16))
+      at += length
+    }
+    found.push({ text, key: /^\s*[:=]/.test(command.slice(at + 1, at + 20)) })
+  }
+  return found
+}
+
+/**
+ * Nothing that runs a command later: a command block or its minecart, inside another creature too, or a text to click. A plain
+ * `command_block` in the hand of a player is allowed: without the rights of an operator it can be neither placed nor opened.
+ */
+function carriesCommand(command: string, creature: boolean): boolean {
+  const said = strings(command)
+  if (!said) return true
+  const bare = command.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""')
+  const words = [...(bare.match(/[\w.:-]+/g) ?? []).flatMap((word) => [word, ...word.split(':')]), ...said.filter(({ key }) => key).map(({ text }) => text)]
+  // A name may hold any words, but not a whole text with a command inside it.
+  if (words.some((word) => CARRIERS.test(word)) || said.some(({ text }) => /run_command/i.test(text)) || /run_command/i.test(bare)) return true
+  return creature && (/command_block/i.test(bare) || said.some(({ text }) => /command_block/i.test(text)))
+}
+
 /** One line made by a generator of the site: `give`, `summon`, or a check of a seed that changes nothing. */
 export function isAllowedCommand(command: string): boolean {
   if (/\p{Cc}|[\u2028\u2029]/u.test(command) || new TextEncoder().encode(command).length > MAX_COMMAND_BYTES) return false
   if (seedCheck.test(command)) return true
-  // A mob that carries a command block would run any command later.
-  if (summon.test(command)) return !/command_block/i.test(command)
-  return give.test(command)
+  if (summon.test(command)) return !carriesCommand(command, true)
+  return give.test(command) && !carriesCommand(command, false)
 }
 
 const player = z.string().regex(PLAYER_RE)

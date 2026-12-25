@@ -19,6 +19,8 @@ export const ru = {
   'friends.link.off': 'Войди в MC World, чтобы управлять серверами на сайте',
   'friends.link.connecting': 'Соединяемся с сайтом MC World',
   'friends.link.on': 'Серверами можно управлять на сайте MC World',
+  'friends.site.on': 'Управлять этим сервером на сайте',
+  'friends.site.off': 'Больше не управлять на сайте',
   'friends.create': 'Создать сервер',
   'friends.start': 'Запустить сервер',
   'friends.stop': 'Остановить сервер',

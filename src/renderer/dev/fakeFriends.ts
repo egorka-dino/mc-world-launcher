@@ -22,9 +22,9 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
   let state: FriendsState = { servers: [], friends: scenario === 'empty' ? [] : sampleFriends, link: 'on' }
   const hosted = (patch: Partial<HostedServerState>): HostedServerState => ({
     id: crypto.randomUUID(), name: 'Сервер Steve', config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 },
-    status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], players: [], ...patch,
+    status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], players: [], site: true, ...patch,
   })
-  const mobs = hosted({ name: 'Мобы и друзья', config: { version: '26.3', type: 'paper', gameMode: 'creative', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'W3KD8NQZ' })
+  const mobs = hosted({ name: 'Мобы и друзья', config: { version: '26.3', type: 'paper', gameMode: 'creative', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'W3KD8NQZ', site: false })
   if (scenario === 'host') state = { ...state, servers: [hosted({}), mobs] }
   if (scenario === 'running' || scenario === 'failed') {
     state = {
@@ -84,6 +84,7 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
       return setHosted(id, { status: 'stopped', online: false, peers: [] })
     },
     remove: async (id) => set({ ...state, servers: state.servers.filter((s) => s.id !== id) }),
+    site: async (id, on) => setHosted(id, { site: on }),
     playOwn: async () => ok(undefined),
     serverLog: async () => ok(['[Server thread/INFO]: Starting minecraft server version 26.3', '[Server thread/INFO]: Preparing level "world"', '[Server thread/INFO]: Done (3.412s)! For help, type "help"']),
     openServerDir: async () => ok(undefined),

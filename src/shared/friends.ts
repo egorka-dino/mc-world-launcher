@@ -86,6 +86,8 @@ export interface HostedServerState {
   /** Everybody on the server now, the owner too. */
   players: string[]
   error?: PublicError | undefined
+  /** The signed-in MC World account manages it from the site; null — nobody is signed in. */
+  site: boolean | null
 }
 
 export type FriendConnection =

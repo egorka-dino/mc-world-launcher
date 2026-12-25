@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LauncherLink } from '../../src/core/services/LauncherLink'
 import type { LauncherLinkDeps, LinkSocketLike } from '../../src/core/services/LauncherLink'
+import { LINK_RENEW_MS } from '@shared/linkProtocol'
 import type { FromLauncher, LinkResult } from '@shared/linkProtocol'
 
 const ACCOUNT = 'a'.repeat(64), SERVER = randomUUID()
@@ -12,7 +13,7 @@ class FakeSocket implements LinkSocketLike {
   onclose: LinkSocketLike['onclose'] = null
   onerror: LinkSocketLike['onerror'] = null
   onmessage: LinkSocketLike['onmessage'] = null
-  send(text: string) { if (text !== 'ping') this.sent.push(JSON.parse(text) as FromLauncher) }
+  send(text: string) { if (text === 'ping') this.onmessage?.({ data: 'pong' }); else this.sent.push(JSON.parse(text) as FromLauncher) }
   close() { this.readyState = 3 }
   say(message: object) { this.onmessage?.({ data: JSON.stringify(message) }) }
   results() { return this.sent.filter((m) => m.t === 'result') }
@@ -27,7 +28,7 @@ function make(data = new Map<string, unknown>(), over: Partial<LauncherLinkDeps>
     account: () => account.id,
     ticket: async () => ({ ticket: 't' }),
     socket: () => { const s = new FakeSocket(); sockets.push(s); return s },
-    servers: (owner) => (owner === ACCOUNT ? [{ id: SERVER, name: 'Мир', version: '26.3', type: 'vanilla', status: 'stopped', players: [], maxPlayers: 8 }] : []),
+    servers: () => [{ id: SERVER, name: 'Мир', version: '26.3', type: 'vanilla', status: 'stopped', players: [], maxPlayers: 8 }],
     perform, onState: (s) => states.push(s),
     logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
     ...over,
@@ -100,6 +101,78 @@ describe('the launcher\'s side of the link', () => {
     finish({ ok: true, value: {} }); await settle()
     expect(perform).toHaveBeenCalledTimes(1)
     expect(s.results()).toMatchObject([{ result: { ok: true } }, { result: { error: 'EXPIRED' } }])
+  })
+
+  it('answers over the next link what came before the loss', async () => {
+    let finish: (r: LinkResult) => void = () => undefined
+    const perform = vi.fn(() => new Promise<LinkResult>((r) => { finish = r }))
+    const m = make(undefined, { perform }), s = await m.open(), long = action(), next = action()
+    s.say(long); s.say(next); await settle()
+    s.onclose?.({ code: 1006 })
+    finish({ ok: true, value: {} }); await settle()
+    // The second one came in time and from the right account: it is performed and not called unknown.
+    expect(perform).toHaveBeenCalledTimes(2)
+    finish({ ok: true, value: {} }); await settle()
+    await vi.advanceTimersByTimeAsync(4000)
+    const again = m.sockets.at(-1)!
+    again.onopen?.({}); again.say({ t: 'welcome', now: Date.now(), account: ACCOUNT }); again.say(long); again.say(next); await settle()
+    expect(again.results()).toMatchObject([{ id: long.id, result: { ok: true } }, { id: next.id, result: { ok: true } }])
+    expect(perform).toHaveBeenCalledTimes(2)
+  })
+
+  it('an action that waited while another account was selected is neither performed nor remembered', async () => {
+    let finish: (r: LinkResult) => void = () => undefined
+    const perform = vi.fn(() => new Promise<LinkResult>((r) => { finish = r }))
+    const m = make(undefined, { perform }), s = await m.open(), waiting = action()
+    s.say(action()); s.say(waiting); await settle()
+    m.account.id = 'local-2'; m.link.sync()
+    finish({ ok: true, value: {} }); await settle()
+    expect(perform).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(m.data.get('link.journal'))).not.toContain(waiting.id)
+  })
+
+  it('a copied launcher takes a name of its own instead of fighting for the old one', async () => {
+    const m = make(), s = await m.open(), name = m.data.get('link.device')
+    s.onclose?.({ code: 4000 })
+    expect(m.data.get('link.device')).not.toBe(name)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(m.sockets).toHaveLength(2)
+    // Thrown out again at once: it stops trying for a long while.
+    const second = m.sockets.at(-1)!
+    second.onopen?.({}); second.say({ t: 'welcome', now: Date.now(), account: ACCOUNT }); second.onclose?.({ code: 4000 })
+    await vi.advanceTimersByTimeAsync(14 * 60_000)
+    expect(m.sockets).toHaveLength(2)
+    expect(m.states.at(-1)).toBe('off')
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    expect(m.sockets).toHaveLength(3)
+  })
+
+  it('a link that breaks right after the greeting is tried ever more rarely', async () => {
+    const m = make()
+    m.link.start(); await settle()
+    for (let i = 0; i < 40; i++) {
+      const s = m.sockets.at(-1)!
+      if (s.onclose && s.readyState === 1) { s.onopen?.({}); s.say({ t: 'welcome', now: Date.now(), account: ACCOUNT }); s.onclose({ code: 1006 }) }
+      await vi.advanceTimersByTimeAsync(60_000)
+    }
+    expect(m.sockets.length).toBeLessThan(16)
+  })
+
+  it('proves the sign-in again without a break, and closes when the site says it is over', async () => {
+    let over = false
+    const m = make(undefined, { ticket: async () => (over ? { problem: 'denied' } : { ticket: 't' }) }), s = await m.open()
+    await vi.advanceTimersByTimeAsync(LINK_RENEW_MS)
+    expect(m.sockets).toHaveLength(2)
+    expect(s.readyState).toBe(1)
+    const next = m.sockets.at(-1)!
+    next.onopen?.({}); next.say({ t: 'welcome', now: Date.now(), account: ACCOUNT })
+    expect(s.readyState).toBe(3)
+    expect(m.states).not.toContain('off')
+    expect(m.states.filter((state) => state === 'connecting')).toHaveLength(1)
+    over = true
+    await vi.advanceTimersByTimeAsync(LINK_RENEW_MS)
+    expect(next.readyState).toBe(3)
+    expect(m.states.at(-1)).toBe('off')
   })
 
   it('follows the selected account and reconnects after a loss', async () => {

@@ -115,6 +115,15 @@ function HostedServer({ bridge, hosted, other, perform, onEdit, onLog }: {
           <IconButton label={t('friends.playOwn')} disabled={!running} onClick={() => void perform(() => bridge.friends.playOwn(hosted.id))}>
             <Play size={18} strokeWidth={1.8} aria-hidden />
           </IconButton>
+          {hosted.site !== null && (
+            <IconButton
+              label={t(hosted.site ? 'friends.site.off' : 'friends.site.on')}
+              aria-pressed={hosted.site}
+              onClick={() => void perform(() => bridge.friends.site(hosted.id, !hosted.site))}
+            >
+              <Globe size={18} strokeWidth={1.8} aria-hidden />
+            </IconButton>
+          )}
           <IconButton label={t('friends.edit')} disabled={running || busy} onClick={onEdit}>
             <SlidersHorizontal size={18} strokeWidth={1.8} aria-hidden />
           </IconButton>
@@ -272,7 +281,7 @@ export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
       <section className="workspace-panel" aria-label={t('friends.myServers')}>
         <div className="mb-2 flex items-center gap-2">
           <h2 className="text-lg font-semibold">{t('friends.myServers')}</h2>
-          {servers.length > 0 && <SiteLink state={friends!.link} />}
+          {(friends?.link === 'off' ? servers.length > 0 : servers.some((s) => s.site)) && <SiteLink state={friends!.link} />}
           {servers.length > 0 && (
             <IconButton wrapperClassName="ml-auto" label={t(full ? 'friends.tooMany' : 'friends.create')} disabled={full} onClick={() => setDialog('create')}>
               <Plus size={18} strokeWidth={1.8} aria-hidden />
