@@ -24,19 +24,29 @@ export const MAX_PLAYERS = 20
 /** The versions a hosted server can run: the ones verified for the game itself. */
 export const HOSTED_VERSIONS = SUPPORTED_VERSIONS
 
+/** `paper` — the server with mobs of MC World: Paper and pinned plugins, only for the version they are made for. */
+export const HOSTED_TYPES = [...SERVER_TYPES, 'paper'] as const
+export type HostedType = (typeof HOSTED_TYPES)[number]
+export const PAPER_VERSION = '26.3'
+/** Friends' launchers and the coordinator know only the types a player joins with; Paper is joined like Vanilla. */
+export const roomType = (type: HostedType): ServerType => (type === 'paper' ? 'vanilla' : type)
+export const MAX_HOSTED_SERVERS = 10
+export const serverNameSchema = z.string().trim().min(1).max(40).regex(/^\P{Cc}*$/u)
+
 export const hostedConfigSchema = z
   .object({
     version: z.string().refine((v) => HOSTED_VERSIONS.includes(v), 'unsupported version'),
-    type: z.enum(SERVER_TYPES),
+    type: z.enum(HOSTED_TYPES),
     gameMode: z.enum(GAME_MODES),
     difficulty: z.enum(DIFFICULTIES),
     pvp: z.boolean(),
     maxPlayers: z.int().min(MIN_PLAYERS).max(MAX_PLAYERS),
   })
   .strict()
+  .refine((c) => c.type !== 'paper' || c.version === PAPER_VERSION, 'mobs need another version')
 export type HostedConfig = z.infer<typeof hostedConfigSchema>
 
-export const createServerSchema = z.object({ config: hostedConfigSchema, acceptEula: z.literal(true) }).strict()
+export const createServerSchema = z.object({ name: serverNameSchema, config: hostedConfigSchema, acceptEula: z.literal(true) }).strict()
 export const inviteCodeSchema = z.string().max(300).transform((v, ctx) => {
   const code = normalizeInviteCode(v)
   if (!code) ctx.addIssue({ code: 'custom', message: 'invalid invite code' })
@@ -62,6 +72,7 @@ export interface HostedPeer {
 }
 
 export interface HostedServerState {
+  id: string
   name: string
   config: HostedConfig
   status: HostedStatus
@@ -72,6 +83,8 @@ export interface HostedServerState {
   /** The coordinator connection of the running server: friends see the server online only while this is true. */
   online: boolean
   peers: HostedPeer[]
+  /** Everybody on the server now, the owner too. */
+  players: string[]
   error?: PublicError | undefined
 }
 
@@ -93,8 +106,10 @@ export interface FriendServer {
 }
 
 export interface FriendsState {
-  hosted: HostedServerState | null
+  servers: HostedServerState[]
   friends: FriendServer[]
+  /** The MC World site can manage the servers: `off` — no account is selected or its sign-in has ended. */
+  link: 'off' | 'connecting' | 'on'
 }
 
 

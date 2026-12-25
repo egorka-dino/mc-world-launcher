@@ -33,7 +33,7 @@ function fakePeer(): PeerLike {
 const servers: Server[] = []
 afterEach(() => { for (const s of servers.splice(0)) s.close() })
 
-async function setup() {
+async function setup(mobPack = false) {
   const accepted: Socket[] = []
   const received: Buffer[] = []
   const srv = createServer((s) => { accepted.push(s); s.on('data', (d: Buffer) => received.push(d)) })
@@ -43,7 +43,7 @@ async function setup() {
   const ws = new FakeWs()
   const peers: PeerLike[] = []
   const agent = new HostAgent({
-    coordinatorUrl: 'https://coordinator.test', code: 'ABCDEFGH', hostToken: 't', serverPort: port,
+    coordinatorUrl: 'https://coordinator.test', code: 'ABCDEFGH', hostToken: 't', serverPort: port, mobPack,
     peer: () => { const p = fakePeer(); peers.push(p); return p },
     socket: () => ws,
     connect: (p) => createConnection({ host: '127.0.0.1', port: p }),
@@ -98,6 +98,42 @@ describe('host gate', () => {
     await wait(150)
     expect(accepted).toHaveLength(0)
     expect(guest.readyState).toBe('closed')
+    agent.stop()
+  })
+
+  const PACK = `/mcw/${'a'.repeat(40)}.zip`
+  const http = (text: string) => new TextEncoder().encode(text)
+
+  it('lets the game take the pack with mobs, as a request written here, and nothing after it', async () => {
+    const { agent, accepted, received, open } = await setup(true)
+    const { guest } = open(http('GE'))
+    guest.send(http(`T ${PACK} HTTP/1.1\r\nHost: evil\r\nX-Any: thing\r\n`))
+    await wait(50)
+    expect(accepted).toHaveLength(0)
+    guest.send(http('\r\nGET /secret HTTP/1.1\r\n\r\n'))
+    await wait(100)
+    guest.send(http('op Steve'))
+    await wait(50)
+    expect(Buffer.concat(received).toString()).toBe(`GET ${PACK} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`)
+    agent.stop()
+  })
+
+  it.each([
+    ['another path', 'GET /mcw/../ops.json HTTP/1.1\r\n\r\n'], ['another method', `POST ${PACK} HTTP/1.1\r\n\r\n`], ['a query', `GET ${PACK}?a=1 HTTP/1.1\r\n\r\n`],
+    ['a long request', `GET ${PACK} HTTP/1.1\r\nX: ${'a'.repeat(5000)}`],
+  ])('refuses %s', async (_name, request) => {
+    const { agent, accepted, open } = await setup(true)
+    open(http(request))
+    await wait(100)
+    expect(accepted).toHaveLength(0)
+    agent.stop()
+  })
+
+  it('a server without mobs gets no HTTP at all', async () => {
+    const { agent, accepted, open } = await setup()
+    open(http(`GET ${PACK} HTTP/1.1\r\n\r\n`))
+    await wait(100)
+    expect(accepted).toHaveLength(0)
     agent.stop()
   })
 

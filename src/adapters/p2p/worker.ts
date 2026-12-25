@@ -27,7 +27,7 @@ export function createNetWorker(
     if (cmd.t === 'host-start') {
       host?.stop()
       host = new HostAgent({
-        coordinatorUrl: cmd.coordinatorUrl, code: cmd.code, hostToken: cmd.hostToken, serverPort: cmd.serverPort,
+        coordinatorUrl: cmd.coordinatorUrl, code: cmd.code, hostToken: cmd.hostToken, serverPort: cmd.serverPort, mobPack: cmd.mobPack,
         peer: rtc.peer, socket: rtc.socket, log, onlyCandidates: cmd.onlyCandidates, diag,
         connect: (port) => createConnection({ host: '127.0.0.1', port }),
         onState: (s) => emit({ t: 'host-state', online: s.online, peers: s.peers }),
