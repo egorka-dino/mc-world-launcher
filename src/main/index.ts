@@ -74,6 +74,7 @@ function buildContainer(store: ReturnType<typeof createElectronStore>): Containe
     serversUrl: resolveServersUrl(process.env),
     siteOrigin: resolveSiteOrigin(process.env),
     net: netWindow,
+    isUpdating: () => updateService?.isApplying() ?? false,
     coordinatorUrl: e2e.coordinatorUrl,
     onlyCandidates: e2e.onlyCandidates,
     accountPlatform: {
@@ -327,6 +328,7 @@ if (!app.requestSingleInstanceLock()) {
     if (!serverStopping && friends) {
       serverStopping = true
       event.preventDefault()
+      container?.link.stop()
       void friends.shutdown().finally(() => {
         netWindow.close()
         app.quit()
@@ -407,6 +409,8 @@ if (!app.requestSingleInstanceLock()) {
     deepLinks.onReady()
     void updateService.start()
     void c.servers.refresh()
+    // Whether or not a server runs: the site shows this computer's servers while the launcher is open.
+    c.link.start()
     if (!adopted) void c.controller.refresh().catch(() => undefined)
   })
 }

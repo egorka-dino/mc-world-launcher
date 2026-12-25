@@ -106,6 +106,8 @@ export type PushChannel = (typeof PUSH_CHANNELS)[number]
 
 export const MAX_LOG_LINES = 2000
 
+/** A server this launcher created: the id is only looked up in its own list. */
+const ownServerPayload = z.object({ id: z.string().regex(/^[A-Za-z0-9-]{1,64}$/) }).strict()
 const friendCodePayload = z.object({ code: z.string().regex(/^[2-9A-HJKMNP-Z]{8}$/) }).strict()
 
 /** Payload schemas, strict (unknown keys rejected). Channels not listed here take no payload. */
@@ -129,7 +131,13 @@ export const ipcPayloadSchemas = {
   'wardrobe:select': wardrobeSelectPayloadSchema,
   'java:validate': z.object({ path: absolutePathSchema }).strict(),
   'friends:create': createServerSchema,
-  'friends:update': z.object({ config: hostedConfigSchema }).strict(),
+  'friends:update': ownServerPayload.extend({ config: hostedConfigSchema }).strict(),
+  'friends:start': ownServerPayload,
+  'friends:stop': ownServerPayload,
+  'friends:delete': ownServerPayload,
+  'friends:playOwn': ownServerPayload,
+  'friends:serverLog': ownServerPayload,
+  'friends:openServerDir': ownServerPayload,
   'friends:add': z.object({ code: z.string().min(1).max(300) }).strict(),
   'friends:forget': friendCodePayload,
   'friends:connect': friendCodePayload,
@@ -248,15 +256,16 @@ export interface LauncherBridge {
   friends: {
     state(): Promise<IpcResult<FriendsState>>
     /** `acceptEula`: the player ticked the Minecraft EULA box in the create dialog. */
-    create(config: HostedConfig, acceptEula: true): Promise<IpcResult<FriendsState>>
-    update(config: HostedConfig): Promise<IpcResult<FriendsState>>
-    start(): Promise<IpcResult<FriendsState>>
-    stop(): Promise<IpcResult<FriendsState>>
+    create(name: string, config: HostedConfig, acceptEula: true): Promise<IpcResult<FriendsState>>
+    update(id: string, config: HostedConfig): Promise<IpcResult<FriendsState>>
+    /** One server runs at a time. */
+    start(id: string): Promise<IpcResult<FriendsState>>
+    stop(id: string): Promise<IpcResult<FriendsState>>
     /** Removes the server from the launcher and its room from the coordinator; the world folder stays on disk. */
-    remove(): Promise<IpcResult<FriendsState>>
-    playOwn(): Promise<IpcResult<void>>
-    serverLog(): Promise<IpcResult<string[]>>
-    openServerDir(): Promise<IpcResult<void>>
+    remove(id: string): Promise<IpcResult<FriendsState>>
+    playOwn(id: string): Promise<IpcResult<void>>
+    serverLog(id: string): Promise<IpcResult<string[]>>
+    openServerDir(id: string): Promise<IpcResult<void>>
     /** A code or share link from a friend. */
     add(code: string): Promise<IpcResult<FriendsState>>
     forget(code: string): Promise<IpcResult<FriendsState>>

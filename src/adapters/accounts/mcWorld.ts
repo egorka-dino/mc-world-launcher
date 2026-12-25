@@ -126,6 +126,16 @@ export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
     return { players: [...new Set(result.players)] }
   }
 
+  /** A file the site prepared for an own server of this account; the caller knows its size and hash from the action. */
+  async serverFile(token: string, file: { sha256: string; size: number }): Promise<Buffer> {
+    const response = await this.get(`/api/launcher/server-files/${file.sha256}`, token)
+    if (response.status === 401) { await response.body?.cancel(); throw new LauncherError('ACCOUNT_REAUTH_REQUIRED') }
+    if (!response.ok) { await response.body?.cancel(); throw new LauncherError('DOWNLOAD_FAILED', { details: `server file HTTP ${response.status}` }) }
+    const bytes = Buffer.from(await this.limitedBody(response, file.size))
+    if (bytes.length !== file.size || createHash('sha256').update(bytes).digest('hex') !== file.sha256) throw new LauncherError('CHECKSUM_MISMATCH', { details: 'server file' })
+    return bytes
+  }
+
   async wardrobeList<K extends WardrobeKind>(token: string, kind: K, cursor: string | null): Promise<Omit<WardrobePage<K>, 'accountId'>> {
     const query = new URLSearchParams({ limit: String(WARDROBE_PAGE_SIZE) })
     if (cursor !== null) query.set('cursor', cursor)

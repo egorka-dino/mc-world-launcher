@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { LauncherError, toPublicError } from '@shared/errors'
 import type { PublicError } from '@shared/errors'
 import type { HostedConfig, HostedStatus } from '@shared/friends'
+import { ServerConsole } from './ServerConsole'
 import type { ResolvedJava } from '@shared/java'
 import type { Logger } from '../ports'
 
@@ -27,6 +28,8 @@ export interface HostedServerDeps {
   logger: Logger
   /** How long `stop` waits for the world to save before killing the process. */
   stopTimeoutMs?: number
+  /** How long an answer of the server to one command may take. */
+  commandTimeoutMs?: number
   /** How long the first start may take (world generation) before giving up. */
   startTimeoutMs?: number
 }
@@ -36,6 +39,8 @@ export interface HostedServerSnapshot {
   port: number | null
   progress?: number | undefined
   error?: PublicError | undefined
+  /** Who plays now, by the server's own log. */
+  players: string[]
 }
 
 const READY = /\]: Done \([\d.,]+s\)!|^Done \([\d.,]+s\)!/
@@ -81,6 +86,13 @@ export function parseProperties(text: string): Map<string, string> {
   return out
 }
 
+/** The folder of the world, only when its name is a plain folder name. */
+export function levelName(props: Map<string, string>): string {
+  const name = props.get('level-name') ?? 'world'
+  if (!/^[\p{L}\p{N}_-][\p{L}\p{N} ._-]{0,63}$/u.test(name) || name.endsWith('.')) throw new LauncherError('INVALID_INPUT', { details: 'the world folder name in server.properties is not a plain name' })
+  return name
+}
+
 const serializeProperties = (props: Map<string, string>): string =>
   `#Minecraft server properties (managed by MC World Launcher)\n${[...props].map(([k, v]) => `${k}=${v.replace(/[\r\n]/g, ' ')}`).join('\n')}\n`
 
@@ -90,13 +102,25 @@ const serializeProperties = (props: Map<string, string>): string =>
  */
 export class HostedServerController {
   private proc: ServerProcess | null = null
-  private snapshot: HostedServerSnapshot = { status: 'stopped', port: null }
+  private snapshot: HostedServerSnapshot = { status: 'stopped', port: null, players: [] }
+  /** Commands to the running server and their answers. */
+  readonly console: ServerConsole
   private readonly listeners = new Set<(s: HostedServerSnapshot) => void>()
   private readonly lines: string[] = []
   private abort: AbortController | null = null
   private exited: Promise<void> = Promise.resolve()
 
-  constructor(private readonly d: HostedServerDeps) {}
+  constructor(private readonly d: HostedServerDeps) {
+    this.console = new ServerConsole({
+      write: (line) => {
+        if (this.snapshot.status !== 'running' || !this.proc) return false
+        this.proc.write(`${line}\n`)
+        return true
+      },
+      onPlayers: (players) => this.set({ ...this.snapshot, players }),
+      timeoutMs: d.commandTimeoutMs,
+    })
+  }
 
   state(): HostedServerSnapshot {
     return this.snapshot
@@ -115,7 +139,8 @@ export class HostedServerController {
     return this.snapshot.status === 'preparing' || this.snapshot.status === 'starting' || this.snapshot.status === 'running' || this.snapshot.status === 'stopping'
   }
 
-  private set(next: HostedServerSnapshot): void {
+  private set(patch: Omit<HostedServerSnapshot, 'players'> & { players?: string[] }): void {
+    const next = { ...patch, players: patch.status === 'running' ? patch.players ?? [] : [] }
     this.snapshot = next
     for (const cb of [...this.listeners]) cb(next)
   }
@@ -136,9 +161,13 @@ export class HostedServerController {
     await this.writeProperties(dir, configProperties(name, config))
   }
 
-  private async writeProperties(dir: string, patch: Record<string, string>): Promise<void> {
+  async properties(dir: string): Promise<Map<string, string>> {
+    return parseProperties(await readFile(join(dir, 'server.properties'), 'utf8').catch(() => ''))
+  }
+
+  async writeProperties(dir: string, patch: Record<string, string>): Promise<void> {
     const file = join(dir, 'server.properties')
-    const props = parseProperties(await readFile(file, 'utf8').catch(() => ''))
+    const props = await this.properties(dir)
     for (const [k, v] of Object.entries(patch)) props.set(k, v)
     await writeFile(file, serializeProperties(props))
   }
@@ -161,6 +190,7 @@ export class HostedServerController {
       const mem = this.d.memoryMb()
       const args = [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, '-jar', jar, 'nogui']
       this.d.logger.info('hosted server starting', { version: config.version, type: config.type, port, memoryMb: mem, java: java.version })
+      this.console.closed()
       this.set({ status: 'starting', port })
       return await this.run(java.path, args, dir, port, abort.signal)
     } catch (e) {
@@ -191,6 +221,7 @@ export class HostedServerController {
       })
       proc.onLine((_stream, line) => {
         this.push(line)
+        if (ready) this.console.line(line)
         if (!ready && READY.test(line)) {
           ready = true
           clearTimeout(timer)
@@ -202,6 +233,7 @@ export class HostedServerController {
       proc.onExit((code, sig) => {
         clearTimeout(timer)
         if (this.proc === proc) this.proc = null
+        this.console.closed()
         resolveExit()
         this.d.logger.info('hosted server exited', { code, signal: sig })
         if (!ready) {
