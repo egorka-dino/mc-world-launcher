@@ -1,16 +1,41 @@
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { parse } from 'yaml'
 import type { OwnServerFiles } from '@core/services/OwnServerActions'
 import { LauncherError } from '@shared/errors'
+import { MARK, MODEL, checkMobFiles } from './mobFiles'
 import { hashFile } from './serverJars'
 import { readStoredZip } from './storedZip'
 import type { ZipEntry } from './storedZip'
 
 const PACKS = ['plugins', 'BetterMob', 'packs'], MODELS = ['plugins', 'BetterModel', 'models']
-/** The site leaves it in the folder of every mob it made. */
-const MARK = 'mc-world.json', MODEL = 'model.bbmodel'
 const bad = (why: string): LauncherError => new LauncherError('CHECKSUM_MISMATCH', { details: `the file from MC World is not accepted: ${why}` })
+
+/** Windows does not let a file go while a program has it open: the server keeps its data packs open until it reads them again. */
+const isHeld = (e: unknown): boolean => ['EPERM', 'EACCES', 'EBUSY'].includes((e as { code?: string }).code ?? '')
+
+/** Tries again while the file is held, up to `ms`. */
+async function patiently(ms: number, work: () => Promise<void>): Promise<void> {
+  for (const until = Date.now() + ms; ;) {
+    try {
+      return await work()
+    } catch (e) {
+      if (!isHeld(e) || Date.now() >= until) throw e
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+}
+
+/** Java shares writing but not deleting, so a held file gets its new content in the same place. */
+async function rewrite(place: string, content: Buffer): Promise<void> {
+  const file = await open(place, 'r+')
+  try {
+    await file.write(content, 0, content.length, 0)
+    await file.truncate(content.length)
+    await file.sync()
+  } finally {
+    await file.close()
+  }
+}
 
 /** A folder that a link could lead out of the server is not written to. */
 async function realFolder(root: string, parts: string[]): Promise<string> {
@@ -21,34 +46,6 @@ async function realFolder(root: string, parts: string[]): Promise<string> {
     if (!(await lstat(at)).isDirectory()) throw bad('a folder of the server is a link')
   }
   return at
-}
-
-/** Every text inside a YAML file. */
-function* texts(value: unknown): Generator<string> {
-  if (typeof value === 'string') yield value
-  else if (Array.isArray(value)) for (const item of value) yield* texts(item)
-  else if (value && typeof value === 'object') for (const [key, item] of Object.entries(value)) { yield key; yield* texts(item) }
-}
-
-/** BetterMob can run console commands from a skill; the mob builder never does, so such a mob is refused. */
-function assertHarmless(content: Buffer): void {
-  let value: unknown
-  try {
-    value = parse(content.toString('utf8'), { maxAliasCount: 0 })
-  } catch {
-    throw bad('a mob file')
-  }
-  for (const text of texts(value)) if (/(?:^|[^a-z])command\s*[{[]|command_block/i.test(text)) throw bad('a mob with commands')
-}
-
-export function checkMobFiles(mob: string, entries: ZipEntry[]): void {
-  const allowed = new RegExp(`^(?:mc-world\\.json|pack\\.mcmeta|model\\.bbmodel|(?:mobs|skills)/[a-z0-9_]{1,80}\\.yml|assets/mob_${mob}/sounds\\.json|assets/mob_${mob}/sounds/s\\d{1,4}\\.ogg)$`)
-  for (const { path, content } of entries) {
-    if (!allowed.test(path)) throw bad(`a mob with ${path}`)
-    if (path.endsWith('.yml')) assertHarmless(content)
-  }
-  const names = new Set(entries.map((e) => e.path))
-  if (!names.has(MARK) || !names.has(MODEL) || !names.has(`mobs/${mob}.yml`)) throw bad('an incomplete mob')
 }
 
 export function checkDatapack(entries: ZipEntry[]): void {
@@ -91,10 +88,10 @@ export const ownServerFiles: OwnServerFiles = {
         await mkdir(dirname(join(fresh, path)), { recursive: true })
         await writeFile(join(fresh, path), content, { flag: 'wx' })
       }
-      if (await lstat(place).catch(() => null)) { await rename(place, old); moved = true }
-      await rename(fresh, place)
+      if (await lstat(place).catch(() => null)) { await patiently(3000, () => rename(place, old)); moved = true }
+      await patiently(3000, () => rename(fresh, place))
       await writeFile(`${model}.part`, entries.find((e) => e.path === MODEL)!.content)
-      await rename(`${model}.part`, model)
+      await patiently(3000, () => rename(`${model}.part`, model))
     } catch (e) {
       // Half of a mob is worse than none.
       if (moved) {
@@ -120,13 +117,25 @@ export const ownServerFiles: OwnServerFiles = {
     const folder = await realFolder(dir, [level, 'datapacks'])
     const place = join(folder, `${pack}.zip`)
     await writeFile(`${place}.part`, zip)
-    await rename(`${place}.part`, place)
+    try {
+      await patiently(300, () => rename(`${place}.part`, place))
+    } catch (e) {
+      if (!isHeld(e)) throw e
+      await rewrite(place, zip)
+      await rm(`${place}.part`, { force: true })
+    }
   },
 
-  async removeDatapack(dir, level, pack) {
+  async removeDatapack(dir, level, pack, releaseMs = 20_000) {
     const place = join(dir, level, 'datapacks', `${pack}.zip`)
     if (!(await lstat(place).catch(() => null))) return false
-    await rm(place)
+    try {
+      // The server has been told to turn the pack off and lets the file go when it has read the others again.
+      await patiently(releaseMs, () => rm(place))
+    } catch (e) {
+      if (isHeld(e)) throw new LauncherError('ALREADY_RUNNING', { details: 'the server still holds the data pack' })
+      throw e
+    }
     return true
   },
 

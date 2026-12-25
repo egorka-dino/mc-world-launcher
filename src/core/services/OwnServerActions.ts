@@ -16,7 +16,8 @@ export interface OwnServerFiles {
   /** false — there was no such mob of the site. */
   removeMob(dir: string, mob: string): Promise<boolean>
   putDatapack(dir: string, level: string, pack: string, zip: Buffer): Promise<void>
-  removeDatapack(dir: string, level: string, pack: string): Promise<boolean>
+  /** Waits up to `releaseMs` for a working server to let the file go (Windows). */
+  removeDatapack(dir: string, level: string, pack: string, releaseMs?: number): Promise<boolean>
   datapackHash(dir: string, level: string, pack: string): Promise<string | null>
 }
 
