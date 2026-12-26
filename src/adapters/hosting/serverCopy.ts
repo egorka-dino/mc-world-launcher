@@ -4,7 +4,7 @@ import { copyFile, cp, lstat, mkdir, readFile, readdir, rm, rmdir, statfs, write
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { ServerCopy } from '@core/services/MobSupport'
 import { LauncherError } from '@shared/errors'
-import { removeOurPaper } from './paperServer'
+import { PLUGINS, putBack, removeOurPaper } from './paperServer'
 import { inspectProcess } from '../xmcl/runningGame'
 
 /**
@@ -19,6 +19,8 @@ const NOTE = 'copy.json', MADE_BY = 'mc-world-launcher', HOW_NAME = 'КАК ВЕ
 const WORLD = 'world'
 /** Paper, its libraries and what it makes of them at the first start. */
 const PAPER_BYTES = 600 * 1024 * 1024
+/** The plugins and the libraries they download. */
+const PLUGIN_BYTES = 100 * 1024 * 1024
 /** Everything the server keeps outside the world: who plays, who is banned, the settings. */
 const SETTINGS = /^(?:server\.properties|eula\.txt|[a-z-]+\.json)$/
 /** What Finder and Explorer leave wherever they look. */
@@ -103,12 +105,16 @@ async function remove(dir: string, name: string, note: Note): Promise<void> {
 }
 
 export const serverCopy: ServerCopy = {
-  names: (dir) => readdir(dir),
+  async names(dir) {
+    const names = await readdir(dir), plugins = names.find((name) => fold(name) === PLUGINS)
+    // `plugins/` itself says that the folder was looked into: the journals of 0.20.0 do not have it.
+    return plugins && (await kindOf(join(dir, plugins))) === 'folder' ? [...names, `${PLUGINS}/`, ...(await readdir(join(dir, plugins))).map((name) => `${PLUGINS}/${name}`)] : names
+  },
 
-  async space(dir, level) {
+  async space(dir, level, paper) {
     const world = worldIn(dir, level), { bytes } = (await kindOf(world)) === 'folder' ? await measure(world) : { bytes: 0 }
     const disk = await statfs(dir)
-    return { need: bytes + PAPER_BYTES, free: disk.bavail * disk.bsize }
+    return { need: bytes + (paper ? PLUGIN_BYTES : PAPER_BYTES), free: disk.bavail * disk.bsize }
   },
 
   async place(dir, level) {
@@ -161,6 +167,7 @@ export const serverCopy: ServerCopy = {
   async clean(dir, before) {
     const were = new Set(before.map(fold))
     await removeOurPaper(dir, (name) => were.has(fold(name)))
+    await putBack(dir, before, (name) => were.has(fold(name)))
   },
 
   async endStray(pid) {

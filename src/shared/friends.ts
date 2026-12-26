@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { PublicError } from './errors'
-import { NICKNAME_RE, SERVER_TYPES, normalizeInviteCode } from './p2pProtocol'
+import { NICKNAME_RE, normalizeInviteCode } from './p2pProtocol'
 import type { PathInfo, ServerType } from './p2pProtocol'
 import { SUPPORTED_VERSIONS } from './versions'
 
@@ -24,26 +24,41 @@ export const MAX_PLAYERS = 20
 /** The versions a hosted server can run: the ones verified for the game itself. */
 export const HOSTED_VERSIONS = SUPPORTED_VERSIONS
 
-/** What an existing server has been given since it was made. `mobs` — Paper and pinned plugins open the same world; players join as before. */
+/**
+ * What a server was made as. New servers are Paper or Fabric; `vanilla` is offered only for a version without a stable build of Paper, and
+ * the servers made by 0.19 and 0.20 keep it. The coordinator knows only what a friend needs to join (`ServerType` in p2pProtocol.ts).
+ */
+export const HOSTED_TYPES = ['paper', 'vanilla', 'fabric'] as const
+export type HostedType = (typeof HOSTED_TYPES)[number]
+/** The versions with a stable build of Paper, pinned in src/adapters/hosting/paperServer.ts. PaperMC has none for 26.4 yet. */
+export const PAPER_VERSIONS: readonly string[] = ['26.3', '1.21.1']
+/** The types to choose from for a new server; the first one is the default. */
+export const hostedTypes = (version: string): readonly HostedType[] => [PAPER_VERSIONS.includes(version) ? 'paper' : 'vanilla', 'fabric']
+
+/** What an existing server has been given since it was made. `mobs` — pinned plugins, and Paper opens the world of a Vanilla server; players join as before. */
 export const HOSTED_FEATURES = ['mobs'] as const
 export type HostedFeature = (typeof HOSTED_FEATURES)[number]
-/** The version Paper and the plugins are pinned for. */
-export const PAPER_VERSION = '26.3'
+/** The version the plugins for mobs are pinned for. */
+export const MOBS_VERSION = '26.3'
 /** Paper does not run mods, and the plugins know one version of the game. */
-export const mobsPossible = (c: { version: string; type: string }): boolean => c.type === 'vanilla' && c.version === PAPER_VERSION
+export const mobsPossible = (c: { version: string; type: HostedType }): boolean => c.type !== 'fabric' && c.version === MOBS_VERSION
+/** What really runs: a Vanilla server that was given mobs is opened by Paper since then. */
+export const softwareOf = (s: { config: { type: HostedType }; features?: readonly HostedFeature[] | undefined }): HostedType =>
+  s.config.type === 'vanilla' && s.features?.includes('mobs') ? 'paper' : s.config.type
 export const MAX_HOSTED_SERVERS = 10
 export const serverNameSchema = z.string().trim().min(1).max(40).regex(/^\P{Cc}*$/u)
 
 export const hostedConfigSchema = z
   .object({
     version: z.string().refine((v) => HOSTED_VERSIONS.includes(v), 'unsupported version'),
-    type: z.enum(SERVER_TYPES),
+    type: z.enum(HOSTED_TYPES),
     gameMode: z.enum(GAME_MODES),
     difficulty: z.enum(DIFFICULTIES),
     pvp: z.boolean(),
     maxPlayers: z.int().min(MIN_PLAYERS).max(MAX_PLAYERS),
   })
   .strict()
+  .refine((c) => c.type !== 'paper' || PAPER_VERSIONS.includes(c.version), { path: ['type'], message: 'no stable Paper for this version' })
 export type HostedConfig = z.infer<typeof hostedConfigSchema>
 
 export const createServerSchema = z.object({ name: serverNameSchema, config: hostedConfigSchema, acceptEula: z.literal(true) }).strict()
@@ -54,7 +69,7 @@ export const inviteCodeSchema = z.string().max(300).transform((v, ctx) => {
 })
 
 export const DEFAULT_HOSTED_CONFIG: HostedConfig = {
-  version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8,
+  version: '26.3', type: 'paper', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8,
 }
 
 

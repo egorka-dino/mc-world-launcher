@@ -58,6 +58,8 @@ export interface FriendsDeps {
   /** One JSON line per connection attempt with the ICE result (logs/p2p.jsonl), to measure how often direct works. */
   record(entry: object): void
   coordinatorUrl?: string
+  /** Between two questions to the plugins for mobs that do not answer yet. */
+  mobsPauseMs?: number | undefined
   /** Test builds only: offer only ICE candidates of this type (e.g. `srflx`) to force the STUN path on one machine. */
   onlyCandidates?: string | undefined
   now?: () => number
@@ -121,7 +123,7 @@ export class FriendsService {
 
   constructor(private readonly d: FriendsDeps) {
     this.mobs = new MobSupport({
-      server: d.server, copy: d.copy, logger: d.logger,
+      server: d.server, copy: d.copy, logger: d.logger, pauseMs: d.mobsPauseMs,
       host: {
         saved: (id) => this.saved(id), list: () => this.savedServers(), patch: (id, patch) => void this.patch(id, patch),
         dir: (id) => join(d.serversDir, id), level: async (id) => levelName(await d.server.properties(join(d.serversDir, id))),
@@ -265,7 +267,7 @@ export class FriendsService {
     }
     const nickname = this.d.nickname()
     if (!nickname) throw new LauncherError('NICKNAME_REQUIRED')
-    const room = await this.d.coordinator.createRoom({ name: saved.name, version: saved.config.version, type: saved.config.type, hostNickname: nickname }).catch((e: unknown) => {
+    const room = await this.d.coordinator.createRoom({ name: saved.name, version: saved.config.version, type: saved.config.type === 'fabric' ? 'fabric' : 'vanilla', hostNickname: nickname }).catch((e: unknown) => {
       throw fromCoordinator(e)
     })
     if (!this.savedServers().some((s) => s.id === id)) {

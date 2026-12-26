@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { PublicError } from '@shared/errors'
-import { MAX_HOSTED_SERVERS, describePath, shareLink } from '@shared/friends'
+import { MAX_HOSTED_SERVERS, describePath, shareLink, softwareOf } from '@shared/friends'
 import type { FriendServer, FriendsState, HostedPeer, HostedServerState } from '@shared/friends'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import { formatInviteCode } from '@shared/p2pProtocol'
@@ -85,7 +85,7 @@ function HostedServer({ bridge, hosted, other, perform, onEdit, onLog }: {
               label={t(`friends.status.${hosted.status}`)}
             />
             <span>{hosted.config.version}</span>
-            <span>{typeLabel[hosted.config.type]}</span>
+            <span>{typeLabel[softwareOf(hosted)]}</span>
             {running && (
               <StatusIcon icon={Link2} tone={hosted.online ? 'ok' : 'warn'} size={13} label={t(hosted.online ? 'friends.online' : 'friends.notOnline')} />
             )}
@@ -200,7 +200,8 @@ function FriendRow({ friend, disabled, onPlay, onForget, onDisconnect }: {
         <div className="server-meta">
           <StatusIcon icon={status.icon} tone={status.tone} size={13} label={status.label} />
           <span>{friend.version}</span>
-          <span>{typeLabel[friend.type]}</span>
+          {/* The coordinator does not tell Paper from Vanilla, and a friend joins both the same way. */}
+          {friend.type === 'fabric' && <span>{typeLabel.fabric}</span>}
           <StatusIcon icon={Crown} tone="idle" size={12} label={t('friends.host')} />
           <span className="font-mono">{friend.hostNickname}</span>
           {c.state === 'connecting' && <StatusIcon icon={LoaderCircle} spin tone="busy" size={13} label={t('friends.connecting')} />}
@@ -351,6 +352,7 @@ export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
       {dialog && (
         <HostedServerDialog
           initial={dialog === 'create' ? undefined : dialog.config}
+          software={dialog === 'create' ? undefined : softwareOf(dialog)}
           suggestedName={suggestName(servers.map((s) => s.name))}
           onSubmit={(name, config, acceptEula) => (dialog === 'create' ? bridge.friends.create(name, config, acceptEula) : bridge.friends.update(dialog.id, config))}
           onDismiss={() => setDialog(null)}

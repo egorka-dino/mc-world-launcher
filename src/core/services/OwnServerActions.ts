@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mobsPossible } from '@shared/friends'
+import { mobsPossible, softwareOf } from '@shared/friends'
 import { isLauncherError, toPublicError } from '@shared/errors'
 import type { LinkAction, LinkActionOf } from '@shared/linkActions'
 import type { LinkError, LinkResult } from '@shared/linkProtocol'
@@ -181,7 +181,8 @@ export class OwnServerActions {
         if (!running && state.status !== 'stopped' && state.status !== 'error') throw new ActionRefused('BUSY')
         await this.d.files.putDatapack(dir, await level(), action.pack, await this.d.download(action.file))
         if (!running || !action.load) return { running }
-        await console.plain('reload')
+        // Paper 1.21.1 answers a plain `reload` with a question of its own; only Paper knows the name with the prefix.
+        await console.plain(softwareOf(state) === 'paper' ? 'minecraft:reload' : 'reload')
         await console.plain(`datapack enable "file/${action.pack}.zip"`)
         return { running }
       }

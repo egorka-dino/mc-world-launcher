@@ -20,7 +20,7 @@ const stops: (() => Promise<unknown>)[] = []
 afterEach(async () => { await Promise.all(stops.splice(0).map((stop) => stop())) })
 
 /** The real services and a scripted server process; only the network and the downloads are replaced. */
-async function setup(features: HostedFeature[] = [], mode = 'ok', commandTimeoutMs = 3000) {
+async function setup(features: HostedFeature[] = [], mode = 'ok', commandTimeoutMs = 3000, config = DEFAULT_HOSTED_CONFIG) {
   const serversDir = await mkdtemp(join(tmpdir(), 'mcwl-act-')), data = new Map<string, unknown>(), said: ((text: string) => void)[] = []
   const server = new HostedServerController({
     ensureJava: async () => ({ path: process.execPath, version: '25', major: 25, arch: 'arm64', source: 'managed' }), ensureJar: async () => 'server.jar',
@@ -34,7 +34,7 @@ async function setup(features: HostedFeature[] = [], mode = 'ok', commandTimeout
   } as unknown as FriendsDeps)
   let zip: Buffer = Buffer.alloc(0)
   const actions = new OwnServerActions({ friends, server, files: ownServerFiles, download: async () => zip, siteOrigin: 'https://site.test', logger, pauseMs: 10 })
-  const { servers } = await friends.createServer('Мир', DEFAULT_HOSTED_CONFIG)
+  const { servers } = await friends.createServer('Мир', config)
   data.set('friends.servers', (data.get('friends.servers') as { features?: HostedFeature[] }[]).map((s) => ({ ...s, features })))
   const id = servers[0]!.id, dir = friends.serverDir(id)!
   await writeFile(join(dir, 'fake-mode'), mode)
@@ -116,12 +116,13 @@ describe('actions of the site on an own server', () => {
     expect(await m.act({ kind: 'mob.install', mob: 'dragon', file: FILE })).toMatchObject({ error: 'DOWNLOAD_FAILED' })
   })
 
-  it('puts a data pack and reads the report of a building', async () => {
-    const m = await setup()
+  // A plain `reload` belongs to Bukkit on Paper 1.21.1: it asks to confirm and reads no packs. Vanilla has no names with a prefix.
+  it.each([['paper', 'minecraft:reload'], ['vanilla', 'reload'], ['fabric', 'reload']] as const)('puts a data pack and reads the report of a building (%s)', async (type, reload) => {
+    const m = await setup([], 'ok', 3000, { ...DEFAULT_HOSTED_CONFIG, type })
     m.give(storedZip({ 'pack.mcmeta': '{}', 'data/castle/function/start.mcfunction': 'say hi' }))
     await m.start()
     expect(await m.act({ kind: 'datapack.install', pack: 'castle', file: FILE, load: true })).toEqual({ ok: true, value: { running: true } })
-    expect(await m.commands()).toMatch(/^reload\n[\s\S]*datapack enable "file\/castle\.zip"/)
+    expect(await m.commands()).toMatch(new RegExp(`^${reload}\\n[\\s\\S]*datapack enable "file/castle\\.zip"`))
     const report = await m.act({ kind: 'placement.report', pack: 'castle' })
     expect(report).toMatchObject({ ok: true, value: { report: expect.stringContaining('total: 5') as string } })
     expect(await m.act({ kind: 'placement.control', pack: 'castle', step: 'start' })).toEqual({ ok: true, value: {} })

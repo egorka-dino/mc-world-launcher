@@ -56,6 +56,7 @@ export interface LinkServer {
   id: string
   name: string
   version: string
+  /** `paper`, `vanilla` or `fabric`, as the server was made. A `vanilla` one with `mobs` runs Paper. */
   type: string
   /** What was added to the server: `mobs`. */
   features: string[]

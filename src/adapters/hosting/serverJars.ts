@@ -3,8 +3,7 @@ import { createReadStream } from 'node:fs'
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { LauncherError } from '@shared/errors'
-import type { HostedFeature } from '@shared/friends'
-import type { ServerType } from '@shared/p2pProtocol'
+import type { HostedFeature, HostedType } from '@shared/friends'
 import type { MinecraftVersionMeta } from '@shared/versions'
 import { ensurePaperServer } from './paperServer'
 
@@ -70,11 +69,12 @@ export interface ServerJarDeps {
 /**
  * Puts the server JAR(s) for a version and type into `dir` and returns the JAR to run. Vanilla: Mojang's `downloads.server`
  * checked against the SHA-1 in the version JSON, which is itself checked against the manifest. Fabric: the same server.jar
- * plus the pinned Fabric launcher.
+ * plus the pinned Fabric launcher. Paper: its pinned build, which fetches and checks Mojang's server itself.
  */
-export async function ensureServerJar(deps: ServerJarDeps, dir: string, versionId: string, type: ServerType, features: readonly HostedFeature[], onProgress: (fraction: number) => void, signal: AbortSignal): Promise<string> {
+export async function ensureServerJar(deps: ServerJarDeps, dir: string, versionId: string, type: HostedType, features: readonly HostedFeature[], onProgress: (fraction: number) => void, signal: AbortSignal): Promise<string> {
   const fetchImpl = deps.fetch ?? fetch
-  if (features.includes('mobs')) return ensurePaperServer(dir, versionId, onProgress, signal, fetchImpl)
+  const mobs = features.includes('mobs')
+  if (type === 'paper' || mobs) return ensurePaperServer(dir, versionId, mobs, onProgress, signal, fetchImpl)
   const meta = await deps.getMeta(versionId)
   let res: Response
   try {

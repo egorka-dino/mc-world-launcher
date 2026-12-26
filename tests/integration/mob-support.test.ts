@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { COPY, serverCopy } from '../../src/adapters/hosting/serverCopy'
 import { MCW_MOB_PACK } from '../../src/adapters/hosting/mcwMobPack'
-import { ensurePaperServer } from '../../src/adapters/hosting/paperServer'
+import { PAPER_PINS, ensurePaperServer } from '../../src/adapters/hosting/paperServer'
 import { ownServerFiles } from '../../src/adapters/hosting/ownServerFiles'
 import { freePort, spawnServer } from '../../src/adapters/hosting/serverProcess'
 import { FriendsService } from '../../src/core/services/FriendsService'
@@ -15,7 +15,7 @@ import { HostedServerController } from '../../src/core/services/HostedServer'
 import type { ServerCopy } from '../../src/core/services/MobSupport'
 import { OwnServerActions } from '../../src/core/services/OwnServerActions'
 import { LauncherError } from '../../src/shared/errors'
-import { DEFAULT_HOSTED_CONFIG } from '../../src/shared/friends'
+import { DEFAULT_HOSTED_CONFIG, PAPER_VERSIONS } from '../../src/shared/friends'
 import type { HostedConfig } from '../../src/shared/friends'
 import { linkActionSchema } from '../../src/shared/linkActions'
 
@@ -25,10 +25,13 @@ const ends: (() => Promise<unknown>)[] = []
 afterEach(async () => { await Promise.all(ends.splice(0).map((end) => end())) })
 
 const WORLD = { 'level.dat': 'the world of Steve', 'rules.dat': 'keep_inventory', 'region/r.0.0.mca': 'a house and a chest', 'playerdata/steve.dat': 'a sword', 'datapacks/house.zip': 'pack' }
+/** A server made by 0.19 or 0.20. */
+const VANILLA: HostedConfig = { ...DEFAULT_HOSTED_CONFIG, type: 'vanilla' }
+const PACK = `mcw-mob-pack-${MCW_MOB_PACK.version}.jar`
 const SAVED = { id: '11111111-2222-4333-8444-555555555555', name: 'Мир', code: 'ABCDEFGH', hostToken: 'token', owner: 'steve' }
 
 async function setup(o: { config?: Partial<HostedConfig>; copy?: Partial<ServerCopy>; old?: boolean; paper?: string; world?: boolean; jar?: () => Promise<void> } = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'mcwl-mobs-')), dir = join(root, SAVED.id), config = { ...DEFAULT_HOSTED_CONFIG, ...o.config }
+  const root = await mkdtemp(join(tmpdir(), 'mcwl-mobs-')), dir = join(root, SAVED.id), config = { ...VANILLA, ...o.config }
   await mkdir(dir)
   if (o.world !== false) for (const [path, text] of Object.entries(WORLD)) { await mkdir(join(dir, 'world', path, '..'), { recursive: true }); await writeFile(join(dir, 'world', path), text) }
   await writeFile(join(dir, 'server.properties'), 'level-name=world\nmotd=Мир\nresource-pack=https\\://site.test/a.zip\n')
@@ -39,12 +42,17 @@ async function setup(o: { config?: Partial<HostedConfig>; copy?: Partial<ServerC
   /** Another launcher over the same folder and settings: `launch` is what happens after the first one is closed or killed. */
   const launch = (copy: Partial<ServerCopy> = {}) => {
     const said: ((text: string) => void)[] = []
+    // As `ensureServerJar`: a Paper server is Paper without mobs too.
+    const paperNow = (config_: HostedConfig, features: readonly string[]) => config_.type === 'paper' || features.includes('mobs')
     const server = new HostedServerController({
       ensureJava: async () => ({ path: process.execPath, version: '25', major: 25, arch: 'arm64', source: 'managed' }),
-      ensureJar: async (_dir, _config, features) => {
-        if (!features.includes('mobs')) return 'server.jar'
-        await o.jar?.()
+      ensureJar: async (_dir, now, features) => {
+        if (!paperNow(now, features)) return 'server.jar'
         await mkdir(join(dir, 'plugins'), { recursive: true })
+        if (features.includes('mobs')) {
+          await o.jar?.()
+          await writeFile(join(dir, 'plugins', PACK), Buffer.from(MCW_MOB_PACK.base64, 'base64'))
+        }
         await writeFile(join(dir, 'paper.jar'), 'jar')
         return 'paper.jar'
       },
@@ -60,7 +68,7 @@ async function setup(o: { config?: Partial<HostedConfig>; copy?: Partial<ServerC
       store: { get: (k: string) => structuredClone(data.get(k)), set: (k: string, v: unknown) => void data.set(k, structuredClone(v)) }, server, serversDir: root, logger,
       copy: { ...serverCopy, make: async (...a: Parameters<ServerCopy['make']>) => { copies++; return serverCopy.make(...a) }, ...copy },
       net: { send: async (m: { t: string }) => void sent.push(m), onEvent: () => () => undefined }, coordinator: { info: async () => ({}), remove: async () => undefined },
-      nickname: () => 'Steve', account: () => 'steve', withAccountToken: () => null, onGameStopped: () => () => undefined, record: () => undefined,
+      nickname: () => 'Steve', account: () => 'steve', mobsPauseMs: 10, withAccountToken: () => null, onGameStopped: () => () => undefined, record: () => undefined,
     } as unknown as FriendsDeps)
     const actions = new OwnServerActions({ friends, server, files: ownServerFiles, download: async () => Buffer.alloc(0), siteOrigin: 'https://site.test', logger, pauseMs: 10 })
     ends.push(() => friends.shutdown())
@@ -88,7 +96,7 @@ async function asBefore(m: Awaited<ReturnType<typeof setup>>, by: Pick<Awaited<R
   expect(m.starts.at(-1)).toBe('vanilla')
 }
 
-describe('support of mobs on an ordinary server', () => {
+describe('support of mobs on a Vanilla server', () => {
   it.each([true, false])('changes a working server and opens it again (made by 0.19: %s)', async (old) => {
     const m = await setup({ old })
     await m.start()
@@ -101,7 +109,7 @@ describe('support of mobs on an ordinary server', () => {
     expect(await m.act({ ...ENABLE, evenWithPlayers: true })).toMatchObject({ ok: true, value: { state: 'working' } })
     await m.ended()
     expect(await m.act({ kind: 'mobs.status' })).toEqual({ ok: true, value: { state: 'on' } })
-    expect(m.friends.state().servers[0]).toMatchObject({ id: SAVED.id, name: 'Мир', code: 'ABCDEFGH', status: 'running', features: ['mobs'], config: DEFAULT_HOSTED_CONFIG })
+    expect(m.friends.state().servers[0]).toMatchObject({ id: SAVED.id, name: 'Мир', code: 'ABCDEFGH', status: 'running', features: ['mobs'], config: VANILLA })
     expect(m.saved()).toMatchObject(SAVED)
     expect(m.starts).toEqual(['vanilla', 'paper'])
     expect(m.sent.filter((s) => s.t === 'host-start').map((s) => s.mobPack)).toEqual([false, true])
@@ -343,6 +351,73 @@ describe('what the player keeps in the folder of the server', () => {
   })
 })
 
+describe('support of mobs on a Paper server', () => {
+  /** A Paper server that has already worked: its world is of Paper, and the player keeps plugins of their own. */
+  const MINE = { 'paper.jar': 'jar', 'plugins/mine.jar': 'mine', 'plugins/bStats/config.yml': 'enabled: true', 'libraries/a.jar': 'library', 'bukkit.yml': 'made: by paper' }
+  const paperServer = async (o: Parameters<typeof setup>[0] = {}) => {
+    const m = await setup({ config: { type: 'paper' }, ...o })
+    await put(m.dir, { ...MINE, 'world/level.dat': 'paper:the world of Steve' })
+    return { ...m, was: await all(join(m.dir, 'world')), plugins: () => all(join(m.dir, 'plugins')) }
+  }
+
+  it('is Paper from its first start and gets no plugins until its owner asks for mobs', async () => {
+    const m = await setup({ config: { type: 'paper' }, world: false })
+    await m.start()
+    expect(m.starts).toEqual(['paper'])
+    expect(await readdir(join(m.dir, 'plugins'))).toEqual([])
+    expect(await m.act({ kind: 'mobs.status' })).toEqual({ ok: true, value: { state: 'off' } })
+    expect(m.friends.linkServers()).toMatchObject([{ type: 'paper', features: [] }])
+    expect(JSON.parse(await readFile(join(m.dir, 'fake-args.json'), 'utf8'))).toEqual(['-jar', 'paper.jar', 'nogui'])
+  })
+
+  it('gets the plugins after a copy, and its world is not changed', async () => {
+    const asked: boolean[] = [], m = await paperServer({ copy: { space: async (_dir, _level, paper) => { asked.push(paper); return { need: 1, free: 2 } } } })
+    await m.start()
+    expect(await m.act(ENABLE)).toMatchObject({ ok: true, value: { state: 'working' } })
+    await m.ended()
+    expect(m.friends.state().servers[0]).toMatchObject({ status: 'running', features: ['mobs'], config: { type: 'paper' } })
+    expect(m.starts).toEqual(['paper', 'paper'])
+    expect(await all(join(m.dir, 'world'))).toEqual(m.was)
+    expect(await all(join(m.dir, COPY, 'world'))).toEqual(m.was)
+    expect(Object.keys(await m.plugins())).toContain(PACK)
+    // Paper and its libraries are here already.
+    expect(asked).toEqual([true])
+  })
+
+  it.each<[string, Parameters<typeof setup>[0] & object, string]>([
+    ['the download breaks', { jar: async () => { throw new LauncherError('NETWORK_OFFLINE') } }, 'DOWNLOAD_FAILED'],
+    ['the copy breaks', { copy: { make: async () => { throw new LauncherError('DISK_FULL') } } }, 'NO_SPACE'],
+    ['the plugins do not work', { paper: 'mute' }, 'START_FAILED'],
+  ])('%s: the world, the plugins and the server are what they were', async (_name, options, reason) => {
+    const m = await paperServer(options)
+    await m.start()
+    const before = await m.plugins()
+    await m.act(ENABLE)
+    await m.ended()
+    expect(await m.act({ kind: 'mobs.status' })).toEqual({ ok: true, value: { state: 'off', failed: reason } })
+    await m.until(() => m.server.state().status === 'running')
+    expect(await m.plugins()).toEqual(before)
+    expect(existsSync(join(m.dir, 'paper.jar'))).toBe(true)
+    expect(await all(join(m.dir, 'world'))).toEqual(m.was)
+    expect(m.saved()['features'] ?? []).toEqual([])
+    expect(m.saved()['change']).toBeUndefined()
+  })
+
+  it('a launcher closed in the middle leaves no plugins behind', async () => {
+    const m = await paperServer(), before = await m.plugins()
+    await m.act(ENABLE)
+    await m.until(() => m.starts.includes('paper'))
+    await m.friends.shutdown()
+    await m.ended()
+    expect(Object.keys(await m.plugins())).toContain(PACK)
+    const next = m.launch()
+    next.friends.recover()
+    await m.ended(next as never)
+    expect(await m.plugins()).toEqual(before)
+    expect(await all(join(m.dir, 'world'))).toEqual(m.was)
+  })
+})
+
 describe('the name of the world', () => {
   const LEVELS = ['backup', 'Backup', 'BACKUP', 'backup.old', 'backup.part', 'plugins', 'Cache', 'copy.json', 'Мой мир']
   it.each(LEVELS.flatMap((level) => [[level, 'good'], [level, 'half']]))('«%s» is not mixed up with the copy (%s)', async (level, paper) => {
@@ -354,7 +429,7 @@ describe('the name of the world', () => {
       const place = await copyNow(m.dir, level)
       await rm(join(m.dir, level, 'region'), { recursive: true })
       await writeFile(join(m.dir, level, 'level.dat'), 'paper:half')
-      m.data.set('friends.servers', [{ ...m.data.get('friends.hosted') as object, ...SAVED, config: DEFAULT_HOSTED_CONFIG, change: { step: 'apply', before: await readdir(m.dir), level, copy: place } }])
+      m.data.set('friends.servers', [{ ...m.data.get('friends.hosted') as object, ...SAVED, config: VANILLA, change: { step: 'apply', before: await readdir(m.dir), level, copy: place } }])
       m.friends.recover()
     } else await m.act({ kind: 'mobs.enable', then: 'stopped' })
     await m.ended()
@@ -388,7 +463,7 @@ describe('the name of the world', () => {
 
 describe('the files of Paper', () => {
   const none = (async () => { throw new Error('no internet in tests') }) as unknown as typeof fetch
-  const pack = `mcw-mob-pack-${MCW_MOB_PACK.version}.jar`
+  const pack = PACK, signal = new AbortController().signal
 
   it('takes back only its own files and leaves everything else in the same folders', async () => {
     const m = await setup()
@@ -403,10 +478,28 @@ describe('the files of Paper', () => {
     expect(existsSync(join(m.dir, 'plugins', pack))).toBe(true)
   })
 
+  it('a build and a plugin that were moved aside get their names back after a failure', async () => {
+    const m = await setup()
+    await put(m.dir, { 'paper.jar': 'mine', 'paper.jar.disabled': 'an earlier one', 'plugins/bettermodel-3.6.0.jar': 'older', 'plugins/other.jar': 'other' })
+    const was = await all(m.dir), before = await serverCopy.names(m.dir)
+    await rename(join(m.dir, 'paper.jar'), join(m.dir, 'paper.jar.2.disabled'))
+    await rename(join(m.dir, 'plugins', 'bettermodel-3.6.0.jar'), join(m.dir, 'plugins', 'bettermodel-3.6.0.jar.disabled'))
+    await writeFile(join(m.dir, 'plugins', pack), Buffer.from(MCW_MOB_PACK.base64, 'base64'))
+    await serverCopy.clean(m.dir, before)
+    expect(await all(m.dir)).toEqual(was)
+  })
+
+  it('is pinned for every version a Paper server can be made for, and only for them', async () => {
+    expect(Object.keys(PAPER_PINS)).toEqual(PAPER_VERSIONS)
+    for (const { url, sha256 } of Object.values(PAPER_PINS)) expect(url).toMatch(new RegExp(`^https://fill-data\\.papermc\\.io/v1/objects/${sha256}/paper-`))
+    const m = await setup()
+    for (const [version, mobs] of [['26.4', false], ['1.21.1', true]] as const) await expect(ensurePaperServer(m.dir, version, mobs, () => undefined, signal, none)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  })
+
   it('a Paper of the player is moved aside, not written over', async () => {
     const m = await setup()
     await put(m.dir, { 'paper.jar': 'mine', 'paper.jar.disabled': 'an earlier one' })
-    await expect(ensurePaperServer(m.dir, '26.3', () => undefined, new AbortController().signal, none)).rejects.toMatchObject({ code: 'NETWORK_OFFLINE' })
+    await expect(ensurePaperServer(m.dir, '26.3', true, () => undefined, signal, none)).rejects.toMatchObject({ code: 'NETWORK_OFFLINE' })
     expect(await readFile(join(m.dir, 'paper.jar.2.disabled'), 'utf8')).toBe('mine')
     expect(await readFile(join(m.dir, 'paper.jar.disabled'), 'utf8')).toBe('an earlier one')
   })

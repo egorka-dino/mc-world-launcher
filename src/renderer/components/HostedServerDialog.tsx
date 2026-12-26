@@ -1,8 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { PublicError } from '@shared/errors'
-import { DEFAULT_HOSTED_CONFIG, DIFFICULTIES, GAME_MODES, HOSTED_VERSIONS, MAX_PLAYERS, MIN_PLAYERS } from '@shared/friends'
-import { SERVER_TYPES } from '@shared/p2pProtocol'
-import type { FriendsState, HostedConfig } from '@shared/friends'
+import { DEFAULT_HOSTED_CONFIG, DIFFICULTIES, GAME_MODES, HOSTED_VERSIONS, MAX_PLAYERS, MIN_PLAYERS, hostedTypes } from '@shared/friends'
+import type { FriendsState, HostedConfig, HostedType } from '@shared/friends'
 import type { IpcResult } from '@shared/ipc'
 import { invoke } from '../bridge'
 import { errorCopy, t } from '../i18n/t'
@@ -11,12 +10,14 @@ import { Input } from './ui/Input'
 import { Overlay } from './ui/Overlay'
 
 const EULA_URL = 'https://aka.ms/MinecraftEULA'
-export const typeLabel = { vanilla: t('friends.type.vanilla'), fabric: t('friends.type.fabric') } as const
+export const typeLabel = { paper: t('friends.type.paper'), vanilla: t('friends.type.vanilla'), fabric: t('friends.type.fabric') } as const
 
 /** "Создать сервер" and the settings of an existing one (then version and type are fixed and the EULA was already accepted). */
-export function HostedServerDialog({ initial, suggestedName, onSubmit, onDismiss }: {
+export function HostedServerDialog({ initial, software, suggestedName, onSubmit, onDismiss }: {
   /** The existing server's settings; undefined when creating. */
   initial?: HostedConfig | undefined
+  /** What the existing server runs. */
+  software?: HostedType | undefined
   suggestedName: string
   onSubmit(name: string, config: HostedConfig, acceptEula: true): Promise<IpcResult<FriendsState>>
   onDismiss(): void
@@ -31,6 +32,9 @@ export function HostedServerDialog({ initial, suggestedName, onSubmit, onDismiss
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<PublicError>()
   const set = <K extends keyof HostedConfig>(key: K, value: HostedConfig[K]) => setConfig((c) => ({ ...c, [key]: value }))
+  /** Not every version has every type: the choice stays when it can. */
+  const setVersion = (version: string) => setConfig((c) => ({ ...c, version, type: c.type === 'fabric' ? c.type : hostedTypes(version)[0]! }))
+  const shown = software ?? config.type
   const copy = error && errorCopy(error)
 
   async function submit() {
@@ -54,13 +58,13 @@ export function HostedServerDialog({ initial, suggestedName, onSubmit, onDismiss
             </>
           )}
           <label htmlFor={`${id}-version`}>{t('friends.version')}</label>
-          <select id={`${id}-version`} ref={first} className="ui-input" value={config.version} disabled={!creating} onChange={(e) => set('version', e.currentTarget.value)}>
+          <select id={`${id}-version`} ref={first} className="ui-input" value={config.version} disabled={!creating} onChange={(e) => setVersion(e.currentTarget.value)}>
             {HOSTED_VERSIONS.map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
           <span id={`${id}-type`}>{t('friends.type')}</span>
           <div role="group" aria-labelledby={`${id}-type`} className="flex gap-1">
-            {SERVER_TYPES.map((type) => (
-              <Button key={type} aria-pressed={config.type === type} disabled={!creating} className="flex-1 whitespace-nowrap px-2 aria-pressed:bg-selected aria-pressed:text-selected-text"
+            {(creating ? hostedTypes(config.version) : [shown]).map((type) => (
+              <Button key={type} aria-pressed={shown === type} disabled={!creating} className="flex-1 whitespace-nowrap px-2 aria-pressed:bg-selected aria-pressed:text-selected-text"
                 onClick={() => set('type', type)}>
                 {typeLabel[type]}
               </Button>

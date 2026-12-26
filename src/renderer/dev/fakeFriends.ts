@@ -24,8 +24,9 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
     id: crypto.randomUUID(), name: 'Сервер Steve', config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 }, features: [],
     status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], players: [], site: true, ...patch,
   })
-  const mobs = hosted({ name: 'Мобы и друзья', features: ['mobs'], config: { version: '26.3', type: 'vanilla', gameMode: 'creative', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'W3KD8NQZ', site: false })
-  if (scenario === 'host') state = { ...state, servers: [hosted({}), mobs] }
+  const mobs = hosted({ name: 'Мобы и друзья', features: ['mobs'], config: { version: '26.3', type: 'paper', gameMode: 'creative', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'W3KD8NQZ', site: false })
+  const old = hosted({ name: 'Старый мир', config: { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'T6BN4HXA' })
+  if (scenario === 'host') state = { ...state, servers: [hosted({}), mobs, old] }
   if (scenario === 'running' || scenario === 'failed') {
     state = {
       ...state,
