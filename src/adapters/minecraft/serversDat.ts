@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { normalizeAddress } from '@shared/servers'
-import type { ServersDatFile, ServersDatEntry } from '@core/ports'
+import { normalizeAddress, parseServerAddress } from '@shared/servers'
+import type { ServersDatEdit, ServersDatEntry, ServersDatFile, ServersDatItem } from '@core/ports'
+import { checkIcon } from '../servers/serverPing'
 import { NbtError, TAG, nbtByte, nbtString, readNbt, writeNbt } from './nbt'
 import type { NbtCompound, NbtTag } from './nbt'
 
@@ -18,6 +19,13 @@ const ipOf = (entry: NbtTag): string | null => {
   return ip?.type === TAG.String ? ip.value : null
 }
 
+function entriesOf(root: NbtCompound): NbtTag[] {
+  const list = root.get('servers')
+  const valid = list === undefined || (list.type === TAG.List && (list.value.length === 0 || list.value[0]!.type === TAG.Compound))
+  if (!valid) throw new NbtError('servers.dat has no list of servers') // not what the game writes: leave the file alone
+  return list?.type === TAG.List ? list.value : []
+}
+
 /**
  * Put the MC-World servers into the Multiplayer list stored in servers.dat (pure; ARCHITECTURE §15).
  *
@@ -31,10 +39,7 @@ const ipOf = (entry: NbtTag): string | null => {
  */
 export function mergeServersDat(existing: NbtCompound | null, wanted: readonly ServersDatEntry[], previouslyManaged: readonly string[]): MergeResult {
   const root: NbtCompound = new Map(existing ?? [])
-  const list = root.get('servers')
-  const valid = list === undefined || (list.type === TAG.List && (list.value.length === 0 || list.value[0]!.type === TAG.Compound))
-  if (!valid) throw new NbtError('servers.dat has no list of servers') // not what the game writes: leave the file alone
-  const entries = list?.type === TAG.List ? list.value : []
+  const entries = entriesOf(root)
 
   const want = new Map<string, ServersDatEntry>()
   for (const w of wanted) {
@@ -70,34 +75,123 @@ export function mergeServersDat(existing: NbtCompound | null, wanted: readonly S
   return { root, managed: [...want.keys()] }
 }
 
+const textOf = (entry: NbtCompound, key: string): string | null => {
+  const tag = entry.get(key)
+  return tag?.type === TAG.String ? tag.value : null
+}
+const isHidden = (entry: NbtCompound): boolean => {
+  const tag = entry.get('hidden')
+  return tag?.type === TAG.Byte && tag.value !== 0
+}
+const addressOf = (entry: NbtTag): string | null => {
+  const ip = ipOf(entry)
+  return ip === null ? null : parseServerAddress(ip)
+}
+
+export function readItems(root: NbtCompound): ServersDatItem[] {
+  return entriesOf(root).flatMap((entry) => {
+    if (entry.type !== TAG.Compound) return []
+    const icon = textOf(entry.value, 'icon')
+    return [{ address: addressOf(entry), name: textOf(entry.value, 'name') ?? '', hidden: isHidden(entry.value), icon: icon && checkIcon(`data:image/png;base64,${icon}`) }]
+  })
+}
+
+/** Only the entries named in `edit` change (pure). Entries that are not touched keep their place and every key. */
+export function applyEdit(existing: NbtCompound | null, edit: ServersDatEdit): NbtCompound {
+  const root: NbtCompound = new Map(existing ?? [])
+  const remove = new Set(edit.remove)
+  const add = new Map(edit.add.map((entry) => [parseServerAddress(entry.ip), entry]))
+  const renamed = new Set<string>()
+  const entries = entriesOf(root).flatMap((entry): NbtTag[] => {
+    const address = addressOf(entry)
+    if (address === null || entry.type !== TAG.Compound) return [entry]
+    if (remove.has(address)) return []
+    const added = isHidden(entry.value) ? add.get(address) : undefined
+    // The list may have the same address twice: the launcher shows the first one, so that one is renamed.
+    const name = added?.name ?? (isHidden(entry.value) || renamed.has(address) ? undefined : edit.rename.get(address))
+    if (name === undefined) return [entry]
+    renamed.add(address)
+    const value: NbtCompound = new Map(entry.value)
+    value.set('name', nbtString(name))
+    if (added) {
+      value.set('hidden', nbtByte(0))
+      add.delete(address)
+    }
+    return [{ type: TAG.Compound, value }]
+  })
+  for (const { name, ip } of add.values()) {
+    entries.push({ type: TAG.Compound, value: new Map([['hidden', nbtByte(0)], ['ip', nbtString(ip)], ['name', nbtString(name)]]) })
+  }
+  root.set('servers', { type: TAG.List, elementType: TAG.Compound, value: entries })
+  return root
+}
+
 const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i])
 
 /** servers.dat in the game folder, read and written the way the game does (uncompressed NBT, `servers.dat_old` backup). */
 export class FileServersDat implements ServersDatFile {
-  async sync(gameDir: string, wanted: readonly ServersDatEntry[], previouslyManaged: readonly string[]): Promise<{ managed: string[]; changed: boolean }> {
-    const file = join(gameDir, 'servers.dat')
-    let original: Uint8Array | null = null
-    try {
-      original = new Uint8Array(await readFile(file))
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    }
-    // An unreadable file is the player's data: it throws here and is left untouched.
-    const parsed = original && original.length > 0 ? readNbt(original) : null
-    const { root, managed } = mergeServersDat(parsed?.root ?? null, wanted, previouslyManaged)
-    const bytes = writeNbt(root, parsed?.name ?? '')
-    if (original && sameBytes(original, bytes)) return { managed, changed: false }
-    if (!original && wanted.length === 0) return { managed, changed: false }
+  /** One change at a time: each reads the file, decides and writes it back. */
+  private last: Promise<unknown> = Promise.resolve()
 
-    await mkdir(gameDir, { recursive: true })
-    const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-    try {
-      await writeFile(tmp, bytes)
-      if (original) await copyFile(file, join(gameDir, 'servers.dat_old'))
-      await rename(tmp, file)
-    } finally {
-      await rm(tmp, { force: true })
-    }
-    return { managed, changed: true }
+  sync(gameDir: string, wanted: readonly ServersDatEntry[], previouslyManaged: readonly string[]): Promise<{ managed: string[]; changed: boolean }> {
+    return this.inTurn(async () => {
+      const file = await read(gameDir)
+      const { root, managed } = mergeServersDat(file?.root ?? null, wanted, previouslyManaged)
+      if (!file && wanted.length === 0) return { managed, changed: false }
+      return { managed, changed: await write(gameDir, file, root) }
+    })
   }
+
+  edit(gameDir: string, decide: (items: ServersDatItem[] | null) => ServersDatEdit | null): Promise<ServersDatItem[] | null> {
+    return this.inTurn(async () => {
+      const file = await read(gameDir)
+      const items = file && readItems(file.root)
+      const edit = decide(items)
+      if (!edit || edit.remove.length + edit.rename.size + edit.add.length === 0) return items
+      const root = applyEdit(file?.root ?? null, edit)
+      await write(gameDir, file, root)
+      return readItems(root)
+    })
+  }
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.last.then(work)
+    this.last = run.catch(() => undefined)
+    return run
+  }
+}
+
+interface ReadFile {
+  bytes: Uint8Array
+  name: string
+  root: NbtCompound
+}
+
+/** Null when there is no file. An unreadable file is the player's data: it throws here and is left untouched. */
+async function read(gameDir: string): Promise<ReadFile | null> {
+  let bytes: Uint8Array
+  try {
+    bytes = new Uint8Array(await readFile(join(gameDir, 'servers.dat')))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    return null
+  }
+  return bytes.length > 0 ? { bytes, ...readNbt(bytes) } : { bytes, name: '', root: new Map() }
+}
+
+/** Returns whether the file changed. */
+async function write(gameDir: string, original: ReadFile | null, root: NbtCompound): Promise<boolean> {
+  const bytes = writeNbt(root, original?.name ?? '')
+  if (original && sameBytes(original.bytes, bytes)) return false
+  const file = join(gameDir, 'servers.dat')
+  await mkdir(gameDir, { recursive: true })
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    await writeFile(tmp, bytes)
+    if (original) await copyFile(file, join(gameDir, 'servers.dat_old'))
+    await rename(tmp, file)
+  } finally {
+    await rm(tmp, { force: true })
+  }
+  return true
 }

@@ -25,6 +25,17 @@ describe('settings persistence (simulated restart)', () => {
     expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).settings.memoryMb).toBe(6144)
   })
 
+  it('remembers the open tab of the servers panel; an unknown one becomes the first tab', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcwl-cfg-'))
+    const { settings } = boot(dir)
+    expect(settings.get().serversTab).toBe('world')
+    settings.update({ serversTab: 'external' })
+    expect(boot(dir).settings.get().serversTab).toBe('external')
+    const file = join(dir, 'config.json')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"external"', '"other"'))
+    expect(boot(dir).settings.get()).toMatchObject({ serversTab: 'world', memoryMb: settings.get().memoryMb })
+  })
+
   it('corrupt JSON → defaults, warning, and a config.corrupt-<ts>.json backup with the original bytes', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mcwl-cfg-'))
     writeFileSync(join(dir, 'config.json'), '{"settings": {"memoryMb": 8192, ')

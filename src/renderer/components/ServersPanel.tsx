@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { CircleHelp, LoaderCircle, Moon, Play, RotateCw, Server, Sun, Sunrise, Sunset, Users, X } from 'lucide-react'
 import { minecraftVersionOf } from '@shared/servers'
+import { SERVERS_TABS } from '@shared/settings'
+import type { ServersTab } from '@shared/settings'
 import type { LauncherServer, ServerJoinState, ServerListState, ServerStatus } from '@shared/servers'
 import { t } from '../i18n/t'
 import { PlayerHead } from './PlayerHead'
@@ -30,6 +33,13 @@ export interface ServersPanelProps {
   onRefresh(): void
   onPlay(server: LauncherServer): void
   onCancelWake(): void
+  /** The open tab. */
+  tab?: ServersTab | undefined
+  onTab?: ((tab: ServersTab) => void) | undefined
+  /** Another tab than MC World is being refreshed. */
+  refreshing?: boolean | undefined
+  /** The contents of «Локальные» or «Внешние» while one of them is open. */
+  children?: ReactNode
 }
 
 function WakeTimer({ startedAt }: { startedAt: number }) {
@@ -162,7 +172,7 @@ function ServerRow({
   join: ServerJoinState | undefined
   names?: string[] | undefined
   namesLoading: boolean
-} & Omit<ServersPanelProps, 'state' | 'onRefresh' | 'playerNames'>) {
+} & Omit<ServersPanelProps, 'state' | 'onRefresh' | 'playerNames' | 'tab' | 'onTab' | 'refreshing' | 'children'>) {
   const id = useId()
   const status = statusCopy[server.status]
   const serverVersion = minecraftVersionOf(server.version)
@@ -235,8 +245,8 @@ function ServerRow({
   )
 }
 
-/** "Серверы MC World" (item #61): the servers marked on the site, each with a one-click join. */
-export function ServersPanel({
+/** The servers marked on the site (item #61), each with a one-click join. */
+function WorldServers({
   state,
   playerNames,
   namesEnabled,
@@ -249,62 +259,101 @@ export function ServersPanel({
   onCancelWake,
 }: ServersPanelProps) {
   const loading = state?.loading ?? true
-  const nothing = !state || state.source === null
+  const waking = state?.join?.kind === 'waking'
+  if (!state || state.source === null) {
+    return (
+      <div className="flex flex-col items-start gap-2 py-2">
+        {state?.failed ? (
+          <>
+            <p className="text-sm text-text-soft">{t('servers.failed')}</p>
+            <Button onClick={onRefresh} disabled={loading}>
+              <RotateCw size={18} aria-hidden />
+              {t('servers.retry')}
+            </Button>
+          </>
+        ) : (
+          <span role="status">
+            <StatusIcon icon={LoaderCircle} spin tone="busy" size={20} label={t('servers.loading')} />
+          </span>
+        )}
+      </div>
+    )
+  }
+  return (
+    <>
+      {state.failed && <p className="pb-1 text-[13px] text-accent-2">{t('servers.stale')}</p>}
+      {state.servers.length === 0 ? (
+        <p className="py-2 text-sm text-text-soft">{t('servers.empty')}</p>
+      ) : (
+        <ul aria-label={t('servers.title')}>
+          {state.servers.map((server) => (
+            <ServerRow
+              key={server.id}
+              server={server}
+              gameVersion={gameVersion}
+              versions={versions}
+              names={playerNames?.[server.id]}
+              namesLoading={playerNames === undefined && Boolean(namesEnabled)}
+              namesEnabled={namesEnabled}
+              onRefreshNames={onRefreshNames}
+              disabled={disabled || waking || loading}
+              onPlay={onPlay}
+              onCancelWake={onCancelWake}
+              join={state.join?.id === server.id ? state.join : undefined}
+            />
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
+/** Every server the player uses, on the right of the launcher: MC World's, own and friends', third-party ones. */
+export function ServersPanel(props: ServersPanelProps) {
+  const { state, tab = 'world', onTab, refreshing = false, onRefresh, children } = props
+  const id = useId()
+  const loading = tab === 'world' ? (state?.loading ?? true) : refreshing
   const waking = state?.join?.kind === 'waking'
   return (
-    <section aria-label={t('servers.title')} aria-busy={loading} className="servers-panel">
+    <section aria-label={t('servers.shortTitle')} aria-busy={loading} className="servers-panel">
       <div className="server-heading">
         <h2 className="text-lg leading-[1.3] font-semibold">
           <span>{t('servers.shortTitle')}</span>
         </h2>
-        <IconButton label={t('servers.refresh')} onClick={onRefresh} disabled={loading || waking}>
+        <IconButton label={t('servers.refresh')} onClick={onRefresh} disabled={loading || (tab === 'world' && waking)}>
           <RotateCw size={18} aria-hidden className={loading ? 'animate-spin' : undefined} />
         </IconButton>
       </div>
-      <div className="server-list">
-        {nothing ? (
-          <div className="flex flex-col items-start gap-2 py-2">
-            {state?.failed ? (
-              <>
-                <p className="text-sm text-text-soft">{t('servers.failed')}</p>
-                <Button onClick={onRefresh} disabled={loading}>
-                  <RotateCw size={18} aria-hidden />
-                  {t('servers.retry')}
-                </Button>
-              </>
-            ) : (
-              <span role="status">
-                <StatusIcon icon={LoaderCircle} spin tone="busy" size={20} label={t('servers.loading')} />
-              </span>
-            )}
-          </div>
-        ) : (
-          <>
-            {state.failed && <p className="pb-1 text-[13px] text-accent-2">{t('servers.stale')}</p>}
-            {state.servers.length === 0 ? (
-              <p className="py-2 text-sm text-text-soft">{t('servers.empty')}</p>
-            ) : (
-              <ul>
-                {state.servers.map((server) => (
-                  <ServerRow
-                    key={server.id}
-                    server={server}
-                    gameVersion={gameVersion}
-                    versions={versions}
-                    names={playerNames?.[server.id]}
-                    namesLoading={playerNames === undefined && Boolean(namesEnabled)}
-                    namesEnabled={namesEnabled}
-                    onRefreshNames={onRefreshNames}
-                    disabled={disabled || waking || loading}
-                    onPlay={onPlay}
-                    onCancelWake={onCancelWake}
-                    join={state.join?.id === server.id ? state.join : undefined}
-                  />
-                ))}
-              </ul>
-            )}
-          </>
-        )}
+      <div
+        role="tablist"
+        aria-label={t('servers.shortTitle')}
+        className="server-tabs"
+        onKeyDown={(event) => {
+          const at = SERVERS_TABS.indexOf(tab), last = SERVERS_TABS.length - 1
+          const next = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[event.key]
+          if (next === undefined) return
+          event.preventDefault()
+          onTab?.(SERVERS_TABS[next]!)
+          event.currentTarget.querySelectorAll<HTMLElement>('[role=tab]')[next]?.focus()
+        }}
+      >
+        {SERVERS_TABS.map((name) => (
+          <button
+            key={name}
+            type="button"
+            role="tab"
+            id={`${id}-${name}`}
+            aria-selected={tab === name}
+            aria-controls={`${id}-panel`}
+            tabIndex={tab === name ? 0 : -1}
+            onClick={() => onTab?.(name)}
+          >
+            {t(`servers.tab.${name}`)}
+          </button>
+        ))}
+      </div>
+      <div key={tab} role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`} className="server-list">
+        {tab === 'world' ? <WorldServers {...props} /> : children}
       </div>
     </section>
   )

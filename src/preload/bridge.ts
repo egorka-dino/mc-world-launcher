@@ -107,7 +107,16 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       play: (code) => call('friends:play', { code }),
       disconnect: (code) => call('friends:disconnect', { code }),
     },
+    external: {
+      state: () => call('external:state'),
+      refresh: (force) => call('external:refresh', { force }),
+      add: (address) => call('external:add', { address }),
+      update: (address, name, version) => call('external:update', { address, name, version }),
+      remove: (address) => call('external:remove', { address }),
+      play: (address) => call('external:play', { address }),
+    },
     on: {
+      externalState: (cb) => subscribe('external:state', cb),
       friendsState: (cb) => subscribe('friends:state', cb),
       friendsOpen: (cb) => subscribe('friends:open', cb),
       gameState: (cb) => subscribe('game:state', cb),

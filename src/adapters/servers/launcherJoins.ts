@@ -23,6 +23,8 @@ export class LauncherJoins {
     version: string
     os: SystemInfo['platform']
     servers: () => readonly LauncherServer[]
+    /** The game has ended; `joined`: every address it got into. */
+    finished?: (joined: ReadonlySet<string>) => void
     fetch?: typeof fetch
   }) {}
 
@@ -31,10 +33,12 @@ export class LauncherJoins {
     const path = join(dir, 'join.json')
     const dispose = () => rm(dir, { recursive: true, force: true }).catch(() => undefined)
     let lastJoin = ''
+    const joined = new Set<string>()
     const poll = async () => {
       // The game can be writing the file while we read it. Retry on the next poll.
       const record = await readFile(path, 'utf8').then(readQuickPlayJoin).catch(() => undefined)
       if (!record) return
+      joined.add(record.address)
       const key = JSON.stringify([record.address, record.playedAt])
       if (key === lastJoin) return
       const matches = this.options.servers().filter(server => serverAddress(server) === record.address)
@@ -64,7 +68,10 @@ export class LauncherJoins {
       handle.onExit(() => {
         stopped = true
         clearTimeout(timer)
-        void pending.then(poll).catch(() => undefined).finally(dispose)
+        void pending.then(poll).catch(() => undefined).finally(() => {
+          this.options.finished?.(joined)
+          return dispose()
+        })
       })
     }
     return { path, watch, dispose }

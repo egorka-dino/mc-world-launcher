@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  BadgeCheck, CircleAlert, Crown, Ellipsis, Folder, Globe, GlobeLock, Link2, LoaderCircle, Moon, Play, Plus, Power, Puzzle, RotateCw, Server, SlidersHorizontal, SquareTerminal,
-  Sun, CircleHelp, Trash2, Unplug, Users, X,
+  BadgeCheck, CircleAlert, Crown, Folder, Globe, GlobeLock, Link2, LoaderCircle, Play, Plus, Power, Puzzle, RotateCw, Server, SlidersHorizontal, SquareTerminal,
+  Trash2, Unplug, Users, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { PublicError } from '@shared/errors'
@@ -14,16 +14,15 @@ import { formatInviteCode } from '@shared/p2pProtocol'
 import { invoke } from '../bridge'
 import { ErrorLine } from '../components/ErrorLine'
 import { HostedServerDialog, typeLabel } from '../components/HostedServerDialog'
+import { HostedStatus, activeHosted, friendStatus, hostedPlay, hostedPower, hostedTile, isHostedBusy } from '../components/HostedParts'
 import { PlayerHead } from '../components/PlayerHead'
 import { StatusIcon } from '../components/Status'
-import { AnchoredPopover } from '../components/ui/AnchoredPopover'
+import { ActionMenu, MenuItem } from '../components/ui/ActionMenu'
+import { AddField } from '../components/ui/AddField'
 import { Button, IconButton } from '../components/ui/Button'
-import { Input } from '../components/ui/Input'
 import { Overlay } from '../components/ui/Overlay'
 import { t } from '../i18n/t'
 import { ServerAddonsScreen } from './ServerAddonsScreen'
-
-const hostedTone = { stopped: 'idle', preparing: 'busy', starting: 'busy', running: 'ok', stopping: 'busy', error: 'error' } as const
 
 async function copyText(text: string) {
   try {
@@ -99,79 +98,46 @@ function ServerActions({ hosted, busy, running, onSite, onEdit, onLog, onFolder,
   onFolder(): void
   onDelete(): void
 }) {
-  const anchor = useRef<HTMLButtonElement>(null)
-  const id = useId()
-  const [focus, setFocus] = useState<'first' | 'last' | null>(null)
-  const label = t('friends.actions', { name: hosted.name })
-  function dismiss(restoreFocus: boolean) {
-    if (restoreFocus) anchor.current?.focus()
-    setFocus(null)
-  }
-
   return (
-    <>
-      <IconButton
-        ref={anchor}
-        className="hosted-action"
-        label={label}
-        aria-haspopup="menu"
-        aria-expanded={focus !== null}
-        aria-controls={focus ? id : undefined}
-        onClick={() => focus ? dismiss(true) : setFocus('first')}
-        onKeyDown={(event) => {
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-          event.preventDefault()
-          setFocus(event.key === 'ArrowUp' ? 'last' : 'first')
-        }}
-      >
-        <Ellipsis size={18} aria-hidden />
-      </IconButton>
-      {focus && (
-        <AnchoredPopover id={id} label={label} anchor={anchor} side="below-end" onDismiss={dismiss} menuFocus={focus}>
-          {hosted.site !== null && (
-            <button type="button" className="hosted-menu-item" role="menuitemcheckbox" aria-label={t('friends.site.label')} aria-checked={hosted.site} tabIndex={-1}
-              onClick={() => { dismiss(true); onSite() }}>
-              <Globe size={16} aria-hidden />
-              {t('friends.site.label')}
-              <span aria-hidden className={hosted.site ? 'ml-auto text-accent' : 'ml-auto text-text-soft'}>
-                {t(hosted.site ? 'friends.site.enabled' : 'friends.site.disabled')}
-              </span>
-            </button>
-          )}
-          <button type="button" className="hosted-menu-item" role="menuitem" aria-disabled={running || busy} tabIndex={-1}
-            onClick={() => { if (!running && !busy) { dismiss(true); onEdit() } }}>
-            <SlidersHorizontal size={16} aria-hidden />
-            {t('friends.edit')}
-          </button>
-          <button type="button" className="hosted-menu-item" role="menuitem" tabIndex={-1}
-            onClick={() => { dismiss(true); onLog() }}>
-            <SquareTerminal size={16} aria-hidden />
-            {t('friends.log')}
-          </button>
-          <button type="button" className="hosted-menu-item" role="menuitem" tabIndex={-1}
-            onClick={() => { dismiss(true); onFolder() }}>
-            <Folder size={16} aria-hidden />
-            {t('friends.folder')}
-          </button>
-          <div role="separator" className="my-1 border-t border-border" />
-          <button type="button" className="hosted-menu-item text-danger-text" role="menuitem" aria-disabled={busy} tabIndex={-1}
-            onClick={() => { if (!busy) { dismiss(true); onDelete() } }}>
-            <Trash2 size={16} aria-hidden />
-            {t('friends.delete')}
-          </button>
-        </AnchoredPopover>
+    <ActionMenu label={t('friends.actions', { name: hosted.name })}>
+      {hosted.site !== null && (
+        <MenuItem role="menuitemcheckbox" aria-label={t('friends.site.label')} aria-checked={hosted.site} onPick={onSite}>
+          <Globe size={16} aria-hidden />
+          {t('friends.site.label')}
+          <span aria-hidden className={hosted.site ? 'ml-auto text-accent' : 'ml-auto text-text-soft'}>
+            {t(hosted.site ? 'friends.site.enabled' : 'friends.site.disabled')}
+          </span>
+        </MenuItem>
       )}
-    </>
+      <MenuItem disabled={running || busy} onPick={onEdit}>
+        <SlidersHorizontal size={16} aria-hidden />
+        {t('friends.edit')}
+      </MenuItem>
+      <MenuItem onPick={onLog}>
+        <SquareTerminal size={16} aria-hidden />
+        {t('friends.log')}
+      </MenuItem>
+      <MenuItem onPick={onFolder}>
+        <Folder size={16} aria-hidden />
+        {t('friends.folder')}
+      </MenuItem>
+      <div role="separator" className="my-1 border-t border-border" />
+      <MenuItem danger disabled={busy} onPick={onDelete}>
+        <Trash2 size={16} aria-hidden />
+        {t('friends.delete')}
+      </MenuItem>
+    </ActionMenu>
   )
 }
 
-function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onAddons, focusAddons }: {
+function HostedServer({ bridge, hosted, host, other, gameLocked, perform, onEdit, onLog, onAddons, focusAddons }: {
   bridge: LauncherBridge
   hosted: HostedServerState
   /** The nickname of the host. */
   host: string | null
   /** The name of another server that runs now: only one can. */
   other: string | undefined
+  gameLocked: boolean
   perform(action: () => Promise<IpcResult<unknown>>): Promise<void>
   onEdit(): void
   onLog(): void
@@ -179,7 +145,8 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onA
   /** The player has just come back from the plugins of this server. */
   focusAddons: boolean
 }) {
-  const busy = hosted.status === 'preparing' || hosted.status === 'starting' || hosted.status === 'stopping'
+  const busy = isHostedBusy(hosted)
+  const power = hostedPower(bridge, hosted, other), play = hostedPlay(hosted, other)
   const running = hosted.status === 'running'
   const [confirm, setConfirm] = useState(false)
   const { addons } = hosted, plugins = addonKind(hosted) === 'plugin'
@@ -202,19 +169,13 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onA
   return (
     <li className="min-w-0 space-y-2" aria-label={hosted.name}>
       <div className="flex items-center gap-3 max-[800px]:gap-2">
-        <span className={`launcher-tile server-tile ${hostedTone[hosted.status] === 'error' ? 'idle' : hostedTone[hosted.status]}`} aria-hidden>
+        <span className={`launcher-tile server-tile ${hostedTile(hosted)}`} aria-hidden>
           <Server size={16} strokeWidth={1.8} />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold" title={hosted.name}>{hosted.name}</p>
           <div className="server-meta">
-            <StatusIcon
-              icon={busy ? LoaderCircle : running ? Sun : hosted.status === 'error' ? CircleAlert : Moon}
-              spin={busy}
-              tone={hostedTone[hosted.status]}
-              size={13}
-              label={t(`friends.status.${hosted.status}`)}
-            />
+            <HostedStatus hosted={hosted} />
             <span>{hosted.config.version}</span>
             <span>{typeLabel[softwareOf(hosted)]}</span>
             {hosted.site !== null && (
@@ -263,14 +224,14 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onA
           </IconButton>
           <IconButton
             className="hosted-action"
-            label={other ? t('friends.otherRuns', { name: other }) : t(running || busy ? 'friends.stop' : 'friends.start')}
-            disabled={hosted.status === 'stopping' || other !== undefined}
-            aria-pressed={running}
-            onClick={() => void perform(() => (running || busy ? bridge.friends.stop : bridge.friends.start)(hosted.id))}
+            label={power.label}
+            disabled={power.disabled}
+            aria-pressed={power.pressed}
+            onClick={() => void perform(power.toggle)}
           >
             <Power size={18} strokeWidth={1.8} aria-hidden />
           </IconButton>
-          <IconButton className="hosted-action" label={t('friends.playOwn')} disabled={!running} onClick={() => void perform(() => bridge.friends.playOwn(hosted.id))}>
+          <IconButton className="hosted-action" label={play.label} disabled={gameLocked || play.disabled} onClick={() => void perform(() => bridge.friends.playOwn(hosted.id))}>
             <Play size={18} strokeWidth={1.8} aria-hidden />
           </IconButton>
           <ServerActions
@@ -347,11 +308,7 @@ function FriendRow({ friend, disabled, onPlay, onForget, onDisconnect }: {
   onDisconnect(): void
 }) {
   const c = friend.connection
-  const status = friend.online === true
-    ? { icon: Sun, tone: 'ok' as const, label: t('friends.serverOnline') }
-    : friend.online === false
-      ? { icon: Moon, tone: 'idle' as const, label: t('friends.serverOffline') }
-      : { icon: CircleHelp, tone: 'idle' as const, label: t('friends.serverUnknown') }
+  const status = friendStatus(friend)
   return (
     <li className="server-row">
       <span className={`launcher-tile server-tile ${status.tone}`} aria-hidden>
@@ -400,44 +357,25 @@ export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
   friends: FriendsState | undefined
   /** The game is busy (installing, running…): no new launch. */
   gameLocked: boolean
-  onNeedNickname(): void
+  /** The nickname is asked for, and then `start` goes on. */
+  onNeedNickname(start: () => Promise<IpcResult<unknown>>): void
 }) {
-  const inputId = useId()
   const [dialog, setDialog] = useState<'create' | HostedServerState | null>(null)
   const [log, setLog] = useState<string[] | null>(null)
   const [addons, setAddons] = useState<{ id: string; open: boolean }>()
-  const [code, setCode] = useState('')
   const [error, setError] = useState<PublicError>()
-  const [adding, setAdding] = useState(false)
-
-  // Online status of the friends' servers while this screen is open.
-  useEffect(() => {
-    void invoke(bridge.friends.refresh)
-    const timer = window.setInterval(() => void invoke(bridge.friends.refresh), 20_000)
-    return () => window.clearInterval(timer)
-  }, [bridge])
 
   async function perform(action: () => Promise<IpcResult<unknown>>) {
     setError(undefined)
     const result = await invoke(action)
     if (!result.ok) {
-      if (result.error.code === 'NICKNAME_REQUIRED' || result.error.code === 'NICKNAME_INVALID') onNeedNickname()
+      if (result.error.code === 'NICKNAME_REQUIRED' || result.error.code === 'NICKNAME_INVALID') onNeedNickname(action)
       else setError(result.error)
     }
   }
 
-  async function add() {
-    if (!code.trim()) return
-    setAdding(true)
-    setError(undefined)
-    const result = await invoke(() => bridge.friends.add(code))
-    setAdding(false)
-    if (result.ok) setCode('')
-    else setError(result.error)
-  }
-
   const servers = friends?.servers ?? []
-  const active = servers.find((s) => s.status !== 'stopped' && s.status !== 'error')
+  const active = activeHosted(servers)
   const full = servers.length >= MAX_HOSTED_SERVERS
   const opened = addons?.open ? servers.find((s) => s.id === addons.id && s.addons) : undefined
   if (opened) return <ServerAddonsScreen key={opened.id} bridge={bridge} server={opened} onBack={() => setAddons({ id: opened.id, open: false })} />
@@ -465,6 +403,7 @@ export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
                 hosted={server}
                 host={friends.nickname}
                 other={active && active.id !== server.id ? active.name : undefined}
+                gameLocked={gameLocked}
                 perform={perform}
                 onEdit={() => setDialog(server)}
                 onAddons={() => setAddons({ id: server.id, open: true })}
@@ -485,20 +424,7 @@ export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
       </section>
       <section className="workspace-panel mt-3" aria-label={t('friends.friendServers')}>
         <h2 className="mb-2 text-lg font-semibold">{t('friends.friendServers')}</h2>
-        <form className="mb-2 flex items-center gap-1" onSubmit={(event) => { event.preventDefault(); void add() }}>
-          <Input
-            id={inputId}
-            aria-label={t('friends.code')}
-            placeholder="XXXX-XXXX"
-            className="min-w-0 flex-1 font-mono"
-            value={code}
-            maxLength={300}
-            onChange={(event) => setCode(event.currentTarget.value)}
-          />
-          <IconButton type="submit" label={t('friends.add')} disabled={adding || !code.trim()}>
-            {adding ? <LoaderCircle size={18} className="animate-spin" aria-hidden /> : <Plus size={18} strokeWidth={1.8} aria-hidden />}
-          </IconButton>
-        </form>
+        <AddField label={t('friends.code')} placeholder="XXXX-XXXX" addLabel={t('friends.add')} onAdd={(code) => bridge.friends.add(code)} />
         {friends && friends.friends.length > 0 && (
           <ul className="grid gap-1">
             {friends.friends.map((friend) => (

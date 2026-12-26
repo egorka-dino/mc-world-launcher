@@ -126,6 +126,8 @@ export class FriendsService {
   /** The latest start. A stop, a removal and the end of the launcher call it off, wherever it is. */
   private launch: { asking: boolean; cancelled: boolean } | null = null
   private closing = false
+  /** The own server the host wants to play on as soon as it works. */
+  private awaited: string | null = null
   /** Friend server the running game was started for: its connection closes when the game stops. */
   private playingOn: string | null = null
   private readonly mobs: MobSupport
@@ -158,6 +160,7 @@ export class FriendsService {
     d.server.onChange(({ status, error }) => {
       const ended = status !== before && (status === 'stopped' || status === 'error')
       before = status
+      if (ended) this.awaited = null
       this.publish()
       this.followNickname()
       if (ended && this.active) void this.afterEnd(this.active, status === 'error' && error?.code === 'LAUNCH_FAILED')
@@ -525,6 +528,9 @@ export class FriendsService {
     this.guarded = this.d.nickname()
     void this.d.net.send({ t: 'host-start', coordinatorUrl: this.url, code: saved.code!, hostToken: saved.hostToken!, serverPort: port, serverDir: join(this.d.serversDir, id), hostNickname: this.guarded, mobPack: featuresOf(saved).includes('mobs'), onlyCandidates: this.d.onlyCandidates })
     this.followNickname()
+    if (this.awaited !== id) return
+    this.awaited = null
+    void this.join(id, port).catch((e: unknown) => this.d.logger.warn('could not join the own server after its start', { error: String(e) }))
   }
 
   /** The server whose support of mobs is being added now. */
@@ -561,6 +567,7 @@ export class FriendsService {
 
   private async halt(): Promise<void> {
     if (this.launch) this.launch.cancelled = true
+    this.awaited = null
     this.hostedOnline = false
     this.peers = []
     // The world is saved even when the network window has nothing to say.
@@ -594,12 +601,24 @@ export class FriendsService {
     return id === this.active ? this.d.server.log() : []
   }
 
+  /** Joins the own server. One that does not work yet is started, and the game follows when it is ready; the state tells how it goes. */
   async playOwn(id: string): Promise<void> {
-    const saved = this.saved(id)
+    this.saved(id)
     const { status, port } = this.d.server.state()
-    if (id !== this.active || status !== 'running' || !port) throw new LauncherError('INVALID_INPUT', { details: 'the server is not running' })
+    if (id === this.active && status === 'running' && port) return this.join(id, port)
+    if (!this.d.nickname()) throw new LauncherError('NICKNAME_REQUIRED')
+    const starting = id === this.active && (this.asking() || status === 'preparing' || status === 'starting')
+    this.awaited = id
+    if (starting) return
+    await this.startServer(id).catch((e: unknown) => {
+      this.awaited = null
+      throw e
+    })
+  }
+
+  private join(id: string, port: number): Promise<void> {
     this.playingOn = null
-    await this.d.play({ host: '127.0.0.1', port }, saved.config.version)
+    return this.d.play({ host: '127.0.0.1', port }, this.saved(id).config.version)
   }
 
   // --- friends' servers -------------------------------------------------------------------------------------------

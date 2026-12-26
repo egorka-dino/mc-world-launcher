@@ -18,6 +18,7 @@ import previewSkin from './assets/preview-skin.png'
 import previewCape from './assets/preview-cape.png'
 import changelog from '../../../CHANGELOG.md?raw'
 import { parseReleaseNotes } from '@shared/releaseNotes.mjs'
+import { createFakeExternal } from './fakeExternal'
 import { createFakeFriends, sampleAddons } from './fakeFriends'
 
 declare const __MCWL_FAKE_ERROR__: string
@@ -87,6 +88,7 @@ const launcherLog = [
 
 export function createFakeBridge(initial: GameState = { kind: 'idle', install: 'missing' }) {
   const fakeFriends = createFakeFriends(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('friends'))
+  const fakeExternal = createFakeExternal(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('external'))
   let game = initial
   let install = game.kind === 'idle' ? game.install : 'missing'
   let missingJava = false
@@ -428,7 +430,9 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
       dismissWhatsNew: async () => ok(undefined),
     },
     friends: fakeFriends.friends,
+    external: fakeExternal.external,
     on: {
+      externalState: fakeExternal.subscribe,
       friendsState: fakeFriends.subscribe,
       friendsOpen: () => () => undefined,
       gameState: states.subscribe,
@@ -538,6 +542,8 @@ export function startPreview(refreshVersions: () => void) {
     fake.bridge.update.whatsNew = async () => ok({ version: notesVersion, notes })
   }
   fake.scenario(query.get('state') ?? __MCWL_FAKE_ERROR__)
+  const tab = query.get('tab')
+  if (tab === 'local' || tab === 'external') void fake.bridge.settings.update({ serversTab: tab })
   if (query.get('nickname') === 'empty') fake.toggleNickname()
   const accounts = query.get('accounts')
   if (accounts !== null) {

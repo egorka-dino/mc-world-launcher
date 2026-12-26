@@ -48,6 +48,8 @@ import { ensureServerJar } from '@adapters/hosting/serverJars'
 import { freePort, spawnServer } from '@adapters/hosting/serverProcess'
 import { HostedServerController } from '@core/services/HostedServer'
 import { FriendsService } from '@core/services/FriendsService'
+import { ExternalServers } from '@core/services/ExternalServers'
+import { pingServer } from '@adapters/servers/serverPing'
 import type { NetPort } from '@core/services/FriendsService'
 import { LauncherLink } from '@core/services/LauncherLink'
 import type { LinkSocketLike, LinkTicket } from '@core/services/LauncherLink'
@@ -113,6 +115,8 @@ export interface Container {
   approveJava: (path: string) => void
   /** Experimental servers for friends. */
   friends: FriendsService
+  /** Third-party servers. */
+  external: ExternalServers
   /** The connection to the MC World site; it does nothing until `start`. */
   link: LauncherLink
 }
@@ -183,11 +187,12 @@ export function createContainer(input: ContainerInput): Container {
     managedJavaPath: (dir) => managedJavaPath(dir, input.system.platform),
     logger,
   })
+  const serversDat = new FileServersDat()
   const servers = new ServerServiceImpl({
     source: new HttpServerListSource(input.serversUrl),
     wakeSource: new HttpServerWakeSource(input.serversUrl),
     cache: new FileServerListCache(join(paths.cacheDir, 'servers.json')),
-    file: new FileServersDat(),
+    file: serversDat,
     store: input.store,
     clock,
     logger,
@@ -199,6 +204,7 @@ export function createContainer(input: ContainerInput): Container {
       version: input.appVersion,
       os: input.system.platform,
       servers: () => servers.state().servers,
+      finished: (joined) => external.gameJoined(joined),
     }) }),
     settings: guardedSettings,
     logger,
@@ -275,7 +281,10 @@ export function createContainer(input: ContainerInput): Container {
     servers: {
       find: (id) => servers.find(id),
       prepareJoin: (server, signal) => servers.prepareJoin(server, signal),
-      syncGameDir: () => servers.syncGameDir(guardedSettings.get().gameDir),
+      syncGameDir: async () => {
+        // MC World first: it says which addresses are its own. Its failure does not keep the player's servers out of the game.
+        await servers.syncGameDir(guardedSettings.get().gameDir).finally(() => external.sync(true))
+      },
     },
     // The game folder is re-checked (guardedSettings) before Fabric and the skin mod are written into it.
     skins: {
@@ -294,6 +303,34 @@ export function createContainer(input: ContainerInput): Container {
         return resourcePacks.prepare(gameDir, versionId, resourcePack, loadResourcePacks)
       },
     },
+  })
+  const gameActive = () => ['launching', 'running', 'stopping'].includes(controller.state().kind)
+  const external: ExternalServers = new ExternalServers({
+    store: input.store,
+    file: serversDat,
+    ping: (address, protocol) => pingServer(address, { protocol }),
+    releases: async () => (await versions.list({ includeUnverified: true })).items.map((item) => item.id),
+    selectedVersion: () => settings.get().selectedVersion,
+    gameDir: () => guardedSettings.get().gameDir,
+    reserved: (dir) => servers.reservedAddresses(dir),
+    gameActive,
+    play: (target, version) => controller.playAt(target, version),
+    clock,
+    logger,
+  })
+  servers.onChange(external.publish)
+  diagnostics.onGameLine((_stream, line) => external.gameLine(line, controller.joinTarget()))
+  let gameWasActive = false
+  controller.subscribe(() => {
+    const active = gameActive()
+    if (gameWasActive && !active) external.gameEnded()
+    gameWasActive = active
+  })
+  let listFolder = settings.get().gameDir
+  settings.onChange(({ gameDir }) => {
+    if (gameDir !== listFolder) void external.sync()
+    else external.publish()
+    listFolder = gameDir
   })
   const hostedServer = new HostedServerController({
     ensureJava: (versionId, signal) => java.ensure(versionId, () => undefined, signal),
@@ -408,6 +445,7 @@ export function createContainer(input: ContainerInput): Container {
     controller,
     approveJava: (path) => approvedJava.approve(path),
     friends,
+    external,
     link,
   }
 }

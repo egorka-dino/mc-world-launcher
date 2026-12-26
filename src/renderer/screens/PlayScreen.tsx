@@ -9,7 +9,7 @@ import type { LauncherServer, ServerListState } from '@shared/servers'
 import type { SessionSummary } from '@shared/session'
 import type { UpdateState } from '@shared/update'
 import { usernameSchema } from '@shared/settings'
-import type { Settings, SettingsPatch } from '@shared/settings'
+import type { ServersTab, Settings, SettingsPatch } from '@shared/settings'
 import { DEFAULT_VERSION } from '@shared/versions'
 import type { VersionList } from '@shared/versions'
 import { invoke } from '../bridge'
@@ -26,10 +26,13 @@ import { CatalogScreen } from './CatalogScreen'
 import { WardrobeScreen } from './WardrobeScreen'
 import { FriendsScreen } from './FriendsScreen'
 import type { FriendsState } from '@shared/friends'
+import type { ExternalServersState } from '@shared/externalServers'
+import { ExternalServers } from '../components/ExternalServers'
+import { LocalServers } from '../components/LocalServers'
 import { Navigation } from '../components/Navigation'
 import type { Destination } from '../components/Navigation'
 import { UpdateBanner, updateBannerState } from '../components/UpdateBanner'
-import { usePlayerNames } from '../hooks/useLauncher'
+import { useFriendsPolling, usePlayerNames } from '../hooks/useLauncher'
 import { useAccountHead } from '../hooks/useAccountHead'
 import { t } from '../i18n/t'
 
@@ -49,8 +52,8 @@ interface PlayScreenProps {
   onSettings(): void
   /** Shows ⌘ shortcuts on macOS and Ctrl elsewhere. */
   mac?: boolean
-  /** `serverId`: the nickname was asked for by "Играть на сервере"; the dialog then joins that server. */
-  onNeedNickname(draft: string, serverId?: string): void
+  /** `start`: the nickname was asked for by a server's Play; the dialog then does that instead of the plain Play. */
+  onNeedNickname(draft: string, start?: () => Promise<IpcResult<unknown>>): void
   onOpenLogs(): void
   onEditNickname?(): void
   onToggleLogs?(): void
@@ -68,6 +71,8 @@ interface PlayScreenProps {
   onDismissUpdate?(): void
   /** Friends servers. */
   friends?: FriendsState | undefined
+  /** Third-party servers. */
+  external?: ExternalServersState | undefined
 }
 
 const settingsErrors = new Set<ErrorCode>([
@@ -109,6 +114,7 @@ export default function PlayScreen({
   servers,
   refreshServers,
   friends,
+  external,
 }: PlayScreenProps) {
   const activeAccount = session?.accounts?.find((account) => account.id === session.activeAccountId)
   const [headRevision, setHeadRevision] = useState(0)
@@ -118,6 +124,10 @@ export default function PlayScreen({
   const [localError, setLocalError] = useState<PublicError>()
   const [pending, setPending] = useState(false)
   const operation = useRef(false)
+  // The saved tab, until the player opens another one.
+  const [openedTab, setTab] = useState<ServersTab>()
+  const tab = openedTab ?? settings?.serversTab ?? 'world'
+  const [refreshing, setRefreshing] = useState(false)
 
   const emptyManifest = versionsError === 'MANIFEST_UNAVAILABLE'
   const lifecycleError = game?.kind === 'error' ? game.error : undefined
@@ -159,7 +169,7 @@ export default function PlayScreen({
     return () => window.removeEventListener('focus', refreshOnFocus)
   }, [bridge, cached, canCheck, emptyManifest, refreshVersions])
 
-  async function perform(action: () => Promise<IpcResult<unknown>>, lock = true, serverId?: string) {
+  async function perform(action: () => Promise<IpcResult<unknown>>, lock = true) {
     if (lock && operation.current) return
     if (lock) {
       operation.current = true
@@ -169,7 +179,7 @@ export default function PlayScreen({
     try {
       const result = await invoke(action)
       if (!result.ok) {
-        if (nicknameErrors.has(result.error.code)) onNeedNickname(draft, serverId)
+        if (nicknameErrors.has(result.error.code)) onNeedNickname(draft, action === bridge.game.primary ? undefined : action)
         else setLocalError(result.error)
       }
     } finally {
@@ -190,10 +200,23 @@ export default function PlayScreen({
     return perform(state?.kind === 'error' ? bridge.game.retry : bridge.game.primary)
   }
 
-  function playServer(server: LauncherServer) {
+  /** Play of any server in the panel. */
+  function launch(action: () => Promise<IpcResult<void>>) {
     if (accountBlocked) return
-    if (!valid) return onNeedNickname(draft, server.id)
-    return perform(() => bridge.game.playServer(server.id), true, server.id)
+    if (!valid) return onNeedNickname(draft, action)
+    void perform(action)
+  }
+
+  function openTab(next: ServersTab) {
+    setTab(next)
+    void updateSettings({ serversTab: next })
+  }
+
+  async function refreshTab() {
+    if (tab === 'world') return refreshServers?.()
+    setRefreshing(true)
+    await invoke<unknown>(tab === 'local' ? bridge.friends.refresh : () => bridge.external.refresh(true))
+    setRefreshing(false)
   }
 
   function refresh() {
@@ -233,6 +256,8 @@ export default function PlayScreen({
   const noVersions = Boolean(versions && versions.items.length === 0)
   const showLog = Boolean(logScreen)
   const banner = updateBannerState(update)
+  const releaseIds = releases?.items.map((item) => item.id)
+  useFriendsPolling(bridge, !showLog && (destination === 'friends' || tab === 'local'))
 
   return (
     <>
@@ -259,7 +284,7 @@ export default function PlayScreen({
               onSkinChanged={() => setHeadRevision((value) => value + 1)}
             />
           ) : destination === 'friends' && friends ? (
-            <FriendsScreen bridge={bridge} friends={friends} gameLocked={launchLocked || accountBlocked} onNeedNickname={() => onNeedNickname(draft)} />
+            <FriendsScreen bridge={bridge} friends={friends} gameLocked={launchLocked || accountBlocked} onNeedNickname={(start) => onNeedNickname(draft, start)} />
           ) : destination === 'catalog' ? (
             <CatalogScreen key={JSON.stringify([settings?.gameDir, selected])} bridge={bridge.mods} version={selected} locked={launchLocked} />
           ) : (
@@ -281,12 +306,21 @@ export default function PlayScreen({
             namesEnabled={Boolean(namesAccountId)}
             onRefreshNames={playerNames.refresh}
             gameVersion={selected}
-            versions={releases?.items.map((item) => item.id)}
+            versions={releaseIds}
             disabled={accountBlocked || launchLocked}
-            onRefresh={() => refreshServers?.()}
-            onPlay={(server) => void playServer(server)}
+            onRefresh={() => void refreshTab()}
+            onPlay={(server: LauncherServer) => launch(() => bridge.game.playServer(server.id))}
             onCancelWake={() => void perform(bridge.servers.cancelWake, false)}
-          />
+            tab={tab}
+            onTab={openTab}
+            refreshing={refreshing}
+          >
+            {tab === 'local' ? (
+              <LocalServers bridge={bridge} friends={friends} locked={accountBlocked || launchLocked} onLaunch={launch} onCreate={() => onNavigate?.('friends')} />
+            ) : (
+              <ExternalServers bridge={bridge} state={external} versions={releaseIds ?? []} locked={accountBlocked || launchLocked} onLaunch={launch} />
+            )}
+          </ServersPanel>
         )}
       </div>
       {activeAccount && accountBlocked && (

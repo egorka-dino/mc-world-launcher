@@ -21,7 +21,7 @@ export interface ServerListCache {
 export interface ServerServiceDeps {
   source: ServerListSource
   cache: ServerListCache
-  file: ServersDatFile
+  file: Pick<ServersDatFile, 'sync'>
   store: KeyValueStore
   clock: Clock
   logger: Logger
@@ -124,6 +124,11 @@ export class ServerServiceImpl implements ServerService {
     const { managed, changed } = await this.d.file.sync(gameDir, wanted, managedAll[gameDir] ?? [])
     this.d.store.set(MANAGED_KEY, { ...managedAll, [gameDir]: managed })
     if (changed) this.d.logger.info('servers.dat updated', { servers: managed.length })
+  }
+
+  /** Addresses that are not the player's own servers: the current list and what the launcher wrote into this folder before. */
+  reservedAddresses(gameDir: string): string[] {
+    return [...this.current.servers.map(serverAddress), ...(this.managedMap()[gameDir] ?? [])]
   }
 
   private managedMap(): Record<string, string[]> {

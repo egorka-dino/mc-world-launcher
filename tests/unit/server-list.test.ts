@@ -132,7 +132,7 @@ function service(opts: { fetch?: () => Promise<ServerList>; cached?: CachedServe
   const source: ServerListSource = { fetch: vi.fn(opts.fetch ?? (async () => parseServerList(api))) }
   let saved = opts.cached
   const cache: ServerListCache = { read: async () => saved, write: vi.fn(async (e: CachedServerList) => void (saved = e)) }
-  const file: ServersDatFile & { calls: unknown[][] } = {
+  const file: Pick<ServersDatFile, 'sync'> & { calls: unknown[][] } = {
     calls: [],
     sync: vi.fn(async (dir: string, wanted: readonly { ip: string }[], before: readonly string[]) => {
       file.calls.push([dir, wanted, before])
