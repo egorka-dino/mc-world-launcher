@@ -12,7 +12,7 @@ describe('commands from the site', () => {
   ])('accepts %s', (command) => expect(isAllowedCommand(command)).toBe(true))
 
   it.each([
-    'op Steve', 'stop', '/give Steve minecraft:diamond', 'give Steve minecraft:diamond\nop Steve', 'give Steve minecraft:diamond\rop Steve', 'give Steve minecraft:diamond\u2028op Steve', 'give Steve minecraft:diamond\u0085op', ' give Steve minecraft:diamond',
+    'op Steve', 'deop Steve', 'execute as Steve run op Alex', 'minecraft:op Alex', 'stop', '/give Steve minecraft:diamond', 'give Steve minecraft:diamond\nop Steve', 'give Steve minecraft:diamond\rop Steve', 'give Steve minecraft:diamond\u2028op Steve', 'give Steve minecraft:diamond\u0085op', ' give Steve minecraft:diamond',
     'execute as Steve run op Steve', 'execute in minecraft:overworld positioned 0 0 0 run op Steve', 'function a:b', 'summon minecraft:command_block_minecart ~ ~ ~ {Command:"op Steve"}',
     'summon minecraft:pig ~ ~ ~ {Passengers:[{id:"minecraft:command_block_minecart",Command:"stop"}]}', 'summon minecraft:zombie', 'give',
     String.raw`summon minecraft:pig ~ ~ ~ {Passengers:[{id:"minecraft:\u0063ommand_block_minecart",Command:"stop"}]}`, String.raw`summon minecraft:pig ~ ~ ~ {Passengers:[{id:"minecraft:\x63ommand_block_minecart"}]}`,
@@ -30,7 +30,7 @@ describe('actions from the site', () => {
     expect(linkActionSchema.options.map((o) => o.shape.kind.value).sort()).toEqual([...LINK_ACTION_KINDS].sort())
   })
   it.each([
-    { kind: 'shell.run', command: 'rm' }, { kind: 'server.start', jar: 'x.jar' }, { kind: 'server.stop', evenWithPlayers: 'yes' }, { kind: 'command.run', command: 'stop' },
+    { kind: 'shell.run', command: 'rm' }, { kind: 'server.op', player: 'Steve' }, { kind: 'friends.operator', nickname: 'Steve', on: true }, { kind: 'server.start', jar: 'x.jar' }, { kind: 'server.stop', evenWithPlayers: 'yes' }, { kind: 'command.run', command: 'stop' },
     { kind: 'command.run', command: 'give Steve minecraft:stick', as: 'Steve run op' }, { kind: 'mob.install', mob: '../x', file }, { kind: 'mob.install', mob: 'x', file: { ...file, url: 'https://evil' } },
     { kind: 'mob.install', mob: 'x', file: { ...file, size: 1e9 } }, { kind: 'mob.summon', mob: 'x', player: 'a b' }, { kind: 'datapack.install', pack: 'a/b', file, load: true },
     { kind: 'placement.control', pack: 'x', step: 'delete' }, { kind: 'pack.set', pack: { sha256: 'a'.repeat(64), sha1: 'b'.repeat(40), required: true, prompt: 'a\nlevel-name=..' } },

@@ -1,4 +1,5 @@
 import { createConnection, createServer } from 'node:net'
+import { refuseNickname } from '@core/services/Operators'
 import type { NetCommand, NetEvent } from '@shared/netWorker'
 import { GuestAgent, P2pError } from './guestAgent'
 export type { NetCommand, NetEvent } from '@shared/netWorker'
@@ -29,10 +30,13 @@ export function createNetWorker(
       host = new HostAgent({
         coordinatorUrl: cmd.coordinatorUrl, code: cmd.code, hostToken: cmd.hostToken, serverPort: cmd.serverPort, mobPack: cmd.mobPack,
         peer: rtc.peer, socket: rtc.socket, log, onlyCandidates: cmd.onlyCandidates, diag,
+        hostNickname: cmd.hostNickname, refuse: (host_, nickname, verified) => refuseNickname(cmd.serverDir, host_, nickname, verified),
         connect: (port) => createConnection({ host: '127.0.0.1', port }),
         onState: (s) => emit({ t: 'host-state', online: s.online, peers: s.peers }),
       })
       host.start()
+    } else if (cmd.t === 'host-nickname') {
+      host?.setHostNickname(cmd.nickname)
     } else if (cmd.t === 'host-stop') {
       host?.stop()
       host = null

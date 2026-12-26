@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   BadgeCheck, CircleAlert, Crown, Folder, Globe, Link2, LoaderCircle, Moon, Play, Plus, Power, Server, SlidersHorizontal, SquareTerminal,
   Sun, CircleHelp, Trash2, Unplug, Users, X,
@@ -39,11 +40,49 @@ async function copyText(text: string) {
   }
 }
 
-function PeerRow({ peer }: { peer: HostedPeer }) {
+/** The rights of a player on this server. Only a nickname confirmed by MC World gets them: any other can be typed by anybody. */
+function OperatorButton({ nickname, operator, host, verified, playing, onChange }: {
+  nickname: string
+  operator: boolean
+  host: boolean
+  verified: boolean
+  playing: boolean
+  onChange(on: boolean): Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const locked = host || (!operator && !(verified && playing))
+  const label = host ? t('friends.op.host') : locked ? t(verified ? 'friends.op.join' : 'friends.op.account') : t(operator ? 'friends.op.take' : 'friends.op.give', { name: nickname })
+  return (
+    <IconButton
+      wrapperClassName="ml-auto"
+      label={label}
+      aria-pressed={operator}
+      disabled={locked || busy}
+      onClick={async () => {
+        setBusy(true)
+        await onChange(!operator)
+        setBusy(false)
+      }}
+    >
+      <Crown size={16} strokeWidth={1.8} aria-hidden />
+    </IconButton>
+  )
+}
+
+function PlayerRow({ nickname, peer, children }: { nickname: string; peer: HostedPeer | undefined; children: ReactNode }) {
   return (
     <li className="flex items-center gap-2 py-1 text-sm">
-      <PlayerHead nickname={peer.nickname} size={22} />
-      <span className="font-mono">{peer.nickname}</span>
+      <PlayerHead nickname={nickname} size={22} />
+      <span className="font-mono">{nickname}</span>
+      {peer && <PeerStatus peer={peer} />}
+      {children}
+    </li>
+  )
+}
+
+function PeerStatus({ peer }: { peer: HostedPeer }) {
+  return (
+    <>
       {peer.verified && <StatusIcon icon={BadgeCheck} tone="ok" size={14} label={t('friends.verified')} />}
       {peer.state === 'connecting' && <StatusIcon icon={LoaderCircle} spin tone="busy" size={14} label={t('friends.connecting')} />}
       {peer.state === 'connected' && (
@@ -52,13 +91,15 @@ function PeerRow({ peer }: { peer: HostedPeer }) {
         </span>
       )}
       {peer.state === 'failed' && <StatusIcon icon={CircleAlert} tone="error" size={14} label={`${t('friends.failed')}: ${peer.reason ?? ''}`} />}
-    </li>
+    </>
   )
 }
 
-function HostedServer({ bridge, hosted, other, perform, onEdit, onLog }: {
+function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog }: {
   bridge: LauncherBridge
   hosted: HostedServerState
+  /** The nickname of the host. */
+  host: string | null
   /** The name of another server that runs now: only one can. */
   other: string | undefined
   perform(action: () => Promise<IpcResult<unknown>>): Promise<void>
@@ -68,6 +109,20 @@ function HostedServer({ bridge, hosted, other, perform, onEdit, onLog }: {
   const busy = hosted.status === 'preparing' || hosted.status === 'starting' || hosted.status === 'stopping'
   const running = hosted.status === 'running'
   const [confirm, setConfirm] = useState(false)
+  // Who plays without a connection of a friend plays on this computer: the host.
+  const local = hosted.players.filter((name) => name === host || !hosted.peers.some((p) => p.nickname === name))
+  // A friend with the nickname of the host is connected but never let into the game.
+  const isHost = (name: string) => name.toLowerCase() === host?.toLowerCase()
+  const crown = (nickname: string, peer?: HostedPeer) => (
+    <OperatorButton
+      nickname={nickname}
+      operator={hosted.operators.includes(nickname)}
+      host={isHost(nickname)}
+      verified={peer?.verified ?? false}
+      playing={hosted.players.includes(nickname)}
+      onChange={(on) => perform(() => bridge.friends.operator(hosted.id, nickname, on))}
+    />
+  )
   return (
     <li className="space-y-2" aria-label={hosted.name}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -142,9 +197,10 @@ function HostedServer({ bridge, hosted, other, perform, onEdit, onLog }: {
         <progress className="h-1.5 w-full accent-[var(--color-accent)]" value={hosted.progress} max={1} />
       )}
       <ErrorLine error={hosted.error} />
-      {running && hosted.peers.length > 0 && (
+      {running && hosted.peers.length + local.length > 0 && (
         <ul aria-label={t('friends.players')} className="border-t border-border pt-1">
-          {hosted.peers.map((peer) => <PeerRow key={peer.peer} peer={peer} />)}
+          {local.map((name) => <PlayerRow key={name} nickname={name} peer={undefined}>{crown(name)}</PlayerRow>)}
+          {hosted.peers.map((peer) => <PlayerRow key={peer.peer} nickname={peer.nickname} peer={peer}>{!isHost(peer.nickname) && crown(peer.nickname, peer)}</PlayerRow>)}
         </ul>
       )}
       {confirm && (
@@ -298,6 +354,7 @@ export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
                 key={server.id}
                 bridge={bridge}
                 hosted={server}
+                host={friends.nickname}
                 other={active && active.id !== server.id ? active.name : undefined}
                 perform={perform}
                 onEdit={() => setDialog(server)}

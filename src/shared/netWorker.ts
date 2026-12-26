@@ -4,7 +4,8 @@ import type { HostedPeer, PathInfo } from './friends'
 
 /** Commands from main to the network window. */
 export type NetCommand =
-  | { t: 'host-start'; coordinatorUrl: string; code: string; hostToken: string; serverPort: number; /** Friends may take the pack with mobs from this server. */ mobPack?: boolean; onlyCandidates?: string | undefined }
+  | { t: 'host-start'; coordinatorUrl: string; code: string; hostToken: string; serverPort: number; /** Its folder: ops.json is there. */ serverDir: string; hostNickname: string | null; /** Friends may take the pack with mobs from this server. */ mobPack?: boolean; onlyCandidates?: string | undefined }
+  | { t: 'host-nickname'; nickname: string | null }
   | { t: 'host-stop' }
   | { t: 'guest-connect'; id: number; coordinatorUrl: string; code: string; ticket: string; onlyCandidates?: string | undefined }
   | { t: 'guest-close'; code: string }

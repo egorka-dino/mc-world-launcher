@@ -1,6 +1,11 @@
 import { createConnection, createServer } from 'node:net'
 import type { AddressInfo, Server, Socket } from 'node:net'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { offlineUuid } from '../../src/core/offlineUuid'
+import { refuseNickname } from '../../src/core/services/Operators'
 import { HostAgent } from '../../src/adapters/p2p/hostAgent'
 import { handshakePacket, loginStartPacket } from '../../src/adapters/p2p/mcHandshake'
 import type { PeerLike, SocketLike } from '../../src/adapters/p2p/rtc'
@@ -33,7 +38,11 @@ function fakePeer(): PeerLike {
 const servers: Server[] = []
 afterEach(() => { for (const s of servers.splice(0)) s.close() })
 
-async function setup(mobPack = false) {
+interface Who { nickname?: string; verified?: boolean; host?: string | null; ops?: string }
+
+async function setup(mobPack = false, who: Who = {}) {
+  const dir = await mkdtemp(resolve(tmpdir(), 'mcwl-gate-'))
+  if (who.ops !== undefined) await writeFile(resolve(dir, 'ops.json'), who.ops)
   const accepted: Socket[] = []
   const received: Buffer[] = []
   const srv = createServer((s) => { accepted.push(s); s.on('data', (d: Buffer) => received.push(d)) })
@@ -44,6 +53,7 @@ async function setup(mobPack = false) {
   const peers: PeerLike[] = []
   const agent = new HostAgent({
     coordinatorUrl: 'https://coordinator.test', code: 'ABCDEFGH', hostToken: 't', serverPort: port, mobPack,
+    hostNickname: who.host === undefined ? 'Host_1' : who.host, refuse: (host, nickname, verified) => refuseNickname(dir, host, nickname, verified),
     peer: () => { const p = fakePeer(); peers.push(p); return p },
     socket: () => ws,
     connect: (p) => createConnection({ host: '127.0.0.1', port: p }),
@@ -52,14 +62,14 @@ async function setup(mobPack = false) {
   })
   agent.start()
   ws.onopen?.({})
-  ws.onmessage?.({ data: JSON.stringify({ t: 'join', peer: 'p1', nickname: 'Alex_99', verified: false }) })
+  ws.onmessage?.({ data: JSON.stringify({ t: 'join', peer: 'p1', nickname: who.nickname ?? 'Alex_99', verified: who.verified ?? false }) })
   const open = (bytes: Uint8Array) => {
     const [guest, host] = FakeChannel.pair('mc')
     peers[0]!.ondatachannel?.({ channel: host })
     guest.send(bytes)
     return { guest, host }
   }
-  return { agent, accepted, received, open, ws }
+  return { agent, accepted, received, open, ws, dir }
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -135,6 +145,60 @@ describe('host gate', () => {
     await wait(100)
     expect(accepted).toHaveLength(0)
     agent.stop()
+  })
+
+  const ops = (...names: string[]) => JSON.stringify(names.map((name) => ({ uuid: offlineUuid(name), name, level: 4, bypassesPlayerLimit: false })))
+  const enter = async (who: Who) => {
+    const m = await setup(false, who)
+    const said: string[] = []
+    const { guest } = m.open(join(handshakePacket(775, 'localhost', 1, 2), loginStartPacket(who.nickname ?? 'Alex_99')))
+    guest.onmessage = (ev) => said.push(Buffer.from(ev.data as Uint8Array).toString('utf8'))
+    await wait(100)
+    return { ...m, guest, said: () => said.join('') }
+  }
+
+  // The coordinator remembers only the nickname the host had when the room was made, so these tickets are possible.
+  it.each([
+    ['the nickname of the host', { nickname: 'Host_1' }, /хозяина/],
+    ['the nickname of the host in other letters, even confirmed', { nickname: 'hOST_1', verified: true }, /хозяина/],
+    ['the nickname of an operator without an account', { nickname: 'Oper', ops: ops('Oper') }, /оператора/],
+    ['any nickname without an account when nobody can read the list', { ops: '[{"uuid":' }, /оператора/],
+  ])('refuses %s and says why', async (_name, who, reason) => {
+    const m = await enter(who)
+    expect(m.accepted).toHaveLength(0)
+    expect(m.guest.readyState).toBe('closed')
+    expect(m.said()).toMatch(reason)
+    m.agent.stop()
+  })
+
+  it.each([
+    ['an operator confirmed by MC World', { nickname: 'Oper', verified: true, ops: ops('Oper') }],
+    ['a friend without rights', { ops: ops('Oper') }],
+  ])('lets in %s', async (_name, who) => {
+    const m = await enter(who)
+    expect(m.accepted).toHaveLength(1)
+    m.agent.stop()
+  })
+
+  it('an operator made in the game counts from the next login', async () => {
+    const m = await enter({ ops: ops() })
+    expect(m.accepted).toHaveLength(1)
+    await writeFile(resolve(m.dir, 'ops.json'), ops('Alex_99'))
+    m.open(join(handshakePacket(775, 'localhost', 1, 2), loginStartPacket('Alex_99')))
+    await wait(100)
+    expect(m.accepted).toHaveLength(1)
+    m.agent.stop()
+  })
+
+  it('a friend who plays under the new nickname of the host leaves the game and cannot return', async () => {
+    const m = await enter({})
+    expect(m.guest.readyState).toBe('open')
+    m.agent.setHostNickname('alex_99')
+    expect(m.guest.readyState).toBe('closed')
+    m.open(join(handshakePacket(775, 'localhost', 1, 2), loginStartPacket('Alex_99')))
+    await wait(100)
+    expect(m.accepted).toHaveLength(1)
+    m.agent.stop()
   })
 
   it('pings the coordinator and answers the offer through it', async () => {

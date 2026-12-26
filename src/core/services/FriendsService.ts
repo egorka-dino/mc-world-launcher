@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { LauncherError, isLauncherError, publicError, toPublicError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
+import { PLAYER_RE } from '@shared/linkActions'
 import { COORDINATOR_URL, HOSTED_FEATURES, MAX_HOSTED_SERVERS, describePath, hostedConfigSchema } from '@shared/friends'
 import type { FriendConnection, FriendServer, FriendsState, HostedConfig, HostedFeature, HostedPeer, HostedServerState, PathInfo } from '@shared/friends'
 import type { Unsubscribe } from '@shared/ipc'
@@ -11,6 +12,7 @@ import type { CoordinatorError, CreateRoomRequest, CreateRoomResponse, RoomInfo,
 import type { NetCommand, NetEvent } from '@shared/netWorker'
 import type { JoinTarget } from '@shared/servers'
 import type { KeyValueStore, Logger } from '../ports'
+import { isOperator, readOperators, rememberOperators, writeOperator } from './Operators'
 import { levelName } from './HostedServer'
 import type { HostedServerController } from './HostedServer'
 import { MobSupport } from './MobSupport'
@@ -73,6 +75,8 @@ interface SavedHosted extends ChangingServer {
   hostToken: string | null
   /** The MC World account that manages it from the site: whoever was signed in when it was made, or who chose it later. */
   owner?: string | null
+  /** The nickname of the host that the launcher itself made an operator. One that was in ops.json before is not written here. */
+  operator?: string | null
 }
 const featuresOf = (s: SavedHosted): HostedFeature[] => HOSTED_FEATURES.filter((f) => s.features?.includes(f))
 type SavedFriend = Pick<FriendServer, 'code' | 'name' | 'version' | 'type' | 'hostNickname'>
@@ -120,6 +124,11 @@ export class FriendsService {
   /** Friend server the running game was started for: its connection closes when the game stops. */
   private playingOn: string | null = null
   private readonly mobs: MobSupport
+  /** The nickname of the host the server was set up for; undefined — still to be done. */
+  private crowned: string | null | undefined
+  /** The nickname of the host that no friend may use, as the network window knows it. */
+  private guarded: string | null = null
+  private crowning: Promise<void> = Promise.resolve()
 
   constructor(private readonly d: FriendsDeps) {
     this.mobs = new MobSupport({
@@ -128,11 +137,15 @@ export class FriendsService {
         saved: (id) => this.saved(id), list: () => this.savedServers(), patch: (id, patch) => void this.patch(id, patch),
         dir: (id) => join(d.serversDir, id), level: async (id) => levelName(await d.server.properties(join(d.serversDir, id))),
         begin: (id, features, spawned) => this.begin(id, features, spawned).then(({ ready }) => ready),
+        crown: (id) => this.crown(id),
         open: (id, port) => this.open(id, port), halt: () => this.halt(),
         running: (id) => this.active === id && d.server.state().status === 'running', closing: () => this.closing, changed: () => void this.publish(),
       },
     })
-    d.server.onChange(() => this.publish())
+    d.server.onChange(() => {
+      this.publish()
+      this.followNickname()
+    })
     d.net.onEvent((e) => this.onNet(e))
     d.onGameStopped(() => {
       const code = this.playingOn
@@ -189,14 +202,14 @@ export class FriendsService {
       const status = asking || hidden ? 'preparing' : snap?.status ?? 'stopped'
       return {
         id: saved.id, name: saved.name, config: saved.config, features: featuresOf(saved), status, progress: snap?.progress ?? work?.progress, code: saved.code,
-        online: running && this.hostedOnline, peers: running ? this.peers : [], players: running ? snap.players : [],
+        online: running && this.hostedOnline, peers: running ? this.peers : [], players: running ? snap.players : [], operators: running ? snap.operators : [],
         error: active && !asking && !work ? snap?.error ?? this.hostError : undefined, site: account ? saved.owner === account : null,
       }
     })
     const friends = this.savedFriends().map((f): FriendServer => ({
       ...f, online: this.online.get(f.code) ?? null, connection: this.connections.get(f.code) ?? { state: 'idle' },
     }))
-    return { servers, friends, link: this.link }
+    return { servers, friends, link: this.link, nickname: this.d.nickname() }
   }
 
   onChange(cb: (s: FriendsState) => void): Unsubscribe {
@@ -218,8 +231,69 @@ export class FriendsService {
     this.publish()
   }
 
-  /** Another account was selected, or its sign-in has ended. */
-  readonly accountChanged = (): void => void this.publish()
+  /** Another account or nickname was selected, or the sign-in has ended. */
+  readonly accountChanged = (): void => {
+    this.publish()
+    this.followNickname()
+  }
+
+  // --- operators --------------------------------------------------------------------------------------------------
+
+  /**
+   * The host changed the nickname while the server works, and maybe has joined under the new one by now. A server that does not work
+   * learns it at its next start.
+   */
+  private followNickname(): void {
+    const id = this.active
+    if (id && this.d.server.state().status === 'running' && this.crowned !== this.d.nickname()) void this.crown(id)
+  }
+
+  /** The host is an operator of the own server, under the nickname of now and no other. A failure is not worth a server that does not start. */
+  private crown(id: string): Promise<void> {
+    this.crowning = this.crowning.then(() => this.crownNow(id)).catch((e: unknown) => this.d.logger.warn('could not make the host an operator', { error: String(e) }))
+    return this.crowning
+  }
+
+  private async crownNow(id: string): Promise<void> {
+    if (!this.savedServers().some((s) => s.id === id)) return
+    const { server, net, serversDir } = this.d, dir = join(serversDir, id), host = this.d.nickname(), before = this.saved(id).operator ?? null
+    const running = this.active === id && server.state().status === 'running'
+    this.crowned = host
+    // No friend may keep playing under this nickname when it gets the rights.
+    if (running && this.guarded !== host) {
+      await net.send({ t: 'host-nickname', nickname: host })
+      this.guarded = host
+    }
+    let list = await readOperators(dir)
+    if (!list) throw new Error('ops.json cannot be read')
+    const set = async (nickname: string, on: boolean) => {
+      if (!running) list = await writeOperator(dir, list!, nickname, on)
+      else if (!(await server.setOperator(nickname, on))) throw new Error(`the server did not change the rights of ${nickname}`)
+    }
+    // The old one goes first and stays remembered until it is gone. Operators the launcher did not make itself are not touched.
+    if (before !== null && before !== host && isOperator(list, before)) await set(before, false)
+    const known = host !== null && isOperator(list, host)
+    const own = host !== null && (!known || before === host) ? host : null
+    if (own !== before) this.patch(id, { operator: own })
+    if (host !== null && !known) {
+      if (running && !server.state().players.includes(host)) this.crowned = undefined // when the host joins
+      else await set(host, true)
+    }
+    if (!running) await rememberOperators(dir, list)
+  }
+
+  /** The host presses the crown next to a player. Never called for the site. */
+  async setOperator(id: string, nickname: string, on: boolean): Promise<FriendsState> {
+    if (!PLAYER_RE.test(nickname)) throw new LauncherError('INVALID_INPUT', { details: 'not a nickname' })
+    if (this.state().servers.find((s) => s.id === id)?.status !== 'running') throw new LauncherError('INVALID_INPUT', { details: 'the server is not running' })
+    if (nickname.toLowerCase() === this.d.nickname()?.toLowerCase()) throw new LauncherError('INVALID_INPUT', { details: 'the host is always an operator' })
+    // Anybody can come with an unconfirmed nickname: the rights would go to whoever types it next.
+    if (on && !this.peers.some((p) => p.nickname === nickname && p.verified)) throw new LauncherError('INVALID_INPUT', { details: 'the nickname is not confirmed by MC World' })
+    if (on && !this.d.server.state().players.includes(nickname)) throw new LauncherError('INVALID_INPUT', { details: 'the player is not in the game' })
+    if (!(await this.d.server.setOperator(nickname, on))) throw new LauncherError('UNKNOWN', { details: 'the server did not change ops.json' })
+    this.d.logger.info('operator rights changed', { nickname, on })
+    return this.publish()
+  }
 
   /** The player lets the account of this launcher manage the server from the site, or takes that back. */
   setSite(id: string, on: boolean): FriendsState {
@@ -304,6 +378,7 @@ export class FriendsService {
     try {
       if (first) await first()
       await this.ensureRoom(id)
+      if (!launch.cancelled) await this.crown(id)
       // Stopped, removed or closed while the coordinator was answering: nothing may start behind the back of the player.
       if (launch.cancelled) throw new LauncherError('CANCELLED')
     } catch (e) {
@@ -324,7 +399,9 @@ export class FriendsService {
     if (this.launch?.cancelled || this.active !== id) return
     const saved = this.saved(id)
     this.d.logger.info('friends room going online', { code: saved.code })
-    void this.d.net.send({ t: 'host-start', coordinatorUrl: this.url, code: saved.code!, hostToken: saved.hostToken!, serverPort: port, mobPack: featuresOf(saved).includes('mobs'), onlyCandidates: this.d.onlyCandidates })
+    this.guarded = this.d.nickname()
+    void this.d.net.send({ t: 'host-start', coordinatorUrl: this.url, code: saved.code!, hostToken: saved.hostToken!, serverPort: port, serverDir: join(this.d.serversDir, id), hostNickname: this.guarded, mobPack: featuresOf(saved).includes('mobs'), onlyCandidates: this.d.onlyCandidates })
+    this.followNickname()
   }
 
   /** The server whose support of mobs is being added now. */

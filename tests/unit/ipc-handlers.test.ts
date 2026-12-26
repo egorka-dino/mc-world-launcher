@@ -373,7 +373,7 @@ describe('preload bridge', () => {
     await b.wardrobe.select(account, 'capes', null, item)
     const cfg = { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 } as const
     await b.friends.state(); await b.friends.create('Мир', cfg, true); await b.friends.update('srv', cfg)
-    await b.friends.start('srv'); await b.friends.stop('srv'); await b.friends.remove('srv'); await b.friends.site('srv', true); await b.friends.playOwn('srv'); await b.friends.serverLog('srv')
+    await b.friends.start('srv'); await b.friends.stop('srv'); await b.friends.remove('srv'); await b.friends.site('srv', true); await b.friends.operator('srv', 'Alex', true); await b.friends.playOwn('srv'); await b.friends.serverLog('srv')
     await b.friends.openServerDir('srv'); await b.friends.add('P9MXR4TA'); await b.friends.forget('P9MXR4TA'); await b.friends.refresh()
     await b.friends.connect('P9MXR4TA'); await b.friends.play('P9MXR4TA'); await b.friends.disconnect('P9MXR4TA')
   }

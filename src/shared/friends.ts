@@ -101,6 +101,8 @@ export interface HostedServerState {
   peers: HostedPeer[]
   /** Everybody on the server now, the owner too. */
   players: string[]
+  /** The nicknames with the rights of an operator, while the server runs. */
+  operators: string[]
   error?: PublicError | undefined
   /** The signed-in MC World account manages it from the site; null — nobody is signed in. */
   site: boolean | null
@@ -128,6 +130,8 @@ export interface FriendsState {
   friends: FriendServer[]
   /** The MC World site can manage the servers: `off` — no account is selected or its sign-in has ended. */
   link: 'off' | 'connecting' | 'on'
+  /** The nickname of the player of this launcher: the host of the servers above. */
+  nickname: string | null
 }
 
 

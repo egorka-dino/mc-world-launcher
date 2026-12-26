@@ -85,7 +85,7 @@ export function inspectHandshake(buf: Uint8Array, mobPack = false): HandshakeVer
   return { kind: 'login', name: name.value }
 }
 
-// --- encoding (tests and the scripted end-to-end client) ---------------------------------------------------------------
+// --- encoding (the refusal of the gate, tests and the scripted end-to-end client) ---------------------------------------------------------------
 
 export function varInt(value: number): number[] {
   const out: number[] = []
@@ -112,6 +112,9 @@ export function packet(id: number, body: number[]): Uint8Array {
 export function handshakePacket(protocol: number, host: string, port: number, nextState: 1 | 2 | 3): Uint8Array {
   return packet(0x00, [...varInt(protocol), ...str(host), (port >> 8) & 0xff, port & 0xff, ...varInt(nextState)])
 }
+
+/** Says to the game why it may not come in: the login disconnect, whose text is JSON in every version. */
+export const loginDisconnectPacket = (text: string): Uint8Array => packet(0x00, str(JSON.stringify({ text })))
 
 /** Login Start as sent since 1.20.2: name + UUID. */
 export function loginStartPacket(name: string, uuid = new Uint8Array(16)): Uint8Array {

@@ -92,6 +92,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       stop: (id) => call('friends:stop', { id }),
       remove: (id) => call('friends:delete', { id }),
       site: (id, on) => call('friends:site', { id, on }),
+      operator: (id, nickname, on) => call('friends:operator', { id, nickname, on }),
       playOwn: (id) => call('friends:playOwn', { id }),
       serverLog: (id) => call('friends:serverLog', { id }),
       openServerDir: (id) => call('friends:openServerDir', { id }),

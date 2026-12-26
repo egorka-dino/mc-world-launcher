@@ -1,9 +1,10 @@
 // Stands in for a Minecraft server JVM: prints the real "Done" line, answers a few commands the way 26.3 does, saves and exits on `stop`.
 // Behaviour comes from the working directory's `fake-mode` file: `crash` exits before ready, `hang` ignores `stop`, `paper` writes the log
 // like Paper, `silent` never answers. Started as `paper.jar`, it takes its mode from `fake-paper` and changes the world as Paper does, so that
-// Vanilla could not read it: `half` crashes in the middle of that, `mute` has no plugins. `join <name>` and `leave <name>` play a player; `chat <text>` is said by Steve.
+// Vanilla could not read it: `half` crashes in the middle of that, `mute` has no plugins. `join <name>` and `leave <name>` play a player; `chat <text>` is said by Steve; after `hush` it answers no more.
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { createHash } from 'node:crypto'
 
 const paper = process.argv.includes('paper.jar')
 const mode = (() => { try { return readFileSync(paper ? 'fake-paper' : 'fake-mode', 'utf8').trim() } catch { return paper ? 'paper' : 'ok' } })()
@@ -30,12 +31,33 @@ const say = (text) => console.log(paper || mode === 'paper' ? `[12:00:01 INFO]: 
 const system = (text) => say(paper || mode === 'paper' ? `System chat: ${text}` : text)
 setTimeout(() => say('Done (1.234s)! For help, type "help"'), 100)
 
+let hushed = false
 const players = new Set()
+/** As the real server: the list is read once, kept in memory and written after every change. */
+const ops = (() => { try { return JSON.parse(readFileSync('ops.json', 'utf8')) } catch { return [] } })()
+const known = new Set((() => { try { return JSON.parse(readFileSync('usercache.json', 'utf8')).map((e) => e.name) } catch { return [] } })())
+/** A nickname the server has never seen is looked up at Mojang and gets the UUID of an account. */
+const uuidOf = (name) => {
+  if (!known.has(name)) return '3de32cbf-7c2a-4b1d-b4e5-b2b5f33e971d'
+  const h = createHash('md5').update(`OfflinePlayer:${name}`).digest()
+  h[6] = (h[6] & 0x0f) | 0x30; h[8] = (h[8] & 0x3f) | 0x80
+  return h.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
+}
+function changeOperator(name, on) {
+  const at = ops.findIndex((e) => e.uuid === uuidOf(name))
+  if ((at >= 0) === on) { system(`Nothing changed. The player is ${on ? 'already' : 'not'} an operator`); return false }
+  if (on) ops.push({ uuid: uuidOf(name), name, level: 4, bypassesPlayerLimit: false }); else ops.splice(at, 1)
+  writeFileSync('ops.json', JSON.stringify(ops))
+  system(on ? `Made ${name} a server operator` : `Made ${name} no longer a server operator`)
+  return true
+}
 const storage = new Map()
 /** Returns whether the command worked, or null when it was not a command at all. */
 function perform(command) {
   const as = /^execute (?:as|at) (\w+) run (.*)$/.exec(command)
   if (as) return players.has(as[1]) ? perform(as[2]) : null
+  const rights = /^(op|deop) (\w+)$/.exec(command)
+  if (rights) return changeOperator(rights[2], rights[1] === 'op')
   if (command.startsWith('give ')) {
     const [, target] = command.split(' ')
     if (players.has(target)) { system(`Gave 1 [Diamond] to ${target}`); return true }
@@ -54,11 +76,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     setTimeout(() => process.exit(0), 50)
     return
   }
-  if (mode === 'silent') return
+  if (text === 'hush') hushed = true
+  if (mode === 'silent' || hushed) return
   const [word, ...rest] = text.split(' ')
-  if (word === 'join') { players.add(rest[0]); return system(`${rest[0]} joined the game`) }
+  if (word === 'join') { players.add(rest[0]); known.add(rest[0]); return system(`${rest[0]} joined the game`) }
   if (word === 'leave') { players.delete(rest[0]); return system(`${rest[0]} left the game`) }
   if (word === 'chat') return say(`<Steve> ${rest.join(' ')}`)
+  if (word === 'op' || word === 'deop') return changeOperator(rest[0], word === 'op')
   if (word === 'list') return system(`There are ${players.size} of a max of 8 players online: ${[...players].join(', ')}`)
   if (word === 'mcwmob' && mode === 'mute') return say('Unknown or incomplete command, see below for error')
   if (word === 'mcwmob') return say(`mcwmob ${players.has(rest[1]) ? 'ok' : 'offline'}`)
