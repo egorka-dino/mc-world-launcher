@@ -224,6 +224,9 @@ describe('a change that fails', () => {
   })
 })
 
+/** These ask the system about a process. On Windows the first such question starts PowerShell and WMI, which alone can take seconds. */
+const SLOW_QUERY = 30_000
+
 describe('the launcher ends in the middle', () => {
   it.each(['files', 'copy', 'launch'] as const)('closed at the step «%s»: the next launch puts the world back', async (at) => {
     let go!: () => void
@@ -240,7 +243,7 @@ describe('the launcher ends in the middle', () => {
     await m.ended(next as never)
     expect(await next.act({ kind: 'mobs.status' })).toEqual({ ok: true, value: { state: 'off', failed: 'INTERRUPTED' } })
     await asBefore(m, next)
-  })
+  }, SLOW_QUERY)
 
   it('killed while Paper was working: its process is ended before the world is touched', async () => {
     const m = await setup()
@@ -254,7 +257,7 @@ describe('the launcher ends in the middle', () => {
     await gone
     await m.until(() => m.server.state().status === 'running')
     await asBefore(m)
-  })
+  }, SLOW_QUERY)
 
   it('a way back that fails keeps the world closed and is tried again', async () => {
     let broken = true
