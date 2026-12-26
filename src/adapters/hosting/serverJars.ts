@@ -71,10 +71,10 @@ export interface ServerJarDeps {
  * checked against the SHA-1 in the version JSON, which is itself checked against the manifest. Fabric: the same server.jar
  * plus the pinned Fabric launcher. Paper: its pinned build, which fetches and checks Mojang's server itself.
  */
-export async function ensureServerJar(deps: ServerJarDeps, dir: string, versionId: string, type: HostedType, features: readonly HostedFeature[], onProgress: (fraction: number) => void, signal: AbortSignal): Promise<string> {
+export async function ensureServerJar(deps: ServerJarDeps, dir: string, versionId: string, type: HostedType, features: readonly HostedFeature[], onProgress: (fraction: number) => void, signal: AbortSignal, running = false): Promise<string> {
   const fetchImpl = deps.fetch ?? fetch
   const mobs = features.includes('mobs')
-  if (type === 'paper' || mobs) return ensurePaperServer(dir, versionId, mobs, onProgress, signal, fetchImpl)
+  if (type === 'paper' || mobs) return ensurePaperServer(dir, versionId, mobs, onProgress, signal, fetchImpl, running)
   const meta = await deps.getMeta(versionId)
   let res: Response
   try {

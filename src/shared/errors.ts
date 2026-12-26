@@ -46,6 +46,11 @@ export const ERROR_CODES = [
   'P2P_FAILED',
   'P2P_VPN',
   'SERVER_FAILED',
+  'SERVER_BUSY',
+  'ADDON_INVALID',
+  'ADDON_LOCKED',
+  'ADDON_DUPLICATE',
+  'ADDON_FAILED',
   'UNKNOWN',
 ] as const
 
@@ -97,7 +102,7 @@ export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   ACCOUNT_LOGIN_FAILED: 'Could not sign in to MC World',
   ACCOUNT_LOGOUT_FAILED: 'The launcher removed the account but could not revoke it on MC World',
   WARDROBE_ITEM_MISSING: 'This wardrobe item no longer exists on MC World',
-  MOD_UNAVAILABLE: 'A compatible Fabric mod or dependency is unavailable',
+  MOD_UNAVAILABLE: 'A compatible file or its dependency is unavailable',
   MOD_DEPENDENCY: 'The change conflicts with an enabled mod or its dependency',
   ALREADY_RUNNING: 'The game is already running or busy',
   LAUNCH_FAILED: 'The game process could not be started',
@@ -113,6 +118,11 @@ export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   P2P_FAILED: 'No direct connection to the friend\'s computer',
   P2P_VPN: 'No direct connection to the friend\'s computer while a VPN carries the internet traffic',
   SERVER_FAILED: 'The server could not start',
+  SERVER_BUSY: 'The files of the server are being changed',
+  ADDON_INVALID: 'The file is not a plugin or a mod for this server',
+  ADDON_LOCKED: 'The launcher itself manages this plugin',
+  ADDON_DUPLICATE: 'It is already on the server',
+  ADDON_FAILED: 'The server could not start because of a plugin or a mod',
   UNKNOWN: 'Unexpected error',
 }
 

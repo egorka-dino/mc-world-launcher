@@ -6,6 +6,8 @@ import { catalogTranslationSchema, modChangeSchema, modDetailsSchema, modListSch
 import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch } from './mods'
 import type { ServerListState } from './servers'
 import { PLAYER_RE } from './linkActions'
+import { addonChangeSchema } from './addons'
+import type { AddonChange, ServerAddon } from './addons'
 import { createServerSchema, hostedConfigSchema } from './friends'
 import type { FriendsState, HostedConfig } from './friends'
 import type { SessionSummary } from './session'
@@ -91,6 +93,10 @@ export const INVOKE_CHANNELS = [
   'friends:delete',
   'friends:site',
   'friends:operator',
+  'friends:restart',
+  'friends:addons',
+  'friends:addonChange',
+  'friends:addonFile',
   'friends:playOwn',
   'friends:serverLog',
   'friends:openServerDir',
@@ -140,6 +146,11 @@ export const ipcPayloadSchemas = {
   'friends:delete': ownServerPayload,
   'friends:site': ownServerPayload.extend({ on: z.boolean() }).strict(),
   'friends:operator': ownServerPayload.extend({ nickname: z.string().regex(PLAYER_RE), on: z.boolean() }).strict(),
+  'friends:restart': ownServerPayload,
+  'friends:addons': ownServerPayload,
+  'friends:addonChange': ownServerPayload.extend({ change: addonChangeSchema }).strict(),
+  // No path: the file comes out of the native dialog and nothing else.
+  'friends:addonFile': ownServerPayload,
   'friends:playOwn': ownServerPayload,
   'friends:serverLog': ownServerPayload,
   'friends:openServerDir': ownServerPayload,
@@ -272,6 +283,12 @@ export interface LauncherBridge {
     site(id: string, on: boolean): Promise<IpcResult<FriendsState>>
     /** Makes a player of the running server an operator, or takes that back. */
     operator(id: string, nickname: string, on: boolean): Promise<IpcResult<FriendsState>>
+    restart(id: string): Promise<IpcResult<FriendsState>>
+    /** The plugins or mods of the server, and what they are after a change. A working server learns about it at its next start. */
+    addons(id: string): Promise<IpcResult<ServerAddon[]>>
+    addonChange(id: string, change: AddonChange): Promise<IpcResult<ServerAddon[]>>
+    /** Asks for a JAR on this computer; null — nothing was chosen. */
+    addonFile(id: string): Promise<IpcResult<ServerAddon[] | null>>
     playOwn(id: string): Promise<IpcResult<void>>
     serverLog(id: string): Promise<IpcResult<string[]>>
     openServerDir(id: string): Promise<IpcResult<void>>

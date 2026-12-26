@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  BadgeCheck, CircleAlert, Crown, Folder, Globe, Link2, LoaderCircle, Moon, Play, Plus, Power, Server, SlidersHorizontal, SquareTerminal,
+  BadgeCheck, CircleAlert, Crown, Folder, Globe, Link2, LoaderCircle, Moon, Play, Plus, Power, Puzzle, RotateCw, Server, SlidersHorizontal, SquareTerminal,
   Sun, CircleHelp, Trash2, Unplug, Users, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -9,27 +9,20 @@ import type { PublicError } from '@shared/errors'
 import { MAX_HOSTED_SERVERS, describePath, shareLink, softwareOf } from '@shared/friends'
 import type { FriendServer, FriendsState, HostedPeer, HostedServerState } from '@shared/friends'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
+import { addonKind } from '@shared/addons'
 import { formatInviteCode } from '@shared/p2pProtocol'
 import { invoke } from '../bridge'
+import { ErrorLine } from '../components/ErrorLine'
 import { HostedServerDialog, typeLabel } from '../components/HostedServerDialog'
 import { PlayerHead } from '../components/PlayerHead'
 import { StatusIcon } from '../components/Status'
 import { Button, IconButton } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Overlay } from '../components/ui/Overlay'
-import { errorCopy, t } from '../i18n/t'
+import { t } from '../i18n/t'
+import { ServerAddonsScreen } from './ServerAddonsScreen'
 
 const hostedTone = { stopped: 'idle', preparing: 'busy', starting: 'busy', running: 'ok', stopping: 'busy', error: 'error' } as const
-
-function ErrorLine({ error }: { error: PublicError | undefined }) {
-  if (!error) return null
-  const copy = errorCopy(error)
-  return (
-    <p role="alert" className="text-sm text-danger-text" title={error.details}>
-      <strong>{copy.title}.</strong> {copy.hint}
-    </p>
-  )
-}
 
 async function copyText(text: string) {
   try {
@@ -95,7 +88,7 @@ function PeerStatus({ peer }: { peer: HostedPeer }) {
   )
 }
 
-function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog }: {
+function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onAddons, focusAddons }: {
   bridge: LauncherBridge
   hosted: HostedServerState
   /** The nickname of the host. */
@@ -105,10 +98,15 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog }: {
   perform(action: () => Promise<IpcResult<unknown>>): Promise<void>
   onEdit(): void
   onLog(): void
+  onAddons(): void
+  /** The player has just come back from the plugins of this server. */
+  focusAddons: boolean
 }) {
   const busy = hosted.status === 'preparing' || hosted.status === 'starting' || hosted.status === 'stopping'
   const running = hosted.status === 'running'
   const [confirm, setConfirm] = useState(false)
+  const { addons } = hosted, plugins = addonKind(hosted) === 'plugin'
+  const failed = hosted.error?.code === 'SERVER_FAILED' || hosted.error?.code === 'ADDON_FAILED'
   // Who plays without a connection of a friend plays on this computer: the host.
   const local = hosted.players.filter((name) => name === host || !hosted.peers.some((p) => p.nickname === name))
   // A friend with the nickname of the host is connected but never let into the game.
@@ -144,6 +142,7 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog }: {
             {running && (
               <StatusIcon icon={Link2} tone={hosted.online ? 'ok' : 'warn'} size={13} label={t(hosted.online ? 'friends.online' : 'friends.notOnline')} />
             )}
+            {addons?.restart && <StatusIcon icon={RotateCw} tone="warn" size={13} label={t('addons.restart')} />}
             {hosted.players.length > 0 && (
               <span className="inline-flex items-center gap-1" title={hosted.players.join(', ')}>
                 <StatusIcon icon={Users} tone="ok" size={13} label={t('friends.playing')} />
@@ -153,7 +152,13 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog }: {
             {hosted.status === 'preparing' && hosted.progress !== undefined && <span>{Math.round(hosted.progress * 100)}%</span>}
           </div>
         </div>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+          {addons && (
+            <Button className="px-3" aria-busy={addons.busy} autoFocus={focusAddons} onClick={onAddons}>
+              {addons.busy ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Puzzle size={16} strokeWidth={1.8} aria-hidden />}
+              {t(plugins ? 'addons.plugins' : 'addons.mods')} · {addons.count}
+            </Button>
+          )}
           {hosted.code && (
             <button type="button" className="ui-button font-mono" title={t('friends.copyLink')} onClick={() => void copyText(shareLink(hosted.code!))}>
               {formatInviteCode(hosted.code)}
@@ -196,7 +201,21 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog }: {
       {hosted.status === 'preparing' && hosted.progress !== undefined && (
         <progress className="h-1.5 w-full accent-[var(--color-accent)]" value={hosted.progress} max={1} />
       )}
-      <ErrorLine error={hosted.error} />
+      {hosted.error && (
+        <div className="flex flex-wrap items-center gap-2">
+          <ErrorLine error={hosted.error} />
+          {failed && (addons?.culprit ? (
+            <Button disabled={addons.busy} onClick={() => void perform(() => bridge.friends.addonChange(hosted.id, { action: 'disable', file: addons.culprit!.file }))}>
+              {t('addons.turnOff', { name: addons.culprit.title })}
+            </Button>
+          ) : (
+            <>
+              {addons !== null && addons.count > 0 && <Button onClick={onAddons}>{t(plugins ? 'addons.openPlugins' : 'addons.openMods')}</Button>}
+              <Button onClick={onLog}>{t('friends.log')}</Button>
+            </>
+          ))}
+        </div>
+      )}
       {running && hosted.peers.length + local.length > 0 && (
         <ul aria-label={t('friends.players')} className="border-t border-border pt-1">
           {local.map((name) => <PlayerRow key={name} nickname={name} peer={undefined}>{crown(name)}</PlayerRow>)}
@@ -299,6 +318,7 @@ export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
   const inputId = useId()
   const [dialog, setDialog] = useState<'create' | HostedServerState | null>(null)
   const [log, setLog] = useState<string[] | null>(null)
+  const [addons, setAddons] = useState<{ id: string; open: boolean }>()
   const [code, setCode] = useState('')
   const [error, setError] = useState<PublicError>()
   const [adding, setAdding] = useState(false)
@@ -332,6 +352,8 @@ export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
   const servers = friends?.servers ?? []
   const active = servers.find((s) => s.status !== 'stopped' && s.status !== 'error')
   const full = servers.length >= MAX_HOSTED_SERVERS
+  const opened = addons?.open ? servers.find((s) => s.id === addons.id && s.addons) : undefined
+  if (opened) return <ServerAddonsScreen key={opened.id} bridge={bridge} server={opened} onBack={() => setAddons({ id: opened.id, open: false })} />
   return (
     <div className="workspace-page">
       <h1>{t('nav.friends')}</h1>
@@ -358,6 +380,8 @@ export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
                 other={active && active.id !== server.id ? active.name : undefined}
                 perform={perform}
                 onEdit={() => setDialog(server)}
+                onAddons={() => setAddons({ id: server.id, open: true })}
+                focusAddons={addons?.id === server.id}
                 onLog={async () => {
                   const r = await invoke(() => bridge.friends.serverLog(server.id))
                   setLog(r.ok ? r.value : [])

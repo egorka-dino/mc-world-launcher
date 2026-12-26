@@ -4,6 +4,8 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ownServerFiles } from '../../src/adapters/hosting/ownServerFiles'
 import { freePort, spawnServer } from '../../src/adapters/hosting/serverProcess'
+import { ServerAddons } from '../../src/adapters/hosting/serverAddons'
+import { Modrinth } from '../../src/adapters/minecraft/modrinth'
 import { FriendsService } from '../../src/core/services/FriendsService'
 import type { FriendsDeps } from '../../src/core/services/FriendsService'
 import { HostedServerController, parseProperties } from '../../src/core/services/HostedServer'
@@ -28,7 +30,7 @@ async function setup(features: HostedFeature[] = [], mode = 'ok', commandTimeout
     freePort, memoryMb: () => 1024, logger, stopTimeoutMs: 1500, commandTimeoutMs,
   })
   const friends = new FriendsService({
-    store: { get: (k: string) => data.get(k), set: (k: string, v: unknown) => void data.set(k, v) }, server, serversDir, copy: serverCopy, logger,
+    store: { get: (k: string) => data.get(k), set: (k: string, v: unknown) => void data.set(k, v) }, server, serversDir, copy: serverCopy, logger, addons: new ServerAddons(new Modrinth(async () => { throw new Error('offline') })),
     net: { send: async () => undefined, onEvent: () => () => undefined }, coordinator: { createRoom: async () => ({ code: 'ABCDEFGH', hostToken: 't' }), info: async () => ({}) },
     nickname: () => 'Steve', account: () => null, withAccountToken: () => null, onGameStopped: () => () => undefined, record: () => undefined,
   } as unknown as FriendsDeps)

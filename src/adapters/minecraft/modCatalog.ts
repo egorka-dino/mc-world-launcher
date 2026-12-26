@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { basename, delimiter, join, relative } from 'node:path'
 import { z } from 'zod'
 import { LauncherError } from '@shared/errors'
@@ -11,17 +11,11 @@ import { SKIN_PINS } from '@shared/skins'
 import { fabricVersionJson } from '@core/skins'
 import { realish } from '../paths'
 import { updatePackList } from './resourcePacks'
-import { compatibleMod, dependencySchema, jarFile, modHashSchema } from './modrinth'
-import type { ModDependency, ModVersion, Modrinth } from './modrinth'
+import { jarFile, modHashSchema } from './modrinth'
+import type { Modrinth } from './modrinth'
+import { MAX_MODS, addToSet, conflict, installedSchema, missing, requires, unavailable, writeAtomic } from './modSet'
+import type { ModEntry as Entry } from './modSet'
 
-const installedSchema = catalogModSchema.extend({
-  version: z.string(),
-  versionId: modIdSchema,
-  hash: modHashSchema,
-  enabled: z.boolean(),
-  dependencies: z.array(dependencySchema),
-})
-type Entry = z.infer<typeof installedSchema>
 const packEntrySchema = catalogModSchema.extend({
   version: z.string(),
   versionId: modIdSchema,
@@ -38,29 +32,9 @@ const PACKS: Record<PackKind, { folder: string; manifest: string }> = {
 }
 /** Iris (https://modrinth.com/mod/iris) reads shader packs; it and its Sodium dependency are installed as ordinary catalog mods. */
 export const IRIS_ID = 'YL57xq9U'
-const MAX_MODS = 256
-const MAX_INSTALL = 32
-
-const missing = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
-const unavailable = () => new LauncherError('MOD_UNAVAILABLE')
-const conflict = (name: string) => new LauncherError('MOD_DEPENDENCY', { params: { name } })
-
-function requires(dependency: ModDependency, entry: Entry): boolean {
-  return dependency.version_id ? dependency.version_id === entry.versionId : dependency.project_id === entry.id
-}
 
 function jarPath(dir: string, entry: Entry): string {
   return join(dir, `${entry.versionId}.jar`)
-}
-
-async function writeAtomic(file: string, contents: string): Promise<void> {
-  const temp = `${file}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temp, contents, { flag: 'wx' })
-    await rename(temp, file)
-  } finally {
-    await rm(temp, { force: true }).catch(() => undefined)
-  }
 }
 
 /**
@@ -256,53 +230,7 @@ export class ModCatalog {
   }
 
   private async install(dir: string, gameVersion: string, id: string, mods: Map<string, Entry>): Promise<void> {
-    const visited = new Set<string>()
-    const downloads = new Map<Entry, NonNullable<ReturnType<typeof jarFile>>>()
-    const visit = async (projectId?: string | null, versionId?: string | null): Promise<void> => {
-      const key = projectId ?? versionId
-      if (!key || (!visited.has(key) && visited.size >= MAX_INSTALL)) throw unavailable()
-      let existing = projectId ? mods.get(projectId) : [...mods.values()].find((item) => item.versionId === versionId)
-      let version: ModVersion | undefined
-      if (!existing) {
-        version = versionId ? await this.source.version(versionId) : await this.source.latest(key, gameVersion)
-        if (!version || (projectId && version.project_id !== projectId) || (versionId && version.id !== versionId) ||
-            !compatibleMod(version, gameVersion)) throw unavailable()
-        existing = mods.get(version.project_id)
-      }
-      if (existing && versionId && existing.versionId !== versionId) throw conflict(existing.title)
-      const entryId = existing?.id ?? version?.project_id
-      if (!entryId) throw unavailable()
-      if (visited.has(entryId)) return
-      visited.add(entryId)
-      let dependencies: ModDependency[]
-      if (existing) {
-        mods.set(entryId, { ...existing, enabled: true })
-        dependencies = existing.dependencies
-      } else {
-        if (!version) throw unavailable()
-        const file = jarFile(version)
-        if (!file || mods.size >= MAX_MODS) throw unavailable()
-        dependencies = version.dependencies
-        const entry: Entry = {
-          ...await this.source.project(entryId), versionId: version.id, version: version.version_number,
-          hash: file.hashes.sha512, dependencies, enabled: true,
-        }
-        mods.set(entryId, entry)
-        downloads.set(entry, file)
-      }
-      for (const dep of dependencies) {
-        if (dep.dependency_type === 'required') await visit(dep.project_id, dep.version_id)
-      }
-    }
-
-    await visit(id)
-    const enabled = [...mods.values()].filter((item) => item.enabled)
-    for (const item of enabled) {
-      const incompatible = enabled.find((other) => item.id !== other.id &&
-        item.dependencies.some((dep) => dep.dependency_type === 'incompatible' && requires(dep, other)))
-      if (incompatible) throw conflict(incompatible.title)
-    }
-
+    const downloads = await addToSet(this.source, 'mod', gameVersion, id, mods)
     await mkdir(dir, { recursive: true })
     const staged: string[] = []
     try {

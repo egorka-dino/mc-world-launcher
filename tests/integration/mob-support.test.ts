@@ -9,6 +9,8 @@ import { MCW_MOB_PACK } from '../../src/adapters/hosting/mcwMobPack'
 import { PAPER_PINS, ensurePaperServer } from '../../src/adapters/hosting/paperServer'
 import { ownServerFiles } from '../../src/adapters/hosting/ownServerFiles'
 import { freePort, spawnServer } from '../../src/adapters/hosting/serverProcess'
+import { ServerAddons } from '../../src/adapters/hosting/serverAddons'
+import { Modrinth } from '../../src/adapters/minecraft/modrinth'
 import { FriendsService } from '../../src/core/services/FriendsService'
 import type { FriendsDeps } from '../../src/core/services/FriendsService'
 import { HostedServerController } from '../../src/core/services/HostedServer'
@@ -65,7 +67,7 @@ async function setup(o: { config?: Partial<HostedConfig>; copy?: Partial<ServerC
       freePort, memoryMb: () => 1024, logger, stopTimeoutMs: 1500, commandTimeoutMs: 1000,
     })
     const friends = new FriendsService({
-      store: { get: (k: string) => structuredClone(data.get(k)), set: (k: string, v: unknown) => void data.set(k, structuredClone(v)) }, server, serversDir: root, logger,
+      store: { get: (k: string) => structuredClone(data.get(k)), set: (k: string, v: unknown) => void data.set(k, structuredClone(v)) }, server, serversDir: root, logger, addons: new ServerAddons(new Modrinth(async () => { throw new Error('offline') })),
       copy: { ...serverCopy, make: async (...a: Parameters<ServerCopy['make']>) => { copies++; return serverCopy.make(...a) }, ...copy },
       net: { send: async (m: { t: string }) => void sent.push(m), onEvent: () => () => undefined }, coordinator: { info: async () => ({}), remove: async () => undefined },
       nickname: () => 'Steve', account: () => 'steve', mobsPauseMs: 10, withAccountToken: () => null, onGameStopped: () => () => undefined, record: () => undefined,

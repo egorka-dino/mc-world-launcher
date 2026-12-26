@@ -42,6 +42,7 @@ function service(remove: () => Promise<void>, opts: { stopFails?: boolean; activ
     coordinator: { remove, info: () => Promise.resolve({}), createRoom },
     serversDir: '/tmp/servers',
     copy: {},
+    addons: { list: async () => [], pending: async () => false, settle: async () => [], culprit: async () => null },
     nickname: () => 'Steve',
     account: () => account.key,
     withAccountToken: () => null,
@@ -163,7 +164,10 @@ describe('a start called off', () => {
     const m = service(() => Promise.resolve(), stored ? { stored } : {})
     let answer: (v: object) => void = () => undefined
     m.deps.coordinator.info = vi.fn(() => new Promise((r) => { answer = r })) as unknown as FriendsDeps['coordinator']['info']
-    return { ...m, stop: vi.spyOn(m.deps.server, 'stop'), send: vi.spyOn(m.deps.net, 'send'), answer: () => answer({}) }
+    return {
+      ...m, stop: vi.spyOn(m.deps.server, 'stop'), send: vi.spyOn(m.deps.net, 'send'), answer: () => answer({}),
+      asked: () => vi.waitFor(() => expect(m.deps.coordinator.info).toHaveBeenCalled()),
+    }
   }
 
   it.each([
@@ -174,6 +178,7 @@ describe('a start called off', () => {
     const m = slow(), started = m.svc.startServer('srv')
     expect(m.svc.state().servers[0]).toMatchObject({ status: 'preparing' })
     const refused = expect(started).rejects.toMatchObject({ code: 'CANCELLED' })
+    await m.asked()
     await end(m)
     m.answer()
     await refused
@@ -210,6 +215,7 @@ describe('a start called off', () => {
     let ready: (port: number) => void = () => undefined
     m.deps.server.start = vi.fn(() => new Promise<number>((r) => { ready = r }))
     const started = m.svc.startServer('srv')
+    await m.asked()
     m.answer()
     await started
     await m.svc.stopServer('srv')

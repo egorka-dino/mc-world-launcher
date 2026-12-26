@@ -11,10 +11,10 @@ const PACKS = ['plugins', 'BetterMob', 'packs'], MODELS = ['plugins', 'BetterMod
 const bad = (why: string): LauncherError => new LauncherError('CHECKSUM_MISMATCH', { details: `the file from MC World is not accepted: ${why}` })
 
 /** Windows does not let a file go while a program has it open: the server keeps its data packs open until it reads them again. */
-const isHeld = (e: unknown): boolean => ['EPERM', 'EACCES', 'EBUSY'].includes((e as { code?: string }).code ?? '')
+export const isHeld = (e: unknown): boolean => ['EPERM', 'EACCES', 'EBUSY'].includes((e as { code?: string }).code ?? '')
 
 /** Tries again while the file is held, up to `ms`. */
-async function patiently(ms: number, work: () => Promise<void>): Promise<void> {
+export async function patiently(ms: number, work: () => Promise<void>): Promise<void> {
   for (const until = Date.now() + ms; ;) {
     try {
       return await work()
@@ -38,7 +38,7 @@ async function rewrite(place: string, content: Buffer): Promise<void> {
 }
 
 /** A folder that a link could lead out of the server is not written to. */
-async function realFolder(root: string, parts: string[]): Promise<string> {
+export async function realFolder(root: string, parts: string[]): Promise<string> {
   let at = root
   for (const part of parts) {
     at = join(at, part)

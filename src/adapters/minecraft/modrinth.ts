@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises'
 import { z } from 'zod'
 import { LauncherError } from '@shared/errors'
 import { MOD_PAGE_SIZE, catalogModSchema, modIdSchema } from '@shared/mods'
-import type { CatalogDetails, CatalogKind, CatalogMod, ModDetailsRequest, ModPage, ModSearch } from '@shared/mods'
+import type { CatalogDetails, CatalogMod, ModDetailsRequest, ModPage, ModSearch, SourceKind } from '@shared/mods'
 import { readLimited } from '../http/readLimited'
 
 const API = 'https://api.modrinth.com/v2'
@@ -23,6 +23,8 @@ const cdnUrl = (value: string): boolean => {
 
 const projectSchema = catalogModSchema.omit({ id: true, icon: true }).extend({
   icon_url: z.string().nullish(),
+  client_side: z.string().nullish(),
+  server_side: z.string().nullish(),
 })
 const searchSchema = z.object({
   hits: z.array(projectSchema.extend({ project_id: modIdSchema })),
@@ -67,15 +69,33 @@ export type ModDependency = z.infer<typeof dependencySchema>
 export type ModVersion = z.infer<typeof versionSchema>
 type ModFile = z.infer<typeof fileSchema>
 
-function project(id: string, value: z.infer<typeof projectSchema>): CatalogMod {
+function project(id: string, value: z.infer<typeof projectSchema>, kind?: SourceKind): CatalogMod {
   return {
     id, title: value.title, description: value.description, downloads: value.downloads,
     icon: value.icon_url && cdnUrl(value.icon_url) ? value.icon_url : null,
+    ...(kind === 'server-mod' && value.client_side === 'required' ? { friends: true } : {}),
   }
 }
 
-/** The Modrinth loader a kind is filtered by: mods run on Fabric, shader packs are read by Iris. Resource packs have none. */
-const LOADER: Record<CatalogKind, string | undefined> = { mod: 'fabric', shader: 'iris', resourcepack: undefined }
+/**
+ * The Modrinth loaders a kind is filtered by, the best first: mods run on Fabric, shader packs are read by Iris, Paper loads the plugins
+ * made for Spigot and Bukkit too. Resource packs have none.
+ */
+const LOADERS: Record<SourceKind, readonly string[]> = {
+  mod: ['fabric'], shader: ['iris'], resourcepack: [], plugin: ['paper', 'spigot', 'bukkit'], 'server-mod': ['fabric'],
+}
+const isJar = (kind: SourceKind): boolean => kind === 'mod' || kind === 'plugin' || kind === 'server-mod'
+const facets = (kind: SourceKind, version: string): string[][] => {
+  const versions = [`versions:${version}`]
+  switch (kind) {
+    case 'mod': return [['project_type:mod'], ['categories:fabric'], versions, ['client_side!=unsupported']]
+    case 'shader': return [['project_type:shader'], ['categories:iris'], versions]
+    case 'resourcepack': return [['project_type:resourcepack'], versions]
+    // Every plugin works on the server; the sides of such a project are often about its version for the game.
+    case 'plugin': return [['project_type:plugin'], LOADERS.plugin.map((loader) => `categories:${loader}`), versions]
+    case 'server-mod': return [['project_type:mod'], ['categories:fabric'], versions, ['server_side:required', 'server_side:optional']]
+  }
+}
 
 export function jarFile(version: ModVersion, extension = '.jar'): ModFile | undefined {
   const jars = version.files.filter((file) => file.filename.toLowerCase().endsWith(extension) && cdnUrl(file.url) && file.size <= MAX_FILE)
@@ -97,19 +117,17 @@ export class Modrinth {
   async search({ kind, query, version, offset }: ModSearch): Promise<ModPage> {
     const params = new URLSearchParams({
       query, offset: String(offset), limit: String(MOD_PAGE_SIZE),
-      facets: JSON.stringify(kind === 'mod'
-        ? [['project_type:mod'], ['categories:fabric'], [`versions:${version}`], ['client_side!=unsupported']]
-        : kind === 'shader'
-          ? [['project_type:shader'], ['categories:iris'], [`versions:${version}`]]
-          : [['project_type:resourcepack'], [`versions:${version}`]]),
+      facets: JSON.stringify(facets(kind, version)),
     })
     const { hits, total_hits: total } = await this.json(`/search?${params}`, searchSchema)
     const next = offset + hits.length
-    return { items: hits.map((hit) => project(hit.project_id, hit)), next: hits.length && next < total && next <= 10_000 ? next : null }
+    // The index of Modrinth lets a few mods without a server side through.
+    const fit = kind === 'server-mod' ? hits.filter((hit) => hit.server_side !== 'unsupported') : hits
+    return { items: fit.map((hit) => project(hit.project_id, hit, kind)), next: hits.length && next < total && next <= 10_000 ? next : null }
   }
 
-  async project(id: string): Promise<CatalogMod> {
-    return project(id, await this.json(`/project/${id}`, projectSchema))
+  async project(id: string, kind?: SourceKind): Promise<CatalogMod> {
+    return project(id, await this.json(`/project/${id}`, projectSchema), kind)
   }
 
   async details({ id, kind, version }: ModDetailsRequest): Promise<CatalogDetails> {
@@ -127,7 +145,7 @@ export class Modrinth {
       downloads: details.downloads,
       supportedVersions: details.game_versions,
       compatible,
-      url: `https://modrinth.com/${kind}/${id}`,
+      url: `https://modrinth.com/${kind === 'server-mod' ? 'mod' : kind}/${id}`,
     }
   }
 
@@ -135,14 +153,16 @@ export class Modrinth {
     return this.json(`/version/${id}`, versionSchema)
   }
 
-  async latest(id: string, gameVersion: string, kind: CatalogKind = 'mod'): Promise<ModVersion | undefined> {
-    const loader = LOADER[kind]
-    const params = new URLSearchParams({ ...(loader ? { loaders: JSON.stringify([loader]) } : {}), game_versions: JSON.stringify([gameVersion]) })
+  async latest(id: string, gameVersion: string, kind: SourceKind = 'mod'): Promise<ModVersion | undefined> {
+    const loaders = LOADERS[kind]
+    const params = new URLSearchParams({ ...(loaders.length ? { loaders: JSON.stringify(loaders) } : {}), game_versions: JSON.stringify([gameVersion]) })
     const versions = await this.json(`/project/${id}/version?${params}`, z.array(versionSchema))
     const priority = { release: 0, beta: 1, alpha: 2 }
+    // A project may have a file of its own for Paper beside the one for Spigot.
+    const rank = (version: ModVersion) => loaders.findIndex((loader) => version.loaders.includes(loader))
     return versions
-      .filter((version) => version.project_id === id && compatibleMod(version, gameVersion, kind) && jarFile(version, kind === 'mod' ? '.jar' : '.zip'))
-      .sort((a, b) => priority[a.version_type] - priority[b.version_type] || Date.parse(b.date_published) - Date.parse(a.date_published))[0]
+      .filter((version) => version.project_id === id && compatibleMod(version, gameVersion, kind) && jarFile(version, isJar(kind) ? '.jar' : '.zip'))
+      .sort((a, b) => priority[a.version_type] - priority[b.version_type] || rank(a) - rank(b) || Date.parse(b.date_published) - Date.parse(a.date_published))[0]
   }
 
   async download(file: ModFile, destination: string): Promise<void> {
@@ -167,7 +187,12 @@ export class Modrinth {
   }
 }
 
-export function compatibleMod(version: ModVersion, gameVersion: string, kind: CatalogKind = 'mod'): boolean {
-  const loader = LOADER[kind]
-  return version.game_versions.includes(gameVersion) && (!loader || version.loaders.includes(loader))
+export function compatibleMod(version: ModVersion, gameVersion: string, kind: SourceKind = 'mod'): boolean {
+  const loaders = LOADERS[kind]
+  return version.game_versions.includes(gameVersion) && (!loaders.length || loaders.some((loader) => version.loaders.includes(loader)))
 }
+
+const MOD_LOADERS = ['fabric', 'quilt', 'forge', 'neoforge']
+/** One file for a server and for other loaders lists the needs of them all: what has no version for this server is not needed by it. */
+export const listsOtherLoaders = (version: ModVersion, kind: SourceKind): boolean =>
+  kind === 'plugin' ? version.loaders.some((loader) => MOD_LOADERS.includes(loader)) : kind === 'server-mod' && version.loaders.some((loader) => !['fabric', 'quilt'].includes(loader))

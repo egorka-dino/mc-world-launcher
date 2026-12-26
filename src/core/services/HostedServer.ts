@@ -21,8 +21,8 @@ export interface ServerProcess {
 export interface HostedServerDeps {
   /** The Java for this Minecraft version, installed by the launcher when missing (the same runtime the game uses). */
   ensureJava(versionId: string, signal: AbortSignal): Promise<ResolvedJava>
-  /** Downloads and verifies the server JAR(s) into `dir`; returns the JAR file name to run. */
-  ensureJar(dir: string, config: HostedConfig, features: readonly HostedFeature[], onProgress: (fraction: number) => void, signal: AbortSignal): Promise<string>
+  /** Downloads and verifies the server JAR(s) into `dir`; returns the JAR file name to run. `running` — the server works, so what it holds open waits for the start. */
+  ensureJar(dir: string, config: HostedConfig, features: readonly HostedFeature[], onProgress: (fraction: number) => void, signal: AbortSignal, running?: boolean): Promise<string>
   spawn(javaPath: string, args: string[], cwd: string): ServerProcess
   /** A free TCP port on 127.0.0.1. */
   freePort(): Promise<number>
@@ -213,7 +213,7 @@ export class HostedServerController {
   /** Java and the files of the server, without a start. A working server does not notice. */
   async prepare(dir: string, config: HostedConfig, features: readonly HostedFeature[], onProgress: (fraction: number) => void, signal: AbortSignal): Promise<void> {
     await this.d.ensureJava(config.version, signal)
-    await this.d.ensureJar(dir, config, features, onProgress, signal)
+    await this.d.ensureJar(dir, config, features, onProgress, signal, this.dir === dir && this.isActive())
   }
 
   /** Resolves with the port once the server prints "Done"; rejects (and the state is `error`) when it cannot start. */

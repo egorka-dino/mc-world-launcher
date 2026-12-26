@@ -1,0 +1,203 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, Check, CircleAlert, FolderOpen, LoaderCircle, Lock, Plus, RotateCw, Trash2, TriangleAlert } from 'lucide-react'
+import { addonKind } from '@shared/addons'
+import type { AddonChange, ServerAddon } from '@shared/addons'
+import type { PublicError } from '@shared/errors'
+import { softwareOf } from '@shared/friends'
+import type { HostedServerState } from '@shared/friends'
+import type { IpcResult, LauncherBridge } from '@shared/ipc'
+import { invoke } from '../bridge'
+import { CatalogMore, CatalogRow, CatalogSearch } from '../components/CatalogParts'
+import { ErrorLine } from '../components/ErrorLine'
+import { typeLabel } from '../components/HostedServerDialog'
+import { StatusIcon } from '../components/Status'
+import { Button, IconButton } from '../components/ui/Button'
+import { useCatalogSearch, useTranslations } from '../hooks/useCatalog'
+import { errorCopy, t } from '../i18n/t'
+
+/** The same row before and after it is turned off, so the switch keeps the focus. */
+function rowKeys(items: readonly ServerAddon[]): string[] {
+  const seen = new Set<string>()
+  return items.map(({ file }) => {
+    const base = file.replace(/(?:\.\d+)?\.disabled$/, ''), key = seen.has(base) ? file : base
+    seen.add(key)
+    return key
+  })
+}
+
+/** The plugins (Paper) or mods (Fabric) of one own server. */
+export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: LauncherBridge; server: HostedServerState; onBack(): void }) {
+  const kind = addonKind(server) ?? 'plugin', { version } = server.config, { count, restart, busy, culprit } = server.addons!
+  const [view, setView] = useState<'installed' | 'browse'>('installed')
+  const [list, setList] = useState<ServerAddon[]>()
+  const [listError, setListError] = useState<PublicError>()
+  const [changeError, setChangeError] = useState<PublicError>()
+  const [changing, setChanging] = useState<string>()
+  const [expanded, setExpanded] = useState<string>()
+  const [revision, setRevision] = useState(0)
+  const installedTab = useRef<HTMLButtonElement>(null)
+  const search = useCatalogSearch(bridge.mods, kind, version, view === 'browse')
+
+  // The list is on the disk: a restart, the site or the owner may have changed it.
+  useEffect(() => {
+    let active = true
+    void invoke(() => bridge.friends.addons(server.id)).then((result) => {
+      if (!active) return
+      if (result.ok) {
+        setList(result.value)
+        setListError(undefined)
+      } else setListError(result.error)
+    })
+    return () => { active = false }
+  }, [bridge, server.id, server.status, count, restart, busy, revision])
+
+  const aboutInstalled = useTranslations(bridge.mods, useProjects(list))
+  const aboutFound = useTranslations(bridge.mods, search.page?.items)
+  const working = busy || changing !== undefined
+
+  async function run(key: string, action: () => Promise<IpcResult<ServerAddon[] | null>>) {
+    if (working) return
+    setChanging(key)
+    setChangeError(undefined)
+    const result = await invoke(action)
+    if (!result.ok) setChangeError(result.error)
+    else if (result.value) setList(result.value)
+    setChanging(undefined)
+    return result.ok
+  }
+  const change = (key: string, request: AddonChange) => run(key, () => bridge.friends.addonChange(server.id, request))
+
+  function show(next: typeof view) {
+    setView(next)
+    setExpanded(undefined)
+    setChangeError(undefined)
+  }
+
+  const error = view === 'installed' ? listError : search.error
+  const found = search.page?.items
+  const items = view === 'installed' ? list : found
+  const keys = rowKeys(list ?? [])
+  const installed = new Set(list?.map(({ id }) => id))
+  return (
+    <section className="workspace-page catalog" aria-labelledby="server-addons">
+      <header className="catalog-toolbar">
+        <IconButton label={t('addons.back')} autoFocus onClick={onBack}><ArrowLeft size={18} aria-hidden /></IconButton>
+        <div className="min-w-0 flex-1">
+          <h1 id="server-addons">{t(kind === 'plugin' ? 'addons.plugins' : 'addons.mods')}</h1>
+          <p className="truncate text-[13px] text-text-soft">{server.name} · {version} {typeLabel[softwareOf(server)]}</p>
+        </div>
+      </header>
+      {restart && (
+        <div className="addon-restart" role="status">
+          <span>{t('addons.restart')}</span>
+          <Button variant="primary" disabled={working} onClick={async () => {
+            setChangeError(undefined)
+            const result = await invoke(() => bridge.friends.restart(server.id))
+            if (!result.ok) setChangeError(result.error)
+          }}>{t('addons.restartNow')}</Button>
+        </div>
+      )}
+      <div className="addon-tabs">
+        <Button ref={installedTab} aria-pressed={view === 'installed'} onClick={() => show('installed')}>{t('addons.installed')}</Button>
+        <Button aria-pressed={view === 'browse'} onClick={() => show('browse')}>{t('addons.browse')}</Button>
+        <Button className="ml-auto" title={t('addons.fileHint')} disabled={working} onClick={() => void run('file', () => bridge.friends.addonFile(server.id)).then((added) => { if (added) show('installed') })}>
+          {changing === 'file' ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Plus size={16} aria-hidden />}
+          {t('addons.file')}
+        </Button>
+      </div>
+      {view === 'browse' && <CatalogSearch label={t('addons.search')} value={search.query} onChange={(query) => { setExpanded(undefined); search.setQuery(query) }} />}
+      <ErrorLine error={changeError} />
+      {error && (
+        <div className="catalog-error" role="alert">
+          {errorCopy(error).title}
+          <IconButton label={t('action.retry')} onClick={() => (view === 'installed' ? setRevision((n) => n + 1) : search.retry())}><RotateCw size={17} aria-hidden /></IconButton>
+        </div>
+      )}
+      {!items && !error && <div className="workspace-state" role="status"><StatusIcon icon={LoaderCircle} spin tone="busy" label={t('addons.loading')} /></div>}
+      {items?.length === 0 && !error && (
+        <p className="workspace-state">{t(view === 'browse' ? 'addons.nothing' : kind === 'plugin' ? 'addons.noPlugins' : 'addons.noMods')}</p>
+      )}
+      {view === 'installed' && list && list.length > 0 && (
+        <ul className="workspace-panel catalog-list" aria-label={t('addons.installed')}>
+          {list.map((addon, index) => {
+            const key = keys[index]!, { title, file, source } = addon
+            return (
+              <CatalogRow
+                key={key}
+                bridge={bridge.mods}
+                mod={source === 'launcher' ? { id: null, title, icon: null } : { id: addon.id, title, icon: addon.icon }}
+                kind={kind}
+                version={version}
+                installedVersion={addon.version}
+                about={source === 'launcher' ? t('addons.launcherAbout') : aboutInstalled(addon)}
+                disabled={!addon.enabled}
+                open={expanded === key}
+                onToggle={() => setExpanded(expanded === key ? undefined : key)}
+                badges={<>
+                  {addon.friends && <span className="catalog-tag">{t('addons.friends')}</span>}
+                  {culprit?.file === file && <StatusIcon icon={CircleAlert} tone="error" label={errorCopy(server.error!).title} />}
+                  {addon.missing.length > 0 && <StatusIcon icon={TriangleAlert} tone="warn" label={t('addons.missing', { names: addon.missing.join(', ') })} />}
+                </>}
+              >
+                {changing === key && <StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.working', { name: title })} />}
+                {source === 'launcher' ? <StatusIcon icon={Lock} tone="idle" size={17} className="addon-mark" label={t('addons.launcher')} /> : (
+                  <>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="addon-switch"
+                      aria-label={t('addons.toggle', { name: title })}
+                      aria-disabled={working}
+                      checked={addon.enabled}
+                      onChange={() => void change(key, { action: addon.enabled ? 'disable' : 'enable', file })}
+                    />
+                    {source === 'own' ? <StatusIcon icon={FolderOpen} tone="idle" size={17} className="addon-mark" label={t('addons.own')} /> : (
+                      <IconButton label={t('catalog.remove', { name: title })} disabled={working} onClick={async () => {
+                        // The row goes away with the button.
+                        if (await change(key, { action: 'remove', file })) installedTab.current?.focus()
+                      }}><Trash2 size={17} aria-hidden /></IconButton>
+                    )}
+                  </>
+                )}
+              </CatalogRow>
+            )
+          })}
+        </ul>
+      )}
+      {view === 'browse' && found && found.length > 0 && (
+        <ul className="workspace-panel catalog-list" aria-label={t('addons.browse')}>
+          {found.map((mod) => (
+            <CatalogRow
+              key={mod.id}
+              bridge={bridge.mods}
+              mod={mod}
+              kind={kind}
+              version={version}
+              about={aboutFound(mod)}
+              disabled={false}
+              open={expanded === mod.id}
+              onToggle={() => setExpanded(expanded === mod.id ? undefined : mod.id)}
+              badges={mod.friends && <span className="catalog-tag">{t('addons.friends')}</span>}
+            >
+              {changing === mod.id ? <StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.working', { name: mod.title })} />
+                : installed.has(mod.id) ? <StatusIcon icon={Check} tone="ok" size={17} className="addon-mark" label={t('addons.installedOne')} />
+                : (
+                  <Button className="addon-install" title={t('catalog.install', { name: mod.title })} aria-label={t('catalog.install', { name: mod.title })} disabled={working || !list} onClick={() => void change(mod.id, { action: 'install', project: mod.id })}>
+                    <Plus size={16} aria-hidden /><span>{t('addons.install')}</span>
+                  </Button>
+                )}
+            </CatalogRow>
+          ))}
+        </ul>
+      )}
+      {view === 'browse' && search.page?.next != null && !error && <CatalogMore busy={search.loadingMore} onClick={() => void search.more()} />}
+    </section>
+  )
+}
+
+/** Only projects of Modrinth have a translation, and the same list must stay the same object. */
+function useProjects(list: ServerAddon[] | undefined) {
+  const [projects, setProjects] = useState<{ from: ServerAddon[]; items: { id: string; description: string }[] }>()
+  if (list && projects?.from !== list) setProjects({ from: list, items: list.flatMap(({ id, description, source }) => (id && source === 'modrinth' ? [{ id, description }] : [])) })
+  return projects?.items
+}

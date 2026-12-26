@@ -5,6 +5,8 @@ import type { ErrorCode } from '@shared/errors'
 import { PLAYER_RE } from '@shared/linkActions'
 import { COORDINATOR_URL, HOSTED_FEATURES, MAX_HOSTED_SERVERS, describePath, hostedConfigSchema } from '@shared/friends'
 import type { FriendConnection, FriendServer, FriendsState, HostedConfig, HostedFeature, HostedPeer, HostedServerState, PathInfo } from '@shared/friends'
+import { addonKind } from '@shared/addons'
+import type { AddonChange, ServerAddon } from '@shared/addons'
 import type { Unsubscribe } from '@shared/ipc'
 import type { LinkServer } from '@shared/linkProtocol'
 import { normalizeInviteCode } from '@shared/p2pProtocol'
@@ -12,6 +14,7 @@ import type { CoordinatorError, CreateRoomRequest, CreateRoomResponse, RoomInfo,
 import type { NetCommand, NetEvent } from '@shared/netWorker'
 import type { JoinTarget } from '@shared/servers'
 import type { KeyValueStore, Logger } from '../ports'
+import type { AddonMove, AddonServer, AddonsPort } from './Addons'
 import { isOperator, readOperators, rememberOperators, writeOperator } from './Operators'
 import { levelName } from './HostedServer'
 import type { HostedServerController } from './HostedServer'
@@ -44,6 +47,8 @@ export interface FriendsDeps {
   serversDir: string
   /** The copy of a world made before the server is changed. */
   copy: ServerCopy
+  /** The plugins and mods of the own servers. */
+  addons: AddonsPort
   /** The current nickname, or null when none is set. */
   nickname(): string | null
   /** What stays the same for the selected MC World account of this launcher, or null when nobody is signed in. */
@@ -129,6 +134,12 @@ export class FriendsService {
   /** The nickname of the host that no friend may use, as the network window knows it. */
   private guarded: string | null = null
   private crowning: Promise<void> = Promise.resolve()
+  /** What was last seen of the plugins and mods of every server. */
+  private readonly addonsSeen = new Map<string, { count: number; pending: boolean }>()
+  /** The servers whose plugins or mods are being changed now. */
+  private readonly addonsBusy = new Set<string>()
+  /** What did not let the active server start, by its log. */
+  private culprit: { file: string; title: string } | null = null
 
   constructor(private readonly d: FriendsDeps) {
     this.mobs = new MobSupport({
@@ -138,13 +149,18 @@ export class FriendsService {
         dir: (id) => join(d.serversDir, id), level: async (id) => levelName(await d.server.properties(join(d.serversDir, id))),
         begin: (id, features, spawned) => this.begin(id, features, spawned).then(({ ready }) => ready),
         crown: (id) => this.crown(id),
+        settle: (id) => this.settleAddons(id),
         open: (id, port) => this.open(id, port), halt: () => this.halt(),
         running: (id) => this.active === id && d.server.state().status === 'running', closing: () => this.closing, changed: () => void this.publish(),
       },
     })
-    d.server.onChange(() => {
+    let before = d.server.state().status
+    d.server.onChange(({ status, error }) => {
+      const ended = status !== before && (status === 'stopped' || status === 'error')
+      before = status
       this.publish()
       this.followNickname()
+      if (ended && this.active) void this.afterEnd(this.active, status === 'error' && error?.code === 'LAUNCH_FAILED')
     })
     d.net.onEvent((e) => this.onNet(e))
     d.onGameStopped(() => {
@@ -203,7 +219,7 @@ export class FriendsService {
       return {
         id: saved.id, name: saved.name, config: saved.config, features: featuresOf(saved), status, progress: snap?.progress ?? work?.progress, code: saved.code,
         online: running && this.hostedOnline, peers: running ? this.peers : [], players: running ? snap.players : [], operators: running ? snap.operators : [],
-        error: active && !asking && !work ? snap?.error ?? this.hostError : undefined, site: account ? saved.owner === account : null,
+        error: active && !asking && !work ? this.startError(snap?.error ?? this.hostError) : undefined, addons: this.addonsSummary(saved, running, active), site: account ? saved.owner === account : null,
       }
     })
     const friends = this.savedFriends().map((f): FriendServer => ({
@@ -224,6 +240,110 @@ export class FriendsService {
   }
 
   // --- own server -------------------------------------------------------------------------------------------------
+
+  /** The words about a game that did not start are not for a server. */
+  private startError(error: HostedServerState['error']): HostedServerState['error'] {
+    if (error?.code !== 'LAUNCH_FAILED') return error
+    const { culprit } = this
+    return { ...error, ...(culprit ? publicError('ADDON_FAILED', { name: culprit.title }) : publicError('SERVER_FAILED')) }
+  }
+
+  // --- plugins and mods -------------------------------------------------------------------------------------------
+
+  private addonsSummary(saved: SavedHosted, running: boolean, active: boolean): HostedServerState['addons'] {
+    if (!addonKind(saved)) return null
+    const seen = this.addonsSeen.get(saved.id)
+    return { count: seen?.count ?? 0, restart: running && seen?.pending === true, busy: this.addonsBusy.has(saved.id), ...(active && this.culprit ? { culprit: this.culprit } : {}) }
+  }
+
+  private addonServer(id: string): AddonServer | null {
+    const saved = this.saved(id), kind = addonKind(saved)
+    return kind && { dir: join(this.d.serversDir, id), version: saved.config.version, kind, mobs: featuresOf(saved).includes('mobs') }
+  }
+
+  private async settleAddons(id: string): Promise<AddonMove[]> {
+    const server = this.addonServer(id)
+    return server ? this.d.addons.settle(server) : []
+  }
+
+  /** Looks at the folder again: the owner may have changed it too. */
+  private async lookAtAddons(id: string): Promise<void> {
+    if (!this.savedServers().some((s) => s.id === id)) return
+    const server = this.addonServer(id)
+    if (!server) return
+    const now = { count: (await this.d.addons.list(server)).length, pending: await this.d.addons.pending(server) }, seen = this.addonsSeen.get(id)
+    this.addonsSeen.set(id, now)
+    if (seen?.count !== now.count || seen.pending !== now.pending) this.publish()
+  }
+
+  private lookAtAllAddons(): Promise<unknown> {
+    return Promise.all(this.savedServers().map(({ id }) => this.lookAtAddons(id).catch((e: unknown) => this.d.logger.warn('could not look at the plugins of a server', { error: String(e) }))))
+  }
+
+  /** The server does not work any more: its files can be changed, and its log tells why it did not start. */
+  private async afterEnd(id: string, failed: boolean): Promise<void> {
+    try {
+      const server = this.savedServers().some((s) => s.id === id) ? this.addonServer(id) : null
+      // Support of mobs is being added: it takes care of the files itself.
+      if (!server || this.mobs.busy === id) return
+      if (failed) {
+        const culprit = await this.d.addons.culprit(server, this.d.server.log())
+        if (this.active === id && this.d.server.state().status === 'error') this.culprit = culprit
+        this.publish()
+      }
+      if (this.idle(id)) await this.d.addons.settle(server)
+      await this.lookAtAddons(id)
+    } catch (e) {
+      this.d.logger.warn('could not finish the changes of the plugins; the next start will', { error: String(e) })
+    }
+  }
+
+  /** The files of this server may be touched. */
+  private idle(id: string): boolean {
+    return this.mobs.busy !== id && !(this.active === id && (this.asking() || this.d.server.isActive()))
+  }
+
+  async addons(id: string): Promise<ServerAddon[]> {
+    const server = this.addonServer(id)
+    if (!server) throw new LauncherError('INVALID_INPUT', { details: 'this server has no plugins' })
+    const list = await this.d.addons.list(server)
+    await this.lookAtAddons(id)
+    return list
+  }
+
+  /** Never called for the site. */
+  changeAddon(id: string, change: AddonChange): Promise<ServerAddon[]> {
+    return this.editAddons(id, (server, idle) => this.d.addons.change(server, change, idle))
+  }
+
+  addAddon(id: string, path: string): Promise<ServerAddon[]> {
+    return this.editAddons(id, (server, idle) => this.d.addons.add(server, path, idle))
+  }
+
+  private async editAddons(id: string, work: (server: AddonServer, idle: () => boolean) => Promise<void>): Promise<ServerAddon[]> {
+    const server = this.addonServer(id)
+    if (!server) throw new LauncherError('INVALID_INPUT', { details: 'this server cannot have plugins' })
+    if (this.closing) throw new LauncherError('CANCELLED')
+    // While support of mobs is being added, and until the world is back after a failure, the list of the plugins is a part of the way back.
+    if (this.addonsBusy.has(id) || this.mobs.busy === id || this.saved(id).change) throw new LauncherError('SERVER_BUSY')
+    this.addonsBusy.add(id)
+    this.publish()
+    try {
+      await work(server, () => this.idle(id))
+    } finally {
+      this.addonsBusy.delete(id)
+      this.publish()
+    }
+    const list = await this.d.addons.list(server)
+    if (this.active === id && this.culprit && !list.some((a) => a.enabled && a.file === this.culprit?.file)) {
+      // What did not let the server start is off: nothing to warn about any more.
+      this.culprit = null
+      this.d.server.forgetError()
+    }
+    await this.lookAtAddons(id)
+    this.publish()
+    return list
+  }
 
   setLink(link: FriendsState['link']): void {
     if (link === this.link) return
@@ -374,9 +494,12 @@ export class FriendsService {
     this.launch = launch
     this.active = id
     this.hostError = undefined
+    this.culprit = null
     this.publish()
     try {
       if (first) await first()
+      // Everything the owner has decided about the plugins and mods meanwhile, as a whole.
+      await this.settleAddons(id)
       await this.ensureRoom(id)
       if (!launch.cancelled) await this.crown(id)
       // Stopped, removed or closed while the coordinator was answering: nothing may start behind the back of the player.
@@ -412,18 +535,28 @@ export class FriendsService {
   enableMobs(id: string, then: 'running' | 'stopped', evenWithPlayers: boolean): MobSupportState {
     this.saved(id)
     if (this.closing) throw new LauncherError('CANCELLED')
-    if (this.asking() || (this.d.server.isActive() && this.active !== id)) throw new LauncherError('ALREADY_RUNNING')
+    if (this.addonsBusy.has(id) || this.asking() || (this.d.server.isActive() && this.active !== id)) throw new LauncherError('ALREADY_RUNNING')
     this.d.beforeStart?.()
     return this.mobs.enable(id, then, evenWithPlayers)
   }
 
   /** Once after the launch: puts back the worlds that the previous launcher left half changed. */
-  recover(): void { this.mobs.recover() }
+  recover(): void {
+    this.mobs.recover()
+    void this.lookAtAllAddons()
+  }
 
   async stopServer(id = this.active): Promise<FriendsState> {
     if (id !== null && this.savedServers().some((s) => s.id === id)) await this.mobs.cancel(id)
     if (id !== null && id === this.active) await this.halt()
     return this.publish()
+  }
+
+  /** The same server once more, with everything that has changed. */
+  async restartServer(id: string): Promise<FriendsState> {
+    if (this.active !== id || this.d.server.state().status !== 'running' || this.mobs.busy) throw new LauncherError('INVALID_INPUT', { details: 'the server is not running' })
+    await this.stopServer(id)
+    return this.startServer(id)
   }
 
   private async halt(): Promise<void> {
@@ -495,6 +628,7 @@ export class FriendsService {
   /** Online status (and name changes) of every friend server; failures leave the last value. */
   async refresh(): Promise<FriendsState> {
     const list = this.savedFriends()
+    void this.lookAtAllAddons()
     await Promise.all(list.map(async (f) => {
       try {
         const info = await this.d.coordinator.info(f.code)

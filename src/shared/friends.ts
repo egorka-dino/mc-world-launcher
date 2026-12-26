@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AddonsSummary } from './addons'
 import type { PublicError } from './errors'
 import { NICKNAME_RE, normalizeInviteCode } from './p2pProtocol'
 import type { PathInfo, ServerType } from './p2pProtocol'
@@ -104,6 +105,8 @@ export interface HostedServerState {
   /** The nicknames with the rights of an operator, while the server runs. */
   operators: string[]
   error?: PublicError | undefined
+  /** Its plugins or mods; null — this server cannot have any. */
+  addons: AddonsSummary | null
   /** The signed-in MC World account manages it from the site; null — nobody is signed in. */
   site: boolean | null
 }

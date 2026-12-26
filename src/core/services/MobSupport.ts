@@ -3,6 +3,7 @@ import type { HostedConfig, HostedFeature } from '@shared/friends'
 import { mobsPossible } from '@shared/friends'
 import type { LinkError } from '@shared/linkProtocol'
 import type { Logger } from '../ports'
+import type { AddonMove } from './Addons'
 import type { HostedServerController } from './HostedServer'
 
 /** One copy: the name of its folder in the folder of the server, and the id written inside it. */
@@ -50,6 +51,8 @@ export interface MobSupportHost {
   begin(id: string, features: HostedFeature[], spawned: (pid: number) => void): Promise<number>
   /** Makes the host an operator under the nickname of now. */
   crown(id: string): Promise<void>
+  /** Does with the files what the owner has decided about the plugins while the server was working. */
+  settle(id: string): Promise<AddonMove[]>
   /** Lets the friends in. */
   open(id: string, port: number): void
   halt(): Promise<void>
@@ -161,7 +164,9 @@ export class MobSupport {
     let stopped = false
     try {
       await this.whole(id)
-      const level = await host.level(id), before = await copy.names(dir), place = await copy.place(dir, level)
+      if (!host.running(id)) await host.settle(id)
+      const level = await host.level(id), place = await copy.place(dir, level)
+      let before = await copy.names(dir)
       host.patch(id, { change: { step: 'prepare', before, level, copy: place }, changeFailed: undefined })
       const { need, free } = await copy.space(dir, level, host.saved(id).config.type === 'paper' && before.includes('libraries'))
       if (free < need) throw new LauncherError('DISK_FULL', { details: `the copy of the world needs ${need} bytes, ${free} are free` })
@@ -177,6 +182,12 @@ export class MobSupport {
         stopped = true
         this.step(job, 'copy')
         await host.halt()
+        // The way back leads to the plugins as the owner wants them now.
+        const moves = await host.settle(id), gone = new Set(moves.map(([from]) => `plugins/${from}`))
+        if (moves.length) {
+          before = [...before.filter((name) => !gone.has(name)), ...moves.flatMap(([, to]) => (to === null ? [] : [`plugins/${to}`]))]
+          host.patch(id, { change: { step: 'prepare', before, level, copy: place } })
+        }
       }
       this.step(job, 'copy')
       go()
