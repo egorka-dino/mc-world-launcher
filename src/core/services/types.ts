@@ -100,6 +100,8 @@ export interface ServerService {
   find(id: string): LauncherServer | undefined
   /** Put the current list into `<gameDir>/servers.dat` (the game's Multiplayer list), keeping the player's own servers. */
   syncGameDir(gameDir: string): Promise<void>
+  /** MC World's own addresses in this folder, in the form of `normalizeAddress`. */
+  reservedAddresses(gameDir: string): string[]
 }
 
 /** The only place lifecycle transitions happen. The UI drives it; services never call each other. */

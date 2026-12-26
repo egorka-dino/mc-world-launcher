@@ -15,7 +15,7 @@ import { Overlay } from './ui/Overlay'
 export function NicknameDialog({
   initialName,
   play,
-  serverId,
+  start,
   bridge,
   saveNickname,
   onDismiss,
@@ -23,8 +23,8 @@ export function NicknameDialog({
 }: {
   initialName: string
   play: boolean
-  /** With `play`: join this MC-World server instead of the plain Play. */
-  serverId?: string | undefined
+  /** With `play`: what the player pressed (a server) instead of the plain Play. */
+  start?: (() => Promise<IpcResult<unknown>>) | undefined
   bridge: LauncherBridge
   saveNickname(name: string): Promise<IpcResult<SessionSummary>>
   onDismiss(): void
@@ -58,7 +58,7 @@ export function NicknameDialog({
       }
       onDismiss()
       if (play) {
-        void invoke(() => (serverId ? bridge.game.playServer(serverId) : bridge.game.primary())).then((started) => {
+        void invoke<unknown>(start ?? bridge.game.primary).then((started) => {
           if (!started.ok) onPlayFailure(started.error)
         })
       } else {

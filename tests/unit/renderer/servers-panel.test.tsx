@@ -32,7 +32,7 @@ describe('ServersPanel', () => {
   it('lists each server with its status, players and a play button that names the server', async () => {
     const user = userEvent.setup()
     const props = panel(list)
-    const region = screen.getByRole('region', { name: 'Серверы MC World' })
+    const region = screen.getByRole('region', { name: 'Серверы' })
     const rows = within(region).getAllByRole('listitem')
     expect(rows).toHaveLength(3)
     expect(rows[0]!.textContent).toContain('Работает')
@@ -176,7 +176,9 @@ describe('PlayScreen with servers', () => {
     const { playServer, onNeedNickname } = screenWith({ kind: 'idle', install: 'installed' }, { session: { nickname: '', uuid: null } })
     await user.click(screen.getByRole('button', { name: 'Играть на сервере Креатив' }))
     expect(playServer).not.toHaveBeenCalled()
-    expect(onNeedNickname).toHaveBeenCalledExactlyOnceWith('', 'creative')
+    expect(onNeedNickname).toHaveBeenCalledExactlyOnceWith('', expect.any(Function))
+    await (onNeedNickname.mock.calls[0]![1] as () => Promise<unknown>)()
+    expect(playServer).toHaveBeenCalledExactlyOnceWith('creative')
   })
 
   it('server joins are disabled while the game runs', () => {

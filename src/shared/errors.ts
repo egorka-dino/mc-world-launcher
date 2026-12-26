@@ -51,6 +51,8 @@ export const ERROR_CODES = [
   'ADDON_LOCKED',
   'ADDON_DUPLICATE',
   'ADDON_FAILED',
+  'SERVER_ADDRESS_INVALID',
+  'SERVER_EXISTS',
   'UNKNOWN',
 ] as const
 
@@ -123,6 +125,8 @@ export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   ADDON_LOCKED: 'The launcher itself manages this plugin',
   ADDON_DUPLICATE: 'It is already on the server',
   ADDON_FAILED: 'The server could not start because of a plugin or a mod',
+  SERVER_ADDRESS_INVALID: 'The text is not a server address',
+  SERVER_EXISTS: 'The server is already in the list',
   UNKNOWN: 'Unexpected error',
 }
 

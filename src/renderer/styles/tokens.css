@@ -538,9 +538,62 @@ pre {
   overflow: auto;
   padding: 2px 12px 12px;
 }
-.server-list > ul {
+.server-list ul {
   display: grid;
   gap: 5px;
+}
+.server-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 0 14px 8px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-panel-2);
+}
+.server-tabs > button {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--color-text-soft);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.server-tabs > button:hover {
+  color: var(--color-text);
+}
+.server-tabs > [aria-selected='true'] {
+  background: var(--color-selected);
+  color: var(--color-selected-text);
+}
+.server-group {
+  padding: 8px 4px 4px;
+  color: var(--color-text-soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+.server-icon {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  image-rendering: pixelated;
+}
+.add-field {
+  margin-block: 6px;
+}
+.add-field .ui-input {
+  min-height: 36px;
+}
+.ui-button.add-field-button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
 }
 .server-row {
   display: grid;
@@ -590,6 +643,12 @@ pre {
 .server-count:hover,
 .server-count[aria-expanded='true'] {
   background: var(--color-panel-3);
+}
+.server-row .server-action {
+  grid-column: 3;
+  width: 28px;
+  min-height: 30px;
+  padding: 0 5px;
 }
 .server-row .server-play,
 .server-row .server-cancel {
@@ -1271,6 +1330,13 @@ button.workspace-option:hover:enabled {
   }
   .server-list {
     padding-inline: 8px;
+  }
+  .server-tabs {
+    margin-inline: 8px;
+  }
+  .server-tabs > button {
+    padding: 0 4px;
+    font-size: 12px;
   }
   .server-row {
     column-gap: 4px;

@@ -23,7 +23,7 @@ afterEach(async () => { await Promise.all(stops.splice(0).map((stop) => stop()))
 
 /** The real services and a scripted server process; only the network and the downloads are replaced. */
 async function setup(features: HostedFeature[] = [], mode = 'ok', commandTimeoutMs = 3000, config = DEFAULT_HOSTED_CONFIG) {
-  const serversDir = await mkdtemp(join(tmpdir(), 'mcwl-act-')), data = new Map<string, unknown>(), said: ((text: string) => void)[] = []
+  const plays: unknown[][] = [], serversDir = await mkdtemp(join(tmpdir(), 'mcwl-act-')), data = new Map<string, unknown>(), said: ((text: string) => void)[] = []
   const server = new HostedServerController({
     ensureJava: async () => ({ path: process.execPath, version: '25', major: 25, arch: 'arm64', source: 'managed' }), ensureJar: async () => 'server.jar',
     spawn: (_java, args, cwd) => { const p = spawnServer(process.execPath, [fixture, ...args], cwd); said.push((t) => p.write(`${t}\n`)); return p },
@@ -32,7 +32,7 @@ async function setup(features: HostedFeature[] = [], mode = 'ok', commandTimeout
   const friends = new FriendsService({
     store: { get: (k: string) => data.get(k), set: (k: string, v: unknown) => void data.set(k, v) }, server, serversDir, copy: serverCopy, logger, addons: new ServerAddons(new Modrinth(async () => { throw new Error('offline') })),
     net: { send: async () => undefined, onEvent: () => () => undefined }, coordinator: { createRoom: async () => ({ code: 'ABCDEFGH', hostToken: 't' }), info: async () => ({}) },
-    nickname: () => 'Steve', account: () => null, withAccountToken: () => null, onGameStopped: () => () => undefined, record: () => undefined,
+    nickname: () => 'Steve', account: () => null, withAccountToken: () => null, onGameStopped: () => () => undefined, play: async (...args: unknown[]) => void plays.push(args), record: () => undefined,
   } as unknown as FriendsDeps)
   let zip: Buffer = Buffer.alloc(0)
   const actions = new OwnServerActions({ friends, server, files: ownServerFiles, download: async () => zip, siteOrigin: 'https://site.test', logger, pauseMs: 10 })
@@ -45,9 +45,31 @@ async function setup(features: HostedFeature[] = [], mode = 'ok', commandTimeout
   const until = async (done: () => boolean) => { for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 20)); expect(done()).toBe(true) }
   const start = async () => { expect(await act({ kind: 'server.start' })).toEqual({ ok: true, value: {} }); await until(() => server.state().status === 'running') }
   const say = async (text: string, players: string[]) => { said.at(-1)!(text); await until(() => server.state().players.join() === players.join()) }
-  return { friends, server, id, dir, act, start, say, give: (z: Buffer) => { zip = z }, commands: () => readFile(join(dir, 'fake-commands.txt'), 'utf8').catch(() => '') }
+  return { plays, until, friends, server, id, dir, act, start, say, give: (z: Buffer) => { zip = z }, commands: () => readFile(join(dir, 'fake-commands.txt'), 'utf8').catch(() => '') }
 }
 const FILE = { sha256: 'a'.repeat(64), size: 1 }
+
+describe('Play on an own server', () => {
+  it('starts a stopped server and joins it once, when it is ready; a running one is joined at once', async () => {
+    const m = await setup()
+    await m.friends.playOwn(m.id)
+    await m.friends.playOwn(m.id) // the second press while it starts
+    await m.until(() => m.plays.length > 0)
+    const target = [{ host: '127.0.0.1', port: m.server.state().port }, DEFAULT_HOSTED_CONFIG.version]
+    expect(m.server.state().status).toBe('running')
+    expect(m.plays).toEqual([target])
+    await m.friends.playOwn(m.id)
+    expect(m.plays).toEqual([target, target])
+  })
+
+  it('a stop calls the join off', async () => {
+    const m = await setup()
+    await m.friends.playOwn(m.id)
+    await m.friends.stopServer(m.id)
+    await m.start()
+    expect(m.plays).toEqual([])
+  })
+})
 
 describe('actions of the site on an own server', () => {
   it.each(['ok', 'paper'])('runs give and summon and tells the truth about them (log of %s)', async (mode) => {

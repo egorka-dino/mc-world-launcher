@@ -10,6 +10,8 @@ import { addonChangeSchema } from './addons'
 import type { AddonChange, ServerAddon } from './addons'
 import { createServerSchema, hostedConfigSchema } from './friends'
 import type { FriendsState, HostedConfig } from './friends'
+import { externalAddSchema, externalRefreshSchema, externalTargetSchema, externalUpdateSchema } from './externalServers'
+import type { ExternalServersState } from './externalServers'
 import type { SessionSummary } from './session'
 import { seedWorldSchema } from './seedWorld'
 import type { SeedWorld, SeedWorldLink } from './seedWorld'
@@ -106,11 +108,17 @@ export const INVOKE_CHANNELS = [
   'friends:connect',
   'friends:play',
   'friends:disconnect',
+  'external:state',
+  'external:refresh',
+  'external:add',
+  'external:update',
+  'external:remove',
+  'external:play',
 ] as const
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
 
 /** Push channels (main → renderer). */
-export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link', 'friends:state', 'friends:open'] as const
+export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link', 'friends:state', 'friends:open', 'external:state'] as const
 export type PushChannel = (typeof PUSH_CHANNELS)[number]
 
 export const MAX_LOG_LINES = 2000
@@ -159,6 +167,11 @@ export const ipcPayloadSchemas = {
   'friends:connect': friendCodePayload,
   'friends:play': friendCodePayload,
   'friends:disconnect': friendCodePayload,
+  'external:refresh': externalRefreshSchema,
+  'external:add': externalAddSchema,
+  'external:update': externalUpdateSchema,
+  'external:remove': externalTargetSchema,
+  'external:play': externalTargetSchema,
   'diag:recentLog': z
     .object({
       lines: z.int().min(1).max(MAX_LOG_LINES),
@@ -289,6 +302,7 @@ export interface LauncherBridge {
     addonChange(id: string, change: AddonChange): Promise<IpcResult<ServerAddon[]>>
     /** Asks for a JAR on this computer; null — nothing was chosen. */
     addonFile(id: string): Promise<IpcResult<ServerAddon[] | null>>
+    /** Joins the own server; one that does not work yet is started first and joined when it is ready. */
     playOwn(id: string): Promise<IpcResult<void>>
     serverLog(id: string): Promise<IpcResult<string[]>>
     openServerDir(id: string): Promise<IpcResult<void>>
@@ -301,7 +315,20 @@ export interface LauncherBridge {
     play(code: string): Promise<IpcResult<void>>
     disconnect(code: string): Promise<IpcResult<void>>
   }
+  /** Third-party servers: added here or already in the game's Multiplayer list. */
+  external: {
+    state(): Promise<IpcResult<ExternalServersState>>
+    /** Reads the game's list again and asks the servers; without `force` only those that were not asked lately. */
+    refresh(force: boolean): Promise<IpcResult<ExternalServersState>>
+    /** `host` or `host:port` as the player typed it. */
+    add(address: string): Promise<IpcResult<ExternalServersState>>
+    /** `version` null: the launcher chooses it by the server's answer. */
+    update(address: string, name: string, version: string | null): Promise<IpcResult<ExternalServersState>>
+    remove(address: string): Promise<IpcResult<ExternalServersState>>
+    play(address: string): Promise<IpcResult<void>>
+  }
   on: {
+    externalState(cb: (state: ExternalServersState) => void): Unsubscribe
     friendsState(cb: (state: FriendsState) => void): Unsubscribe
     /** A friends link was opened: show the friends screen. */
     friendsOpen(cb: () => void): Unsubscribe

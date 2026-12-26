@@ -167,6 +167,35 @@ export interface ServersDatEntry {
   ip: string
 }
 
+/** One entry of the list as the player has it. `address` is null for what the launcher cannot join (IPv6, garbage). */
+export interface ServersDatItem {
+  address: string | null
+  name: string
+  /** Written by the game itself for a direct connection; not shown in its list. */
+  hidden: boolean
+  icon: string | null
+}
+
+export interface ServersDatEdit {
+  /** Addresses whose entries go away, hidden ones too. */
+  remove: readonly string[]
+  rename: ReadonlyMap<string, string>
+  /** Shown at the end of the list, or where a hidden entry already is. */
+  add: readonly ServersDatEntry[]
+}
+
+/** The answer of a server to the status question. All of it is somebody else's data. */
+export interface ServerPing {
+  protocol: number
+  versionName: string
+  players: { online: number; max: number } | null
+  icon: string | null
+  /** The server says that only players with the Minecraft licence get in. False does not mean that it lets everybody in. */
+  checksLicense: boolean
+  /** Where the connection really goes (after SRV). */
+  target: JoinTarget
+}
+
 /** `<gameDir>/servers.dat`: the game's Multiplayer list. */
 export interface ServersDatFile {
   /**
@@ -174,6 +203,11 @@ export interface ServersDatFile {
    * wanted. Returns the addresses now managed by the launcher. Rejects (and writes nothing) when the file cannot be read.
    */
   sync(gameDir: string, wanted: readonly ServersDatEntry[], previouslyManaged: readonly string[]): Promise<{ managed: string[]; changed: boolean }>
+  /**
+   * Shows the list to `decide` and makes the changes it asks for (null: only read); everything else in the file stays as it was, in the same
+   * order. Returns the list after the change. Null means that there is no file. Rejects (and writes nothing) when the file cannot be read.
+   */
+  edit(gameDir: string, decide: (items: ServersDatItem[] | null) => ServersDatEdit | null): Promise<ServersDatItem[] | null>
 }
 
 /** A file the launcher downloads to an exact path, checked by size and SHA-256 (MC-World skins, ARCHITECTURE §16). */

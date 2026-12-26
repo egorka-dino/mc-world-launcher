@@ -27,6 +27,11 @@ export const javaPreferenceSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('custom'), path: absolutePathSchema }),
 ])
 
+/** The tab of the servers panel that was open last. */
+export const SERVERS_TABS = ['world', 'local', 'external'] as const
+export type ServersTab = (typeof SERVERS_TABS)[number]
+const serversTabSchema = z.enum(SERVERS_TABS)
+
 export const windowPrefsSchema = z.object({
   width: z.int().min(200).max(20000),
   height: z.int().min(200).max(20000),
@@ -72,6 +77,8 @@ const baseSettingsShape = {
   gameDir: absolutePathSchema,
   resourcePack: resourcePackSelectionSchema,
   showUnverified: z.boolean(),
+  // Not in the settings of older launchers; a tab this one does not know is no reason to lose the rest.
+  serversTab: serversTabSchema.catch('world'),
   window: windowPrefsSchema,
 }
 
@@ -104,6 +111,7 @@ export const settingsPatchSchema = z
     gameDir: absolutePathSchema,
     resourcePack: resourcePackSelectionSchema,
     showUnverified: z.boolean(),
+    serversTab: serversTabSchema,
     window: windowPrefsSchema.partial(),
   })
   .partial()
@@ -129,6 +137,7 @@ export function defaultSettings({ totalMemoryMb, gameDir }: SettingsDefaultsInpu
     gameDir,
     resourcePack: 'none',
     showUnverified: false,
+    serversTab: 'world',
     window: { ...DEFAULT_WINDOW },
   }
 }
