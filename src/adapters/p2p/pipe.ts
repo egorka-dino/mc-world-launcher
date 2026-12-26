@@ -13,6 +13,8 @@ export const MAX_SOCKET_BACKLOG = 32 * 1024 * 1024
 export interface PipeOptions {
   /** Bytes already received from the channel that must reach the socket first (the checked handshake on the host). */
   initial?: Uint8Array[]
+  /** Nothing more from the channel reaches the socket: only its answer goes back. */
+  answerOnly?: boolean
   highWater?: number
   lowWater?: number
   maxSocketBacklog?: number
@@ -75,7 +77,7 @@ export function pipe(socket: Socket, channel: ChannelLike, opts: PipeOptions = {
   }
   channel.onmessage = (ev) => {
     const bytes = toBytes(ev.data)
-    if (!bytes || done) return
+    if (!bytes || done || opts.answerOnly) return
     socket.write(bytes)
     if (socket.writableLength > maxBacklog) finish('local game is not reading')
   }

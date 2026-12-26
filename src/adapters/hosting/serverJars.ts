@@ -3,8 +3,10 @@ import { createReadStream } from 'node:fs'
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { LauncherError } from '@shared/errors'
+import type { HostedFeature } from '@shared/friends'
 import type { ServerType } from '@shared/p2pProtocol'
 import type { MinecraftVersionMeta } from '@shared/versions'
+import { ensurePaperServer } from './paperServer'
 
 /**
  * Fabric's official server launcher JAR (meta.fabricmc.net `/v2/versions/loader/<game>/<loader>/<installer>/server/jar`),
@@ -20,7 +22,7 @@ export const FABRIC_SERVER_PINS: Readonly<Record<string, { url: string; sha256: 
 export const VANILLA_JAR = 'server.jar'
 export const FABRIC_JAR = 'fabric-server-launch.jar'
 
-async function hashFile(path: string, algo: 'sha1' | 'sha256'): Promise<string | null> {
+export async function hashFile(path: string, algo: 'sha1' | 'sha256' | 'sha512'): Promise<string | null> {
   try {
     const hash = createHash(algo)
     for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
@@ -31,7 +33,7 @@ async function hashFile(path: string, algo: 'sha1' | 'sha256'): Promise<string |
 }
 
 /** Download to `<dest>.part`, check size and hash, then move into place. A matching file already there is kept. */
-async function download(url: string, dest: string, expected: { algo: 'sha1' | 'sha256'; hash: string; size?: number }, onProgress: (done: number, total: number) => void, signal: AbortSignal, fetchImpl: typeof fetch): Promise<void> {
+export async function download(url: string, dest: string, expected: { algo: 'sha1' | 'sha256' | 'sha512'; hash: string; size?: number }, onProgress: (done: number, total: number) => void, signal: AbortSignal, fetchImpl: typeof fetch): Promise<void> {
   if ((await hashFile(dest, expected.algo)) === expected.hash) return
   await mkdir(dirname(dest), { recursive: true })
   let res: Response
@@ -50,6 +52,7 @@ async function download(url: string, dest: string, expected: { algo: 'sha1' | 's
     hash.update(chunk)
     chunks.push(chunk)
     done += chunk.length
+    if (expected.size !== undefined && done > expected.size) throw new LauncherError('CHECKSUM_MISMATCH', { details: `${url} is larger than ${expected.size} bytes` })
     onProgress(done, total)
   }
   if (expected.size !== undefined && done !== expected.size) throw new LauncherError('CHECKSUM_MISMATCH', { details: `${url}: ${done} bytes, expected ${expected.size}` })
@@ -69,8 +72,9 @@ export interface ServerJarDeps {
  * checked against the SHA-1 in the version JSON, which is itself checked against the manifest. Fabric: the same server.jar
  * plus the pinned Fabric launcher.
  */
-export async function ensureServerJar(deps: ServerJarDeps, dir: string, versionId: string, type: ServerType, onProgress: (fraction: number) => void, signal: AbortSignal): Promise<string> {
+export async function ensureServerJar(deps: ServerJarDeps, dir: string, versionId: string, type: ServerType, features: readonly HostedFeature[], onProgress: (fraction: number) => void, signal: AbortSignal): Promise<string> {
   const fetchImpl = deps.fetch ?? fetch
+  if (features.includes('mobs')) return ensurePaperServer(dir, versionId, onProgress, signal, fetchImpl)
   const meta = await deps.getMeta(versionId)
   let res: Response
   try {

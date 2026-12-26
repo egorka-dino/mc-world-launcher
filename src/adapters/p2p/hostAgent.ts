@@ -16,6 +16,8 @@ export interface HostAgentOptions {
   hostToken: string
   /** Port of the local Minecraft server on 127.0.0.1. */
   serverPort: number
+  /** The server gives friends the resource pack with its mobs from the game port. */
+  mobPack?: boolean | undefined
   peer: PeerFactory
   socket: SocketFactory
   connect(port: number): Socket
@@ -261,14 +263,16 @@ export class HostAgent {
         all.set(b, at)
         at += b.length
       }
-      const verdict = inspectHandshake(all)
+      const verdict = inspectHandshake(all, this.o.mobPack)
       if (verdict.kind === 'more') return
       if (verdict.kind === 'invalid') return close(verdict.reason)
       if (verdict.kind === 'login' && verdict.name !== state.info.nickname) return close(`Login Start name ${verdict.name} is not the ticket's ${state.info.nickname}`)
       verdictReached = true
+      if (verdict.kind === 'pack') received.splice(0, received.length, verdict.request)
+      const pack = verdict.kind === 'pack'
       const socket = this.o.connect(this.o.serverPort)
       socket.once('connect', () => {
-        pipe(socket, ch, { initial: received.splice(0), onClose: () => state.channels.delete(ch) })
+        pipe(socket, ch, { initial: received.splice(0, pack ? 1 : received.length), answerOnly: pack, onClose: () => state.channels.delete(ch) })
       })
       socket.once('error', (e) => {
         if (socket.connecting) close(`local server unreachable: ${e.message}`)

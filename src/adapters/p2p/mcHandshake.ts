@@ -8,6 +8,8 @@ export type HandshakeVerdict =
   | { kind: 'more' }
   | { kind: 'status' }
   | { kind: 'login'; name: string }
+  /** The game asks for the resource pack with mobs; `request` is written anew here, nothing of the friend's text goes further. */
+  | { kind: 'pack'; request: Uint8Array }
   | { kind: 'invalid'; reason: string }
 
 /** More than this before the verdict is not a real client. */
@@ -42,8 +44,25 @@ function readString(buf: Uint8Array, offset: number, maxChars: number): { value:
   return { value: new TextDecoder().decode(buf.subarray(len.next, len.next + len.value)), next: len.next + len.value }
 }
 
+/** MCW Mob Pack gives the pack from the game port and reads no more than this. */
+const MAX_REQUEST_BYTES = 4096
+const PACK_REQUEST = /^GET (\/mcw\/[0-9a-f]{40}\.zip) HTTP\/1\.1\r\n/
+
+/** The only HTTP request that may reach a server: the pack of its mobs. */
+function inspectPackRequest(buf: Uint8Array): HandshakeVerdict {
+  const text = new TextDecoder('latin1').decode(buf.subarray(0, MAX_REQUEST_BYTES))
+  const end = text.indexOf('\r\n\r\n')
+  if (end < 0) return buf.length >= MAX_REQUEST_BYTES ? { kind: 'invalid', reason: 'too long a request' } : { kind: 'more' }
+  const path = PACK_REQUEST.exec(text)?.[1]
+  if (!path) return { kind: 'invalid', reason: 'not a request for the pack' }
+  return { kind: 'pack', request: new TextEncoder().encode(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`) }
+}
+
 /** Inspect everything a connection has sent so far (call again with the grown buffer while the verdict is `more`). */
-export function inspectHandshake(buf: Uint8Array): HandshakeVerdict {
+export function inspectHandshake(buf: Uint8Array, mobPack = false): HandshakeVerdict {
+  // «GET » cannot begin a game connection the gate would let through: 0x47 is a length and 0x45 is not the handshake.
+  if (mobPack && buf.length > 0 && buf.length < 4 && [...buf].every((b, i) => b === 'GET '.charCodeAt(i))) return { kind: 'more' }
+  if (mobPack && buf[0] === 0x47 && buf[1] === 0x45 && buf[2] === 0x54 && buf[3] === 0x20) return inspectPackRequest(buf)
   if (buf.length > 0 && buf[0] === 0xfe) return { kind: 'invalid', reason: 'legacy ping' }
   const hs = readPacket(buf, 0)
   if (hs === 'bad') return { kind: 'invalid', reason: 'malformed handshake' }

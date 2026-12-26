@@ -2,15 +2,19 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { LauncherError, isLauncherError, publicError, toPublicError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
-import { COORDINATOR_URL, describePath, hostedConfigSchema } from '@shared/friends'
-import type { FriendConnection, FriendServer, FriendsState, HostedConfig, HostedPeer, HostedServerState, PathInfo } from '@shared/friends'
+import { COORDINATOR_URL, HOSTED_FEATURES, MAX_HOSTED_SERVERS, describePath, hostedConfigSchema } from '@shared/friends'
+import type { FriendConnection, FriendServer, FriendsState, HostedConfig, HostedFeature, HostedPeer, HostedServerState, PathInfo } from '@shared/friends'
 import type { Unsubscribe } from '@shared/ipc'
+import type { LinkServer } from '@shared/linkProtocol'
 import { normalizeInviteCode } from '@shared/p2pProtocol'
 import type { CoordinatorError, CreateRoomRequest, CreateRoomResponse, RoomInfo, ServerType, TicketRequest, TicketResponse } from '@shared/p2pProtocol'
 import type { NetCommand, NetEvent } from '@shared/netWorker'
 import type { JoinTarget } from '@shared/servers'
 import type { KeyValueStore, Logger } from '../ports'
+import { levelName } from './HostedServer'
 import type { HostedServerController } from './HostedServer'
+import { MobSupport } from './MobSupport'
+import type { ChangingServer, MobSupportState, ServerCopy } from './MobSupport'
 
 export class CoordinatorFailure extends Error {
   constructor(readonly status: number, readonly code: CoordinatorError | 'network') {
@@ -36,14 +40,20 @@ export interface FriendsDeps {
   net: NetPort
   coordinator: CoordinatorApi
   serversDir: string
+  /** The copy of a world made before the server is changed. */
+  copy: ServerCopy
   /** The current nickname, or null when none is set. */
   nickname(): string | null
+  /** What stays the same for the selected MC World account of this launcher, or null when nobody is signed in. */
+  account(): string | null
   /** Runs `use` with the selected MC World account's access token; null when no account is selected. */
   withAccountToken<T>(use: (token: string) => Promise<T>): Promise<T> | null
   /** Starts the game and joins the server at `target` (installs that version first when needed). */
   play(target: JoinTarget, version: string): Promise<void>
   /** Notified whenever the game stops running. */
   onGameStopped(cb: () => void): Unsubscribe
+  /** Throws when no server may start now (the launcher is installing its update). */
+  beforeStart?(): void
   logger: Logger
   /** One JSON line per connection attempt with the ICE result (logs/p2p.jsonl), to measure how often direct works. */
   record(entry: object): void
@@ -53,16 +63,22 @@ export interface FriendsDeps {
   now?: () => number
 }
 
-interface SavedHosted {
+interface SavedHosted extends ChangingServer {
   id: string
   name: string
   config: HostedConfig
   code: string | null
   hostToken: string | null
+  /** The MC World account that manages it from the site: whoever was signed in when it was made, or who chose it later. */
+  owner?: string | null
 }
+const featuresOf = (s: SavedHosted): HostedFeature[] => HOSTED_FEATURES.filter((f) => s.features?.includes(f))
 type SavedFriend = Pick<FriendServer, 'code' | 'name' | 'version' | 'type' | 'hostNickname'>
 
+const SERVERS = 'friends.servers'
+/** Launchers before 0.20 knew one server. It stays here too, so going back to such a version keeps the first server. */
 const HOSTED = 'friends.hosted'
+const isSaved = (s: SavedHosted | null | undefined): s is SavedHosted => typeof s?.id === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(s.id) && hostedConfigSchema.safeParse(s.config).success
 const FRIENDS = 'friends.list'
 
 const COORDINATOR_TO_CODE: Partial<Record<CoordinatorError | 'network', ErrorCode>> = {
@@ -81,11 +97,14 @@ function fromCoordinator(e: unknown): LauncherError {
 }
 
 /**
- * Friends servers: the player's own hosted server (with its room on the coordinator) and the friends' servers
+ * Friends servers: the player's own servers (each with its room on the coordinator, one of them running at a time) and the friends' servers
  * added by invite code, with their online status and the direct connection used to play on them.
  */
 export class FriendsService {
   private readonly listeners = new Set<(s: FriendsState) => void>()
+  /** The server the controller runs or ran last: its state and log are of this one. */
+  private active: string | null = null
+  private link: FriendsState['link'] = 'off'
   private hostedOnline = false
   private peers: HostedPeer[] = []
   private readonly online = new Map<string, boolean | null>()
@@ -93,10 +112,24 @@ export class FriendsService {
   private readonly pending = new Map<number, { resolve: (v: { port: number; path: PathInfo | null }) => void; reject: (e: unknown) => void }>()
   private nextId = 1
   private hostError: HostedServerState['error']
+  /** The latest start. A stop, a removal and the end of the launcher call it off, wherever it is. */
+  private launch: { asking: boolean; cancelled: boolean } | null = null
+  private closing = false
   /** Friend server the running game was started for: its connection closes when the game stops. */
   private playingOn: string | null = null
+  private readonly mobs: MobSupport
 
   constructor(private readonly d: FriendsDeps) {
+    this.mobs = new MobSupport({
+      server: d.server, copy: d.copy, logger: d.logger,
+      host: {
+        saved: (id) => this.saved(id), list: () => this.savedServers(), patch: (id, patch) => void this.patch(id, patch),
+        dir: (id) => join(d.serversDir, id), level: async (id) => levelName(await d.server.properties(join(d.serversDir, id))),
+        begin: (id, features, spawned) => this.begin(id, features, spawned).then(({ ready }) => ready),
+        open: (id, port) => this.open(id, port), halt: () => this.halt(),
+        running: (id) => this.active === id && d.server.state().status === 'running', closing: () => this.closing, changed: () => void this.publish(),
+      },
+    })
     d.server.onChange(() => this.publish())
     d.net.onEvent((e) => this.onNet(e))
     d.onGameStopped(() => {
@@ -112,9 +145,29 @@ export class FriendsService {
 
   // --- state ------------------------------------------------------------------------------------------------------
 
-  private saved(): SavedHosted | undefined {
-    const raw = this.d.store.get<SavedHosted>(HOSTED)
-    return raw && hostedConfigSchema.safeParse(raw.config).success ? raw : undefined
+  private savedServers(): SavedHosted[] {
+    const raw = this.d.store.get<SavedHosted[]>(SERVERS), old = this.d.store.get<SavedHosted | null>(HOSTED)
+    const list = Array.isArray(raw) ? raw.filter(isSaved) : []
+    // Created by an older launcher, before this version or after going back to that one.
+    return isSaved(old) && !list.some((s) => s.id === old.id) ? [old, ...list] : list
+  }
+
+  private save(servers: SavedHosted[]): void {
+    this.d.store.set(SERVERS, servers)
+    // null, not undefined: the config store refuses undefined values (it would throw and keep the server).
+    this.d.store.set(HOSTED, servers[0] ?? null)
+  }
+
+  private patch(id: string, patch: Partial<SavedHosted>): SavedHosted {
+    const next = { ...this.saved(id), ...patch }
+    this.save(this.savedServers().map((s) => (s.id === id ? next : s)))
+    return next
+  }
+
+  private saved(id: string): SavedHosted {
+    const found = this.savedServers().find((s) => s.id === id)
+    if (!found) throw new LauncherError('INVALID_INPUT', { details: 'no such server' })
+    return found
   }
 
   private savedFriends(): SavedFriend[] {
@@ -123,19 +176,25 @@ export class FriendsService {
   }
 
   state(): FriendsState {
-    const saved = this.saved()
-    const snap = this.d.server.state()
-    const hosted: HostedServerState | null = saved
-      ? {
-          name: saved.name, config: saved.config, status: snap.status, progress: snap.progress, code: saved.code,
-          online: snap.status === 'running' && this.hostedOnline, peers: snap.status === 'running' ? this.peers : [],
-          error: snap.error ?? this.hostError,
-        }
-      : null
+    const account = this.d.account()
+    const servers = this.savedServers().map((saved): HostedServerState => {
+      const active = saved.id === this.active, asking = active && this.asking()
+      const snap = active && !asking ? this.d.server.state() : null
+      const changing = this.mobs.state(saved.id), work = changing.state === 'working' ? changing : null
+      // A working server goes on until the files are there. After that it is nobody's, even if it already works with the new ones.
+      const hidden = work !== null && (work.step === 'files' ? snap?.status !== 'running' : !snap || ['stopped', 'error', 'running'].includes(snap.status))
+      const running = snap?.status === 'running' && !hidden
+      const status = asking || hidden ? 'preparing' : snap?.status ?? 'stopped'
+      return {
+        id: saved.id, name: saved.name, config: saved.config, features: featuresOf(saved), status, progress: snap?.progress ?? work?.progress, code: saved.code,
+        online: running && this.hostedOnline, peers: running ? this.peers : [], players: running ? snap.players : [],
+        error: active && !asking && !work ? snap?.error ?? this.hostError : undefined, site: account ? saved.owner === account : null,
+      }
+    })
     const friends = this.savedFriends().map((f): FriendServer => ({
       ...f, online: this.online.get(f.code) ?? null, connection: this.connections.get(f.code) ?? { state: 'idle' },
     }))
-    return { hosted, friends }
+    return { servers, friends, link: this.link }
   }
 
   onChange(cb: (s: FriendsState) => void): Unsubscribe {
@@ -151,34 +210,54 @@ export class FriendsService {
 
   // --- own server -------------------------------------------------------------------------------------------------
 
-  async createServer(config: HostedConfig): Promise<FriendsState> {
-    if (this.saved()) throw new LauncherError('INVALID_INPUT', { details: 'a server already exists' })
-    const nickname = this.d.nickname()
-    if (!nickname) throw new LauncherError('NICKNAME_REQUIRED')
+  setLink(link: FriendsState['link']): void {
+    if (link === this.link) return
+    this.link = link
+    this.publish()
+  }
+
+  /** Another account was selected, or its sign-in has ended. */
+  readonly accountChanged = (): void => void this.publish()
+
+  /** The player lets the account of this launcher manage the server from the site, or takes that back. */
+  setSite(id: string, on: boolean): FriendsState {
+    const account = this.d.account()
+    if (!account) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
+    this.patch(id, { owner: on ? account : null })
+    return this.publish()
+  }
+
+  /** What the site may see: only the servers of the selected account. A server of an older launcher waits for the word of the player. */
+  linkServers(): LinkServer[] {
+    return this.state().servers.filter((s) => s.site).map((s) => ({
+      id: s.id, name: s.name, version: s.config.version, type: s.config.type, features: s.features, status: s.status === 'preparing' ? 'starting' : s.status, players: s.players, maxPlayers: s.config.maxPlayers,
+    }))
+  }
+
+  async createServer(name: string, config: HostedConfig): Promise<FriendsState> {
+    if (this.savedServers().length >= MAX_HOSTED_SERVERS) throw new LauncherError('INVALID_INPUT', { details: 'too many servers' })
+    if (!this.d.nickname()) throw new LauncherError('NICKNAME_REQUIRED')
     const id = randomUUID()
-    const name = `Сервер ${nickname}`
     await this.d.server.create(join(this.d.serversDir, id), name, config)
-    this.d.store.set(HOSTED, { id, name, config, code: null, hostToken: null } satisfies SavedHosted)
+    this.save([...this.savedServers(), { id, name, config, code: null, hostToken: null, owner: this.d.account() }])
     this.d.logger.info('hosted server created', { version: config.version, type: config.type })
     // The room can also be created on the first start when the coordinator is unreachable now.
-    await this.ensureRoom().catch((e: unknown) => this.d.logger.warn('could not create the room yet', { error: String(e) }))
+    await this.ensureRoom(id).catch((e: unknown) => this.d.logger.warn('could not create the room yet', { error: String(e) }))
     return this.publish()
   }
 
-  async updateServer(config: HostedConfig): Promise<FriendsState> {
-    const saved = this.saved()
-    if (!saved) throw new LauncherError('INVALID_INPUT')
-    if (this.d.server.isActive()) throw new LauncherError('ALREADY_RUNNING')
+  async updateServer(id: string, config: HostedConfig): Promise<FriendsState> {
+    const saved = this.saved(id)
+    if (this.mobs.busy === id || (this.active === id && (this.asking() || this.d.server.isActive()))) throw new LauncherError('ALREADY_RUNNING')
     // The version and type are fixed: an existing world must not be opened by an older or different server.
     const next = { ...config, version: saved.config.version, type: saved.config.type }
-    await this.d.server.updateConfig(join(this.d.serversDir, saved.id), saved.name, next)
-    this.d.store.set(HOSTED, { ...saved, config: next })
+    await this.d.server.updateConfig(join(this.d.serversDir, id), saved.name, next)
+    this.patch(id, { config: next })
     return this.publish()
   }
 
-  private async ensureRoom(): Promise<SavedHosted> {
-    const saved = this.saved()
-    if (!saved) throw new LauncherError('INVALID_INPUT')
+  private async ensureRoom(id: string): Promise<SavedHosted> {
+    const saved = this.saved(id)
     if (saved.code && saved.hostToken) {
       // Recreate the room when the coordinator forgot it (unused for 30 days).
       const exists = await this.d.coordinator.info(saved.code).then(() => true, (e: unknown) => !(e instanceof CoordinatorFailure && e.code === 'not_found'))
@@ -189,72 +268,124 @@ export class FriendsService {
     const room = await this.d.coordinator.createRoom({ name: saved.name, version: saved.config.version, type: saved.config.type, hostNickname: nickname }).catch((e: unknown) => {
       throw fromCoordinator(e)
     })
-    const next = { ...saved, code: room.code, hostToken: room.hostToken }
-    this.d.store.set(HOSTED, next)
+    if (!this.savedServers().some((s) => s.id === id)) {
+      // Removed while the room was being made.
+      await this.d.coordinator.remove(room.code, room.hostToken).catch(() => undefined)
+      throw new LauncherError('CANCELLED')
+    }
     this.d.logger.info('friends room created', { code: room.code })
-    return next
+    return this.patch(id, { code: room.code, hostToken: room.hostToken })
   }
 
-  async startServer(): Promise<FriendsState> {
-    const saved = this.saved()
-    if (!saved) throw new LauncherError('INVALID_INPUT')
+  private asking(): boolean { return this.launch !== null && this.launch.asking && !this.launch.cancelled }
+
+  async startServer(id: string): Promise<FriendsState> {
+    if (this.mobs.busy) throw new LauncherError('ALREADY_RUNNING')
+    const { ready } = await this.begin(id, featuresOf(this.saved(id)), undefined, this.saved(id).change && (() => this.mobs.whole(id)))
+    // The controller's state carries the error.
+    void ready.then((port) => this.open(id, port), () => undefined)
+    return this.publish()
+  }
+
+  /** What must be done `first`, the room, then the server; `ready` — when it works. */
+  private async begin(id: string, features: HostedFeature[], spawned?: (pid: number) => void, first?: () => Promise<void>): Promise<{ ready: Promise<number> }> {
+    const saved = this.saved(id)
+    // One at a time: two servers would share the memory meant for one.
+    if (this.asking() || this.d.server.isActive()) throw new LauncherError('ALREADY_RUNNING')
+    if (this.closing) throw new LauncherError('CANCELLED')
+    this.d.beforeStart?.()
+    const launch = { asking: true, cancelled: false }
+    this.launch = launch
+    this.active = id
     this.hostError = undefined
-    let room: SavedHosted
+    this.publish()
     try {
-      room = await this.ensureRoom()
+      if (first) await first()
+      await this.ensureRoom(id)
+      // Stopped, removed or closed while the coordinator was answering: nothing may start behind the back of the player.
+      if (launch.cancelled) throw new LauncherError('CANCELLED')
     } catch (e) {
-      this.hostError = toPublicError(e)
+      launch.asking = false
+      if (!launch.cancelled) this.hostError = toPublicError(e)
       this.publish()
       throw e
     }
-    void this.d.server.start(join(this.d.serversDir, saved.id), saved.config).then(
-      (port) => {
-        this.d.logger.info('friends room going online', { code: room.code })
-        void this.d.net.send({ t: 'host-start', coordinatorUrl: this.url, code: room.code!, hostToken: room.hostToken!, serverPort: port, onlyCandidates: this.d.onlyCandidates })
-      },
-      () => undefined, // the controller's state carries the error
-    )
+    launch.asking = false
+    const ready = this.d.server.start(join(this.d.serversDir, id), saved.config, features, spawned)
+    ready.catch(() => undefined)
+    this.publish()
+    return { ready }
+  }
+
+  /** The friends may come: the server works and nobody has stopped it meanwhile. */
+  private open(id: string, port: number): void {
+    if (this.launch?.cancelled || this.active !== id) return
+    const saved = this.saved(id)
+    this.d.logger.info('friends room going online', { code: saved.code })
+    void this.d.net.send({ t: 'host-start', coordinatorUrl: this.url, code: saved.code!, hostToken: saved.hostToken!, serverPort: port, mobPack: featuresOf(saved).includes('mobs'), onlyCandidates: this.d.onlyCandidates })
+  }
+
+  /** The server whose support of mobs is being added now. */
+  get changing(): string | null { return this.mobs.busy }
+
+  mobSupport(id: string): MobSupportState { return this.mobs.state(id) }
+
+  enableMobs(id: string, then: 'running' | 'stopped', evenWithPlayers: boolean): MobSupportState {
+    this.saved(id)
+    if (this.closing) throw new LauncherError('CANCELLED')
+    if (this.asking() || (this.d.server.isActive() && this.active !== id)) throw new LauncherError('ALREADY_RUNNING')
+    this.d.beforeStart?.()
+    return this.mobs.enable(id, then, evenWithPlayers)
+  }
+
+  /** Once after the launch: puts back the worlds that the previous launcher left half changed. */
+  recover(): void { this.mobs.recover() }
+
+  async stopServer(id = this.active): Promise<FriendsState> {
+    if (id !== null && this.savedServers().some((s) => s.id === id)) await this.mobs.cancel(id)
+    if (id !== null && id === this.active) await this.halt()
     return this.publish()
   }
 
-  async stopServer(): Promise<FriendsState> {
-    await this.d.net.send({ t: 'host-stop' })
+  private async halt(): Promise<void> {
+    if (this.launch) this.launch.cancelled = true
     this.hostedOnline = false
     this.peers = []
-    await this.d.server.stop()
-    return this.publish()
+    // The world is saved even when the network window has nothing to say.
+    await Promise.all([this.d.net.send({ t: 'host-stop' }), this.d.server.stop()])
   }
 
-  async deleteServer(): Promise<FriendsState> {
-    const saved = this.saved()
+  async deleteServer(id: string): Promise<FriendsState> {
+    const saved = this.savedServers().find((s) => s.id === id)
     if (!saved) return this.publish()
     // Nothing remote may keep the server in the launcher: a stop or coordinator failure is logged and removal goes on.
-    await this.stopServer().catch((e: unknown) => this.d.logger.warn('could not stop the server before removing it', { error: String(e) }))
+    await this.stopServer(id).catch((e: unknown) => this.d.logger.warn('could not stop the server before removing it', { error: String(e) }))
+    // Off the list before the coordinator is asked: the server cannot be started any more.
+    this.save(this.savedServers().filter((s) => s.id !== id))
+    if (this.active === id) this.active = null
+    this.publish()
     if (saved.code && saved.hostToken) {
       await this.d.coordinator.remove(saved.code, saved.hostToken).catch((e: unknown) => {
         if (e instanceof CoordinatorFailure && e.code === 'not_found') this.d.logger.info('the room was already gone', { code: saved.code })
         else this.d.logger.warn('could not delete the room (it expires on its own)', { error: String(e) })
       })
     }
-    // null, not undefined: the config store refuses undefined values (it would throw and keep the server).
-    this.d.store.set(HOSTED, null)
-    this.d.logger.info('hosted server removed from the launcher (world folder kept)', { id: saved.id })
+    this.d.logger.info('hosted server removed from the launcher (world folder kept)', { id })
     return this.publish()
   }
 
-  serverDir(): string | null {
-    const saved = this.saved()
-    return saved ? join(this.d.serversDir, saved.id) : null
+  serverDir(id: string): string | null {
+    return this.savedServers().some((s) => s.id === id) ? join(this.d.serversDir, id) : null
   }
 
-  serverLog(): string[] {
-    return this.d.server.log()
+  serverLog(id: string): string[] {
+    return id === this.active ? this.d.server.log() : []
   }
 
-  async playOwn(): Promise<void> {
-    const saved = this.saved()
+  async playOwn(id: string): Promise<void> {
+    const saved = this.saved(id)
     const { status, port } = this.d.server.state()
-    if (!saved || status !== 'running' || !port) throw new LauncherError('INVALID_INPUT', { details: 'the server is not running' })
+    if (id !== this.active || status !== 'running' || !port) throw new LauncherError('INVALID_INPUT', { details: 'the server is not running' })
     this.playingOn = null
     await this.d.play({ host: '127.0.0.1', port }, saved.config.version)
   }
@@ -264,7 +395,7 @@ export class FriendsService {
   async addFriend(raw: string): Promise<FriendsState> {
     const code = normalizeInviteCode(raw)
     if (!code) throw new LauncherError('INVITE_NOT_FOUND')
-    if (this.saved()?.code === code) throw new LauncherError('INVALID_INPUT', { details: 'this is your own server' })
+    if (this.savedServers().some((s) => s.code === code)) throw new LauncherError('INVALID_INPUT', { details: 'this is your own server' })
     const info = await this.d.coordinator.info(code).catch((e: unknown) => {
       throw fromCoordinator(e)
     })
@@ -356,8 +487,11 @@ export class FriendsService {
   }
 
   async shutdown(): Promise<void> {
+    this.closing = true
+    this.mobs.close()
     for (const code of [...this.connections.keys()]) this.disconnect(code)
-    await this.stopServer().catch(() => undefined)
+    // Whatever the list says: no Java may outlive the launcher.
+    await this.halt().catch((e: unknown) => this.d.logger.warn('could not stop the server while closing', { error: String(e) }))
   }
 
   private onNet(e: NetEvent): void {

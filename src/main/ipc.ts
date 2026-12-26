@@ -201,15 +201,16 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'update:whatsNew': plain(() => d.update.whatsNew()),
     'update:dismissWhatsNew': plain(() => d.update.dismissWhatsNew()),
     'friends:state': plain(() => d.friends.state()),
-    'friends:create': guarded('friends:create', (p: { config: HostedConfig }) => notWhileUpdating(() => d.friends.createServer(p.config))),
-    'friends:update': guarded('friends:update', (p: { config: HostedConfig }) => d.friends.updateServer(p.config)),
-    'friends:start': plain(() => notWhileUpdating(() => d.friends.startServer())),
-    'friends:stop': plain(() => d.friends.stopServer()),
-    'friends:delete': plain(() => d.friends.deleteServer()),
-    'friends:playOwn': plain(() => notWhileUpdating(() => d.friends.playOwn())),
-    'friends:serverLog': plain(() => d.friends.serverLog()),
-    'friends:openServerDir': plain(async () => {
-      const dir = d.friends.serverDir()
+    'friends:create': guarded('friends:create', (p: { name: string; config: HostedConfig }) => notWhileUpdating(() => d.friends.createServer(p.name, p.config))),
+    'friends:update': guarded('friends:update', (p: { id: string; config: HostedConfig }) => d.friends.updateServer(p.id, p.config)),
+    'friends:start': guarded('friends:start', (p: { id: string }) => notWhileUpdating(() => d.friends.startServer(p.id))),
+    'friends:stop': guarded('friends:stop', (p: { id: string }) => d.friends.stopServer(p.id)),
+    'friends:delete': guarded('friends:delete', (p: { id: string }) => d.friends.deleteServer(p.id)),
+    'friends:site': guarded('friends:site', (p: { id: string; on: boolean }) => d.friends.setSite(p.id, p.on)),
+    'friends:playOwn': guarded('friends:playOwn', (p: { id: string }) => notWhileUpdating(() => d.friends.playOwn(p.id))),
+    'friends:serverLog': guarded('friends:serverLog', (p: { id: string }) => d.friends.serverLog(p.id)),
+    'friends:openServerDir': guarded('friends:openServerDir', async (p: { id: string }) => {
+      const dir = d.friends.serverDir(p.id)
       if (!dir) throw new LauncherError('INVALID_INPUT')
       await mkdir(dir, { recursive: true })
       await d.platform.openPath(dir)

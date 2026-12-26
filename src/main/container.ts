@@ -49,6 +49,12 @@ import { freePort, spawnServer } from '@adapters/hosting/serverProcess'
 import { HostedServerController } from '@core/services/HostedServer'
 import { FriendsService } from '@core/services/FriendsService'
 import type { NetPort } from '@core/services/FriendsService'
+import { LauncherLink } from '@core/services/LauncherLink'
+import type { LinkSocketLike, LinkTicket } from '@core/services/LauncherLink'
+import { OwnServerActions } from '@core/services/OwnServerActions'
+import { ownServerFiles } from '@adapters/hosting/ownServerFiles'
+import { serverCopy } from '@adapters/hosting/serverCopy'
+import { MC_WORLD_ORIGIN } from '@adapters/accounts/mcWorld'
 import { COORDINATOR_URL } from '@shared/friends'
 import { Modrinth } from '@adapters/minecraft/modrinth'
 import { CatalogTranslations, McWorldCatalogTranslator } from '@adapters/minecraft/catalogTranslations'
@@ -73,6 +79,8 @@ export interface ContainerInput {
   siteOrigin?: string | undefined
   /** The hidden network window for the experimental friends servers (Electron); without it nothing can connect. */
   net?: NetPort | undefined
+  /** The launcher is installing its update: no server may start. */
+  isUpdating?: (() => boolean) | undefined
   /** Test builds only: another coordinator, and/or offer only one ICE candidate type. */
   coordinatorUrl?: string | undefined
   onlyCandidates?: string | undefined
@@ -104,6 +112,8 @@ export interface Container {
   approveJava: (path: string) => void
   /** Experimental servers for friends. */
   friends: FriendsService
+  /** The connection to the MC World site; it does nothing until `start`. */
+  link: LauncherLink
 }
 
 /** Composition root: builds adapters and services (ARCHITECTURE §3). Electron-free so tests can build it with a temp dir. */
@@ -286,7 +296,7 @@ export function createContainer(input: ContainerInput): Container {
   })
   const hostedServer = new HostedServerController({
     ensureJava: (versionId, signal) => java.ensure(versionId, () => undefined, signal),
-    ensureJar: (dir, config, onProgress, signal) => ensureServerJar({ getMeta: (id) => versions.getMeta(id) }, dir, config.version, config.type, onProgress, signal),
+    ensureJar: (dir, config, features, onProgress, signal) => ensureServerJar({ getMeta: (id) => versions.getMeta(id) }, dir, config.version, config.type, features, onProgress, signal),
     spawn: spawnServer,
     freePort,
     // A small server for a few friends: a quarter of the game's memory budget is plenty, within 1-3 GB.
@@ -294,15 +304,22 @@ export function createContainer(input: ContainerInput): Container {
     logger,
   })
   const noNet: NetPort = { send: async () => { throw new LauncherError('P2P_FAILED', { details: 'no network window' }) }, onEvent: () => () => undefined }
+  const coordinatorUrl = input.coordinatorUrl ?? COORDINATOR_URL
+  const coordinator = new HttpCoordinator(coordinatorUrl)
   const friends = new FriendsService({
     store: input.store,
     server: hostedServer,
     net: input.net ?? noNet,
-    coordinator: new HttpCoordinator(input.coordinatorUrl ?? COORDINATOR_URL),
-    coordinatorUrl: input.coordinatorUrl ?? COORDINATOR_URL,
+    coordinator,
+    coordinatorUrl,
+    beforeStart: () => {
+      if (input.isUpdating?.()) throw new LauncherError('CANCELLED')
+    },
     onlyCandidates: input.onlyCandidates,
     serversDir: join(paths.userData, 'servers'),
+    copy: serverCopy,
     nickname: () => session.get().nickname,
+    account: () => accounts?.signedIn?.key ?? null,
     withAccountToken: (use) => {
       const id = accounts?.selected
       return accounts && id ? accounts.forSelected(id, use) : null
@@ -325,6 +342,40 @@ export function createContainer(input: ContainerInput): Container {
       }
     },
   })
+  friends.recover()
+  const actions = new OwnServerActions({
+    friends,
+    server: hostedServer,
+    files: ownServerFiles,
+    siteOrigin: input.siteOrigin ?? MC_WORLD_ORIGIN,
+    download: (file) => {
+      const id = accounts?.selected
+      if (!accounts || !siteApi || !id) throw new LauncherError('ACCOUNT_REAUTH_REQUIRED')
+      return accounts.forSelected(id, (token) => siteApi.serverFile(token, file))
+    },
+    logger,
+  })
+  const link = new LauncherLink({
+    store: input.store,
+    account: () => accounts?.signedIn?.id ?? null,
+    ticket: async (device): Promise<LinkTicket> => {
+      const id = accounts?.selected
+      if (!accounts || !id) return { problem: 'none' }
+      try {
+        return await accounts.forSelected(id, (token) => coordinator.linkTicket(token, device))
+      } catch (e) {
+        return { problem: isLauncherError(e) && e.code === 'ACCOUNT_REAUTH_REQUIRED' ? 'denied' : 'offline' }
+      }
+    },
+    socket: (ticket) => new WebSocket(`${coordinatorUrl.replace(/^http/, 'ws')}/v1/link/socket?ticket=${encodeURIComponent(ticket)}`) as unknown as LinkSocketLike,
+    servers: () => friends.linkServers(),
+    perform: (serverId, action) => actions.perform(serverId, action),
+    onState: (state) => friends.setLink(state),
+    logger,
+  })
+  session.onChange(friends.accountChanged)
+  session.onChange(link.sync)
+  friends.onChange(link.publish)
 
   return {
     paths,
@@ -355,5 +406,6 @@ export function createContainer(input: ContainerInput): Container {
     controller,
     approveJava: (path) => approvedJava.approve(path),
     friends,
+    link,
   }
 }

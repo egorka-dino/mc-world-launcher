@@ -122,23 +122,24 @@ try {
   step('launchers up', {})
   const names = { host: 'HostE2E', guest1: 'GuestOne', guest2: 'GuestTwo' }
   for (const inst of [host, g1, g2]) {
-    await call(inst, 'friends.setEnabled(true)')
     await call(inst, `session.setNickname(${JSON.stringify(names[inst.name])})`)
   }
-  await call(host, `friends.create(${JSON.stringify({ version, type, gameMode: 'creative', difficulty: 'peaceful', pvp: false, maxPlayers: 8 })}, true)`)
-  await call(host, 'friends.start()')
+  await call(host, `friends.create('E2E', ${JSON.stringify({ version, type, gameMode: 'creative', difficulty: 'peaceful', pvp: false, maxPlayers: 8 })}, true)`)
+  const own = async () => (await call(host, 'friends.state()')).servers[0]
+  const id = JSON.stringify((await own()).id)
+  await call(host, `friends.start(${id})`)
   let code = null
   const startT = Date.now()
   for (;;) {
-    const s = await call(host, 'friends.state()')
-    if (s.hosted?.status === 'error') throw new Error(`server failed: ${JSON.stringify(s.hosted.error)}`)
-    if (s.hosted?.status === 'running' && s.hosted.online) { code = s.hosted.code; break }
+    const s = await own()
+    if (s.status === 'error') throw new Error(`server failed: ${JSON.stringify(s.error)}`)
+    if (s.status === 'running' && s.online) { code = s.code; break }
     if (Date.now() - startT > 10 * 60_000) throw new Error('server did not start in 10 minutes')
     await sleep(2000)
   }
   step('host server running and online', { code, seconds: Math.round((Date.now() - startT) / 1000) })
   if (type === 'fabric') {
-    const fabricLine = (await call(host, 'friends.serverLog()')).find((l) => /Fabric Loader/i.test(l))
+    const fabricLine = (await call(host, `friends.serverLog(${id})`)).find((l) => /Fabric Loader/i.test(l))
     step('server runs Fabric', { line: fabricLine ?? null })
     if (!fabricLine) throw new Error('the server log does not mention Fabric Loader')
   }
@@ -165,10 +166,10 @@ try {
 
   for (const l of logins) l.socket.destroy()
 
-  const hs = await call(host, 'friends.state()')
+  const hs = await own()
   const gs = await Promise.all([g1, g2].map((g) => call(g, 'friends.state()')))
   step('selected candidate pairs', {
-    host: hs.hosted.peers.map((p) => ({ nickname: p.nickname, state: p.state, path: p.path })),
+    host: hs.peers.map((p) => ({ nickname: p.nickname, state: p.state, path: p.path })),
     guests: gs.map((s) => s.friends[0].connection.path),
   })
   for (const inst of [host, g1, g2]) {
@@ -189,14 +190,14 @@ try {
       await call(inst, `settings.update(${JSON.stringify({ gameDir, memoryMb: 2048 })})`)
     }
     step('game folders cloned', {})
-    await call(host, 'friends.playOwn()')
+    await call(host, `friends.playOwn(${id})`)
     await call(g1, `friends.play(${JSON.stringify(code)})`)
     await call(g2, `friends.play(${JSON.stringify(code)})`)
     const want = Object.values(names)
     const t0 = Date.now()
     let joined = []
     while (Date.now() - t0 < 6 * 60_000) {
-      const lines = await call(host, 'friends.serverLog()')
+      const lines = await call(host, `friends.serverLog(${id})`)
       joined = want.filter((n) => lines.some((l) => l.includes(`${n} joined the game`)))
       if (joined.length === want.length) break
       await sleep(3000)
@@ -206,13 +207,13 @@ try {
       await sleep(8000)
       await new Promise((r) => spawn('screencapture', ['-x', process.env.MCWL_E2E_SCREENSHOT], { stdio: 'ignore' }).on('exit', r))
     }
-    const finalPeers = (await call(host, 'friends.state()')).hosted.peers
+    const finalPeers = (await own()).peers
     step('peers while playing', { peers: finalPeers.map((p) => ({ nickname: p.nickname, state: p.state, path: p.path })) })
     for (const inst of [host, g1, g2]) await call(inst, 'game.stop()').catch(() => undefined)
     if (joined.length !== want.length) throw new Error('not every client joined')
   }
-  await call(host, 'friends.stop()')
-  step('server stopped', { status: (await call(host, 'friends.state()')).hosted.status })
+  await call(host, `friends.stop(${id})`)
+  step('server stopped', { status: (await own()).status })
   report.ok = true
 } catch (e) {
   report.ok = false

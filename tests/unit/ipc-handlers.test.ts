@@ -372,9 +372,9 @@ describe('preload bridge', () => {
     await b.wardrobe.list(account, 'skins', null); await b.wardrobe.texture(account, 'capes', item, 3)
     await b.wardrobe.select(account, 'capes', null, item)
     const cfg = { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 } as const
-    await b.friends.state(); await b.friends.create(cfg, true); await b.friends.update(cfg)
-    await b.friends.start(); await b.friends.stop(); await b.friends.remove(); await b.friends.playOwn(); await b.friends.serverLog()
-    await b.friends.openServerDir(); await b.friends.add('P9MXR4TA'); await b.friends.forget('P9MXR4TA'); await b.friends.refresh()
+    await b.friends.state(); await b.friends.create('Мир', cfg, true); await b.friends.update('srv', cfg)
+    await b.friends.start('srv'); await b.friends.stop('srv'); await b.friends.remove('srv'); await b.friends.site('srv', true); await b.friends.playOwn('srv'); await b.friends.serverLog('srv')
+    await b.friends.openServerDir('srv'); await b.friends.add('P9MXR4TA'); await b.friends.forget('P9MXR4TA'); await b.friends.refresh()
     await b.friends.connect('P9MXR4TA'); await b.friends.play('P9MXR4TA'); await b.friends.disconnect('P9MXR4TA')
   }
 
@@ -389,7 +389,7 @@ describe('preload bridge', () => {
     expect(payload['diag:recentLog']).toEqual({ lines: 5 })
     expect(payload['game:playServer']).toEqual({ serverId: 'srv-1' })
     expect(payload['game:primary']).toBeUndefined()
-    expect(payload['friends:create']).toEqual({ config: expect.objectContaining({ version: '26.3' }), acceptEula: true })
+    expect(payload['friends:create']).toEqual({ name: 'Мир', config: expect.objectContaining({ version: '26.3' }), acceptEula: true })
     expect(payload['friends:play']).toEqual({ code: 'P9MXR4TA' })
     expect(payload['wardrobe:list']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'skins', cursor: null })
     expect(payload['wardrobe:texture']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', revision: 3 })

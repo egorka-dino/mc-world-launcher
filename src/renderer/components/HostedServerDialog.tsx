@@ -1,28 +1,32 @@
 import { useId, useRef, useState } from 'react'
 import type { PublicError } from '@shared/errors'
 import { DEFAULT_HOSTED_CONFIG, DIFFICULTIES, GAME_MODES, HOSTED_VERSIONS, MAX_PLAYERS, MIN_PLAYERS } from '@shared/friends'
+import { SERVER_TYPES } from '@shared/p2pProtocol'
 import type { FriendsState, HostedConfig } from '@shared/friends'
 import type { IpcResult } from '@shared/ipc'
-import { SERVER_TYPES } from '@shared/p2pProtocol'
 import { invoke } from '../bridge'
 import { errorCopy, t } from '../i18n/t'
 import { Button } from './ui/Button'
+import { Input } from './ui/Input'
 import { Overlay } from './ui/Overlay'
 
 const EULA_URL = 'https://aka.ms/MinecraftEULA'
-const typeLabel = { vanilla: 'Vanilla', fabric: 'Fabric' } as const
+export const typeLabel = { vanilla: t('friends.type.vanilla'), fabric: t('friends.type.fabric') } as const
 
 /** "Создать сервер" and the settings of an existing one (then version and type are fixed and the EULA was already accepted). */
-export function HostedServerDialog({ initial, onSubmit, onDismiss }: {
+export function HostedServerDialog({ initial, suggestedName, onSubmit, onDismiss }: {
   /** The existing server's settings; undefined when creating. */
   initial?: HostedConfig | undefined
-  onSubmit(config: HostedConfig, acceptEula: true): Promise<IpcResult<FriendsState>>
+  suggestedName: string
+  onSubmit(name: string, config: HostedConfig, acceptEula: true): Promise<IpcResult<FriendsState>>
   onDismiss(): void
 }) {
   const id = useId()
   const first = useRef<HTMLSelectElement>(null)
+  const nameInput = useRef<HTMLInputElement>(null)
   const creating = !initial
   const [config, setConfig] = useState<HostedConfig>(initial ?? DEFAULT_HOSTED_CONFIG)
+  const [name, setName] = useState(suggestedName)
   const [eula, setEula] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<PublicError>()
@@ -32,17 +36,23 @@ export function HostedServerDialog({ initial, onSubmit, onDismiss }: {
   async function submit() {
     setPending(true)
     setError(undefined)
-    const result = await invoke(() => onSubmit(config, true))
+    const result = await invoke(() => onSubmit(name.trim(), config, true))
     setPending(false)
     if (result.ok) onDismiss()
     else setError(result.error)
   }
 
   return (
-    <Overlay aria-labelledby={id} initialFocus={first} className="w-[440px]" onDismiss={() => { if (!pending) onDismiss() }}>
+    <Overlay aria-labelledby={id} initialFocus={creating ? nameInput : first} className="w-[440px]" onDismiss={() => { if (!pending) onDismiss() }}>
       <form className="space-y-4 p-5" onSubmit={(event) => { event.preventDefault(); void submit() }}>
         <h2 id={id} className="text-xl font-semibold">{t(creating ? 'friends.newServer' : 'friends.edit')}</h2>
         <div className="grid grid-cols-[7rem_1fr] items-center gap-x-3 gap-y-3 text-sm">
+          {creating && (
+            <>
+              <label htmlFor={`${id}-name`}>{t('friends.name')}</label>
+              <Input id={`${id}-name`} ref={nameInput} value={name} maxLength={40} onChange={(e) => setName(e.currentTarget.value)} />
+            </>
+          )}
           <label htmlFor={`${id}-version`}>{t('friends.version')}</label>
           <select id={`${id}-version`} ref={first} className="ui-input" value={config.version} disabled={!creating} onChange={(e) => set('version', e.currentTarget.value)}>
             {HOSTED_VERSIONS.map((v) => <option key={v} value={v}>{v}</option>)}
@@ -50,7 +60,8 @@ export function HostedServerDialog({ initial, onSubmit, onDismiss }: {
           <span id={`${id}-type`}>{t('friends.type')}</span>
           <div role="group" aria-labelledby={`${id}-type`} className="flex gap-1">
             {SERVER_TYPES.map((type) => (
-              <Button key={type} aria-pressed={config.type === type} disabled={!creating} className="flex-1 aria-pressed:bg-selected aria-pressed:text-selected-text" onClick={() => set('type', type)}>
+              <Button key={type} aria-pressed={config.type === type} disabled={!creating} className="flex-1 whitespace-nowrap px-2 aria-pressed:bg-selected aria-pressed:text-selected-text"
+                onClick={() => set('type', type)}>
                 {typeLabel[type]}
               </Button>
             ))}
@@ -88,7 +99,7 @@ export function HostedServerDialog({ initial, onSubmit, onDismiss }: {
         {copy && <p role="alert" className="text-sm text-danger-text"><strong>{copy.title}.</strong> {copy.hint}</p>}
         <div className="flex justify-end gap-2">
           <Button onClick={onDismiss} disabled={pending}>{t('friends.cancel')}</Button>
-          <Button type="submit" variant="primary" disabled={pending || (creating && !eula)}>{t(creating ? 'friends.create' : 'friends.save')}</Button>
+          <Button type="submit" variant="primary" disabled={pending || (creating && (!eula || !name.trim()))}>{t(creating ? 'friends.create' : 'friends.save')}</Button>
         </div>
       </form>
     </Overlay>

@@ -24,6 +24,16 @@ export const MAX_PLAYERS = 20
 /** The versions a hosted server can run: the ones verified for the game itself. */
 export const HOSTED_VERSIONS = SUPPORTED_VERSIONS
 
+/** What an existing server has been given since it was made. `mobs` — Paper and pinned plugins open the same world; players join as before. */
+export const HOSTED_FEATURES = ['mobs'] as const
+export type HostedFeature = (typeof HOSTED_FEATURES)[number]
+/** The version Paper and the plugins are pinned for. */
+export const PAPER_VERSION = '26.3'
+/** Paper does not run mods, and the plugins know one version of the game. */
+export const mobsPossible = (c: { version: string; type: string }): boolean => c.type === 'vanilla' && c.version === PAPER_VERSION
+export const MAX_HOSTED_SERVERS = 10
+export const serverNameSchema = z.string().trim().min(1).max(40).regex(/^\P{Cc}*$/u)
+
 export const hostedConfigSchema = z
   .object({
     version: z.string().refine((v) => HOSTED_VERSIONS.includes(v), 'unsupported version'),
@@ -36,7 +46,7 @@ export const hostedConfigSchema = z
   .strict()
 export type HostedConfig = z.infer<typeof hostedConfigSchema>
 
-export const createServerSchema = z.object({ config: hostedConfigSchema, acceptEula: z.literal(true) }).strict()
+export const createServerSchema = z.object({ name: serverNameSchema, config: hostedConfigSchema, acceptEula: z.literal(true) }).strict()
 export const inviteCodeSchema = z.string().max(300).transform((v, ctx) => {
   const code = normalizeInviteCode(v)
   if (!code) ctx.addIssue({ code: 'custom', message: 'invalid invite code' })
@@ -62,8 +72,10 @@ export interface HostedPeer {
 }
 
 export interface HostedServerState {
+  id: string
   name: string
   config: HostedConfig
+  features: HostedFeature[]
   status: HostedStatus
   /** Download progress while preparing (0..1), when known. */
   progress?: number | undefined
@@ -72,7 +84,11 @@ export interface HostedServerState {
   /** The coordinator connection of the running server: friends see the server online only while this is true. */
   online: boolean
   peers: HostedPeer[]
+  /** Everybody on the server now, the owner too. */
+  players: string[]
   error?: PublicError | undefined
+  /** The signed-in MC World account manages it from the site; null — nobody is signed in. */
+  site: boolean | null
 }
 
 export type FriendConnection =
@@ -93,8 +109,10 @@ export interface FriendServer {
 }
 
 export interface FriendsState {
-  hosted: HostedServerState | null
+  servers: HostedServerState[]
   friends: FriendServer[]
+  /** The MC World site can manage the servers: `off` — no account is selected or its sign-in has ended. */
+  link: 'off' | 'connecting' | 'on'
 }
 
 

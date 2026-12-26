@@ -19,23 +19,27 @@ const sampleFriends: FriendServer[] = [
  */
 export function createFakeFriends(scenario: string | null): { friends: LauncherBridge['friends']; subscribe: LauncherBridge['on']['friendsState'] } {
   const listeners = new Set<(s: FriendsState) => void>()
-  let state: FriendsState = { hosted: null, friends: scenario === 'empty' ? [] : sampleFriends }
+  let state: FriendsState = { servers: [], friends: scenario === 'empty' ? [] : sampleFriends, link: 'on' }
   const hosted = (patch: Partial<HostedServerState>): HostedServerState => ({
-    name: 'Сервер Steve', config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 },
-    status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], ...state.hosted, ...patch,
+    id: crypto.randomUUID(), name: 'Сервер Steve', config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 }, features: [],
+    status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], players: [], site: true, ...patch,
   })
-  if (scenario === 'host') state = { ...state, hosted: hosted({}) }
+  const mobs = hosted({ name: 'Мобы и друзья', features: ['mobs'], config: { version: '26.3', type: 'vanilla', gameMode: 'creative', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'W3KD8NQZ', site: false })
+  if (scenario === 'host') state = { ...state, servers: [hosted({}), mobs] }
   if (scenario === 'running' || scenario === 'failed') {
     state = {
       ...state,
-      hosted: hosted({
-        status: 'running', online: true,
-        peers: [
-          { peer: 'a', nickname: 'RedstoneCat', verified: true, state: 'connected', path: { local: 'srflx', remote: 'srflx', protocol: 'udp', ipv6: false, rttMs: 38 } },
-          { peer: 'b', nickname: 'Alex_99', verified: false, state: 'connected', path: { local: 'host', remote: 'host', protocol: 'udp', ipv6: true, rttMs: 3 } },
-          ...(scenario === 'failed' ? [{ peer: 'c', nickname: 'Builder_7', verified: false, state: 'failed' as const, reason: 'both sides are behind NAT and hole punching failed' }] : []),
-        ],
-      }),
+      servers: [
+        hosted({
+          status: 'running', online: true, players: ['Steve', 'RedstoneCat', 'Alex_99'],
+          peers: [
+            { peer: 'a', nickname: 'RedstoneCat', verified: true, state: 'connected', path: { local: 'srflx', remote: 'srflx', protocol: 'udp', ipv6: false, rttMs: 38 } },
+            { peer: 'b', nickname: 'Alex_99', verified: false, state: 'connected', path: { local: 'host', remote: 'host', protocol: 'udp', ipv6: true, rttMs: 3 } },
+            ...(scenario === 'failed' ? [{ peer: 'c', nickname: 'Builder_7', verified: false, state: 'failed' as const, reason: 'both sides are behind NAT and hole punching failed' }] : []),
+          ],
+        }),
+        mobs,
+      ],
       friends: scenario === 'failed'
         ? state.friends.map((f, i) => (i === 0 ? { ...f, connection: { state: 'failed' as const, error: publicError('P2P_FAILED'), reason: 'both sides are behind NAT' } } : f))
         : state.friends,
@@ -46,40 +50,41 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
     for (const cb of listeners) cb(state)
     return ok(state)
   }
-  const setHosted = (patch: Partial<HostedServerState>) => set({ ...state, hosted: hosted(patch) })
+  const setHosted = (id: string, patch: Partial<HostedServerState>) => set({ ...state, servers: state.servers.map((s) => (s.id === id ? { ...s, ...patch } : s)) })
   const setFriend = (code: string, patch: Partial<FriendServer>) => set({ ...state, friends: state.friends.map((f) => (f.code === code ? { ...f, ...patch } : f)) })
 
   const friends: LauncherBridge['friends'] = {
     state: async () => ok(state),
-    create: async (config, acceptEula) => {
-      if (!ipcPayloadSchemas['friends:create'].safeParse({ config, acceptEula }).success) return fail('INVALID_INPUT')
+    create: async (name, config, acceptEula) => {
+      if (!ipcPayloadSchemas['friends:create'].safeParse({ name, config, acceptEula }).success) return fail('INVALID_INPUT')
       await wait(400)
-      return set({ ...state, hosted: hosted({ config, status: 'stopped', code: 'P9MXR4TA' }) })
+      return set({ ...state, servers: [...state.servers, hosted({ name, config })] })
     },
-    update: async (config) => setHosted({ config }),
-    start: async () => {
-      setHosted({ status: 'preparing', progress: 0 })
+    update: async (id, config) => setHosted(id, { config }),
+    start: async (id) => {
+      setHosted(id, { status: 'preparing', progress: 0 })
       void (async () => {
         for (let i = 1; i <= 10; i++) {
           await wait(200)
-          setHosted({ status: 'preparing', progress: i / 10 })
+          setHosted(id, { status: 'preparing', progress: i / 10 })
         }
-        setHosted({ status: 'starting', progress: undefined })
+        setHosted(id, { status: 'starting', progress: undefined })
         await wait(1500)
-        setHosted({ status: 'running', online: true })
+        setHosted(id, { status: 'running', online: true })
         await wait(2500)
-        setHosted({ peers: [{ peer: 'a', nickname: 'RedstoneCat', verified: true, state: 'connecting' }] })
+        setHosted(id, { peers: [{ peer: 'a', nickname: 'RedstoneCat', verified: true, state: 'connecting' }] })
         await wait(1200)
-        setHosted({ peers: [{ peer: 'a', nickname: 'RedstoneCat', verified: true, state: 'connected', path: { local: 'srflx', remote: 'prflx', protocol: 'udp', ipv6: false, rttMs: 41 } }] })
+        setHosted(id, { peers: [{ peer: 'a', nickname: 'RedstoneCat', verified: true, state: 'connected', path: { local: 'srflx', remote: 'prflx', protocol: 'udp', ipv6: false, rttMs: 41 } }] })
       })()
       return ok(state)
     },
-    stop: async () => {
-      setHosted({ status: 'stopping' })
+    stop: async (id) => {
+      setHosted(id, { status: 'stopping' })
       await wait(800)
-      return setHosted({ status: 'stopped', online: false, peers: [] })
+      return setHosted(id, { status: 'stopped', online: false, peers: [] })
     },
-    remove: async () => set({ ...state, hosted: null }),
+    remove: async (id) => set({ ...state, servers: state.servers.filter((s) => s.id !== id) }),
+    site: async (id, on) => setHosted(id, { site: on }),
     playOwn: async () => ok(undefined),
     serverLog: async () => ok(['[Server thread/INFO]: Starting minecraft server version 26.3', '[Server thread/INFO]: Preparing level "world"', '[Server thread/INFO]: Done (3.412s)! For help, type "help"']),
     openServerDir: async () => ok(undefined),
