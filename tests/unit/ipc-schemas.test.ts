@@ -28,6 +28,7 @@ const valid: Record<IpcPayloadChannel, unknown> = {
   'friends:stop': { id: 'srv-1' },
   'friends:delete': { id: 'srv-1' },
   'friends:site': { id: 'srv-1', on: true },
+  'friends:operator': { id: 'srv-1', nickname: 'Alex_99', on: true },
   'friends:playOwn': { id: 'srv-1' },
   'friends:serverLog': { id: 'srv-1' },
   'friends:openServerDir': { id: 'srv-1' },

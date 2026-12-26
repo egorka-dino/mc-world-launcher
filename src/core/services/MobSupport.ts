@@ -48,6 +48,8 @@ export interface MobSupportHost {
   level(id: string): Promise<string>
   /** Starts the server and waits until it works; nobody is told about it yet. */
   begin(id: string, features: HostedFeature[], spawned: (pid: number) => void): Promise<number>
+  /** Makes the host an operator under the nickname of now. */
+  crown(id: string): Promise<void>
   /** Lets the friends in. */
   open(id: string, port: number): void
   halt(): Promise<void>
@@ -178,6 +180,8 @@ export class MobSupport {
       }
       this.step(job, 'copy')
       go()
+      // The copy comes back with its list of operators: it must not bring back an old nickname of the host.
+      await host.crown(id)
       await copy.make(dir, level, place)
       go()
       const change: ServerChange = { step: 'apply', before, level, copy: place }

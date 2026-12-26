@@ -5,6 +5,7 @@ import type { GameState } from './lifecycle'
 import { catalogTranslationSchema, modChangeSchema, modDetailsSchema, modListSchema, modSearchSchema } from './mods'
 import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch } from './mods'
 import type { ServerListState } from './servers'
+import { PLAYER_RE } from './linkActions'
 import { createServerSchema, hostedConfigSchema } from './friends'
 import type { FriendsState, HostedConfig } from './friends'
 import type { SessionSummary } from './session'
@@ -89,6 +90,7 @@ export const INVOKE_CHANNELS = [
   'friends:stop',
   'friends:delete',
   'friends:site',
+  'friends:operator',
   'friends:playOwn',
   'friends:serverLog',
   'friends:openServerDir',
@@ -137,6 +139,7 @@ export const ipcPayloadSchemas = {
   'friends:stop': ownServerPayload,
   'friends:delete': ownServerPayload,
   'friends:site': ownServerPayload.extend({ on: z.boolean() }).strict(),
+  'friends:operator': ownServerPayload.extend({ nickname: z.string().regex(PLAYER_RE), on: z.boolean() }).strict(),
   'friends:playOwn': ownServerPayload,
   'friends:serverLog': ownServerPayload,
   'friends:openServerDir': ownServerPayload,
@@ -267,6 +270,8 @@ export interface LauncherBridge {
     remove(id: string): Promise<IpcResult<FriendsState>>
     /** The player lets the signed-in account manage the server from the MC World site, or takes that back. */
     site(id: string, on: boolean): Promise<IpcResult<FriendsState>>
+    /** Makes a player of the running server an operator, or takes that back. */
+    operator(id: string, nickname: string, on: boolean): Promise<IpcResult<FriendsState>>
     playOwn(id: string): Promise<IpcResult<void>>
     serverLog(id: string): Promise<IpcResult<string[]>>
     openServerDir(id: string): Promise<IpcResult<void>>

@@ -3,7 +3,8 @@ import { HOST_PING_MS, PING } from '@shared/p2pProtocol'
 import type { FromHost, SignalData, ToHost } from '@shared/p2pProtocol'
 import { STUN_SERVERS, describePath } from '@shared/p2pProtocol'
 import type { HostedPeer } from '@shared/friends'
-import { inspectHandshake } from './mcHandshake'
+import type { NicknameRefusal } from '@core/services/Operators'
+import { inspectHandshake, loginDisconnectPacket } from './mcHandshake'
 import { iceFailureReason, selectedPath } from './diagnose'
 import { pipe, toBytes } from './pipe'
 import { LocalCandidates, RemoteCandidates } from './candidates'
@@ -18,6 +19,10 @@ export interface HostAgentOptions {
   serverPort: number
   /** The server gives friends the resource pack with its mobs from the game port. */
   mobPack?: boolean | undefined
+  /** The player of this launcher: no friend may play under this nickname. */
+  hostNickname: string | null
+  /** Whether a nickname gives rights on the server that this friend has not proved to own. */
+  refuse(host: string | null, nickname: string, verified: boolean): Promise<NicknameRefusal | null>
   peer: PeerFactory
   socket: SocketFactory
   connect(port: number): Socket
@@ -42,12 +47,19 @@ interface PeerState {
   timer: ReturnType<typeof setTimeout> | undefined
 }
 
+/** Shown by the friend's game. */
+const REFUSED: Record<NicknameRefusal, string> = {
+  host: 'Это ник хозяина сервера. Выбери в лаунчере другой ник.',
+  operator: 'Это ник оператора сервера. Войди в лаунчере в свой аккаунт MC World и зайди снова.',
+}
+
 const wsUrl = (base: string, path: string): string => base.replace(/^http/, 'ws') + path
 
 /**
  * The host side: keeps the room's coordinator connection (that is what makes the server "online" for friends), answers each
  * friend's WebRTC offer with its own peer connection, and pipes every Minecraft connection that friend opens to the local server
- * after checking that the Login Start name is the nickname the coordinator's ticket was issued for.
+ * after checking that the Login Start name is the nickname the coordinator's ticket was issued for, and that it does not give
+ * somebody else's rights (`refuse`).
  */
 export class HostAgent {
   private ws: SocketLike | null = null
@@ -58,7 +70,20 @@ export class HostAgent {
   private online = false
   private readonly peers = new Map<string, PeerState>()
 
-  constructor(private readonly o: HostAgentOptions) {}
+  private hostNickname: string | null
+
+  constructor(private readonly o: HostAgentOptions) {
+    this.hostNickname = o.hostNickname
+  }
+
+  /** The host plays under another nickname from now on; a friend who has been playing under it leaves the game. */
+  setHostNickname(nickname: string | null): void {
+    this.hostNickname = nickname
+    for (const p of this.peers.values()) {
+      if (p.info.nickname.toLowerCase() !== nickname?.toLowerCase()) continue
+      for (const ch of p.channels) ch.close()
+    }
+  }
 
   start(): void {
     this.stopped = false
@@ -251,7 +276,7 @@ export class HostAgent {
       ch.close()
     }
     ch.onclose = () => state.channels.delete(ch)
-    ch.onmessage = (ev) => {
+    ch.onmessage = async (ev) => {
       const bytes = toBytes(ev.data)
       if (!bytes) return
       received.push(bytes)
@@ -268,6 +293,15 @@ export class HostAgent {
       if (verdict.kind === 'invalid') return close(verdict.reason)
       if (verdict.kind === 'login' && verdict.name !== state.info.nickname) return close(`Login Start name ${verdict.name} is not the ticket's ${state.info.nickname}`)
       verdictReached = true
+      if (verdict.kind === 'login') {
+        const refusal = await this.o.refuse(this.hostNickname, verdict.name, state.info.verified).catch(() => 'operator' as const)
+        if (refusal) {
+          if (ch.readyState === 'open') ch.send(loginDisconnectPacket(REFUSED[refusal]))
+          return close(`${verdict.name} is the nickname of the ${refusal}`)
+        }
+        // Gone while the list was being read, or the host has just taken this nickname.
+        if (!state.channels.has(ch) || ch.readyState !== 'open' || this.hostNickname?.toLowerCase() === verdict.name.toLowerCase()) return close('the friend is gone')
+      }
       if (verdict.kind === 'pack') received.splice(0, received.length, verdict.request)
       const pack = verdict.kind === 'pack'
       const socket = this.o.connect(this.o.serverPort)

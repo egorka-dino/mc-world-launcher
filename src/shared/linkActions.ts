@@ -44,7 +44,8 @@ function strings(command: string): { text: string; key: boolean }[] | null {
 
 /**
  * Nothing that runs a command later: a command block or its minecart, inside another creature too, or a text to click. A plain
- * `command_block` in the hand of a player is allowed: without the rights of an operator it can be neither placed nor opened.
+ * `command_block` in the hand of a player is allowed: it is empty, and only an operator can place it and write a command there. Nobody
+ * becomes an operator from here: the rights are given only in the launcher (FriendsService.setOperator).
  */
 function carriesCommand(command: string, creature: boolean): boolean {
   const said = strings(command)

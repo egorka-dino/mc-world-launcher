@@ -216,6 +216,17 @@ try {
     for (const inst of [host, g1, g2]) await call(inst, 'game.stop()').catch(() => undefined)
     if (joined.length !== want.length) throw new Error('not every client joined')
   }
+  // The coordinator knows only the nickname the host had when the room was made: the new one is guarded by the host's launcher.
+  // The host gets the rights back on joining under it, which nobody does here.
+  const ops = () => JSON.parse(readFileSync(join(host.userData, 'servers', JSON.parse(id), 'ops.json'), 'utf8')).map((e) => e.name)
+  const opsBefore = ops()
+  await call(host, `session.setNickname(${JSON.stringify(names.guest2)})`)
+  for (let i = 0; i < 20 && ops().length; i++) await sleep(500)
+  const taken = await login(ports[1], protocol, names.guest2).then(describeLogin, (e) => `closed (${e.message})`)
+  step('the host took the nickname of guest2', { opsBefore, opsAfter: ops(), guest2: taken })
+  if (opsBefore.join() !== names.host || ops().length) throw new Error('ops.json does not follow the nickname of the host')
+  if (!taken.startsWith('disconnect: {"text":"Это ник хозяина')) throw new Error('a friend was not refused under the nickname of the host')
+
   await call(host, `friends.stop(${id})`)
   step('server stopped', { status: (await own()).status })
   report.ok = true

@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { LauncherError, toPublicError } from '@shared/errors'
 import type { PublicError } from '@shared/errors'
 import type { HostedConfig, HostedFeature, HostedStatus } from '@shared/friends'
+import { isOperator, operatorNames, readOperators } from './Operators'
+import { PLAYER_RE } from '@shared/linkActions'
 import { ServerConsole } from './ServerConsole'
 import type { ResolvedJava } from '@shared/java'
 import type { Logger } from '../ports'
@@ -41,6 +43,8 @@ export interface HostedServerSnapshot {
   error?: PublicError | undefined
   /** Who plays now, by the server's own log. */
   players: string[]
+  /** The nicknames in ops.json. */
+  operators: string[]
 }
 
 const READY = /\]: Done \([\d.,]+s\)!|^Done \([\d.,]+s\)!/
@@ -104,7 +108,9 @@ const serializeProperties = (props: Map<string, string>): string =>
  */
 export class HostedServerController {
   private proc: ServerProcess | null = null
-  private snapshot: HostedServerSnapshot = { status: 'stopped', port: null, players: [] }
+  private snapshot: HostedServerSnapshot = { status: 'stopped', port: null, players: [], operators: [] }
+  /** The folder of the server that runs or ran last. */
+  private dir: string | null = null
   /** Commands to the running server and their answers. */
   readonly console: ServerConsole
   private readonly listeners = new Set<(s: HostedServerSnapshot) => void>()
@@ -122,6 +128,7 @@ export class HostedServerController {
         return true
       },
       onPlayers: (players) => this.set({ ...this.snapshot, players }),
+      onOperators: () => void this.readOperators(),
       timeoutMs: d.commandTimeoutMs,
     })
   }
@@ -148,10 +155,32 @@ export class HostedServerController {
     if (this.snapshot.status === 'error') this.set({ status: 'stopped', port: null })
   }
 
-  private set(patch: Omit<HostedServerSnapshot, 'players'> & { players?: string[] }): void {
-    const next = { ...patch, players: patch.status === 'running' ? patch.players ?? [] : [] }
+  private set(patch: Omit<HostedServerSnapshot, 'players' | 'operators'> & Partial<Pick<HostedServerSnapshot, 'players' | 'operators'>>): void {
+    const running = patch.status === 'running'
+    const next = { ...patch, players: running ? patch.players ?? [] : [], operators: running ? patch.operators ?? [] : [] }
     this.snapshot = next
     for (const cb of [...this.listeners]) cb(next)
+  }
+
+  private async readOperators(): Promise<void> {
+    const dir = this.dir
+    const names = dir ? operatorNames((await readOperators(dir)) ?? []) : []
+    if (dir === this.dir && this.snapshot.status === 'running' && names.join() !== this.snapshot.operators.join()) this.set({ ...this.snapshot, operators: names })
+  }
+
+  /**
+   * Gives or takes the rights of an operator in the running server; false — it did not happen, by the server's own ops.json.
+   * Only who plays now can get them: the server may take another nickname for a Minecraft account (Operators.ts).
+   */
+  async setOperator(nickname: string, on: boolean): Promise<boolean> {
+    // The nickname becomes a part of a console line.
+    if (!PLAYER_RE.test(nickname)) throw new LauncherError('INVALID_INPUT', { details: 'not a nickname' })
+    const dir = this.dir
+    if (!dir || this.snapshot.status !== 'running' || (on && !this.snapshot.players.includes(nickname))) return false
+    await this.console.run(`${on ? 'op' : 'deop'} ${nickname}`)
+    const list = await readOperators(dir)
+    await this.readOperators()
+    return list !== null && isOperator(list, nickname) === on
   }
 
   private push(line: string): void {
@@ -195,6 +224,7 @@ export class HostedServerController {
     let settle!: () => void
     this.settled = new Promise((r) => (settle = r))
     this.lines.length = 0
+    this.dir = dir
     this.set({ status: 'preparing', port: null, progress: 0 })
     try {
       const java = await this.d.ensureJava(config.version, abort.signal)
@@ -247,6 +277,7 @@ export class HostedServerController {
           clearTimeout(timer)
           this.d.logger.info('hosted server ready', { port })
           this.set({ status: 'running', port })
+          void this.readOperators()
           resolve(port)
         }
       })

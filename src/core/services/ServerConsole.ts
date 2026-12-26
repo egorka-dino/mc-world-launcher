@@ -28,7 +28,7 @@ export class ServerConsole {
   private stop: (() => void) | null = null
   private players: string[] = []
 
-  constructor(private readonly d: { write(line: string): boolean; onPlayers(players: string[]): void; timeoutMs?: number | undefined }) {}
+  constructor(private readonly d: { write(line: string): boolean; onPlayers(players: string[]): void; /** Somebody became an operator or is one no longer, whoever did it. */ onOperators?(): void; timeoutMs?: number | undefined }) {}
 
   /** A line of the server's log. */
   line(line: string): void {
@@ -39,6 +39,7 @@ export class ServerConsole {
       const others = this.players.filter((name) => name !== moved[1])
       this.setPlayers(moved[2] === 'joined' ? [...others, moved[1]!] : others)
     }
+    if (/^[^<].*\ba server operator\b/.test(message)) this.d.onOperators?.()
     this.hear?.(message)
   }
 

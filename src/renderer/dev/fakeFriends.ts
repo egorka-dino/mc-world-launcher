@@ -19,10 +19,10 @@ const sampleFriends: FriendServer[] = [
  */
 export function createFakeFriends(scenario: string | null): { friends: LauncherBridge['friends']; subscribe: LauncherBridge['on']['friendsState'] } {
   const listeners = new Set<(s: FriendsState) => void>()
-  let state: FriendsState = { servers: [], friends: scenario === 'empty' ? [] : sampleFriends, link: 'on' }
+  let state: FriendsState = { servers: [], friends: scenario === 'empty' ? [] : sampleFriends, link: 'on', nickname: 'Steve' }
   const hosted = (patch: Partial<HostedServerState>): HostedServerState => ({
     id: crypto.randomUUID(), name: 'Сервер Steve', config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 }, features: [],
-    status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], players: [], site: true, ...patch,
+    status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], players: [], operators: [], site: true, ...patch,
   })
   const mobs = hosted({ name: 'Мобы и друзья', features: ['mobs'], config: { version: '26.3', type: 'paper', gameMode: 'creative', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'W3KD8NQZ', site: false })
   const old = hosted({ name: 'Старый мир', config: { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'T6BN4HXA' })
@@ -32,7 +32,7 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
       ...state,
       servers: [
         hosted({
-          status: 'running', online: true, players: ['Steve', 'RedstoneCat', 'Alex_99'],
+          status: 'running', online: true, players: ['Steve', 'RedstoneCat', 'Alex_99'], operators: ['Steve'],
           peers: [
             { peer: 'a', nickname: 'RedstoneCat', verified: true, state: 'connected', path: { local: 'srflx', remote: 'srflx', protocol: 'udp', ipv6: false, rttMs: 38 } },
             { peer: 'b', nickname: 'Alex_99', verified: false, state: 'connected', path: { local: 'host', remote: 'host', protocol: 'udp', ipv6: true, rttMs: 3 } },
@@ -71,7 +71,7 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
         }
         setHosted(id, { status: 'starting', progress: undefined })
         await wait(1500)
-        setHosted(id, { status: 'running', online: true })
+        setHosted(id, { status: 'running', online: true, players: ['Steve'], operators: ['Steve'] })
         await wait(2500)
         setHosted(id, { peers: [{ peer: 'a', nickname: 'RedstoneCat', verified: true, state: 'connecting' }] })
         await wait(1200)
@@ -82,10 +82,15 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
     stop: async (id) => {
       setHosted(id, { status: 'stopping' })
       await wait(800)
-      return setHosted(id, { status: 'stopped', online: false, peers: [] })
+      return setHosted(id, { status: 'stopped', online: false, peers: [], players: [], operators: [] })
     },
     remove: async (id) => set({ ...state, servers: state.servers.filter((s) => s.id !== id) }),
     site: async (id, on) => setHosted(id, { site: on }),
+    operator: async (id, nickname, on) => {
+      await wait(150)
+      const others = state.servers.find((s) => s.id === id)?.operators.filter((name) => name !== nickname) ?? []
+      return setHosted(id, { operators: on ? [...others, nickname] : others })
+    },
     playOwn: async () => ok(undefined),
     serverLog: async () => ok(['[Server thread/INFO]: Starting minecraft server version 26.3', '[Server thread/INFO]: Preparing level "world"', '[Server thread/INFO]: Done (3.412s)! For help, type "help"']),
     openServerDir: async () => ok(undefined),
