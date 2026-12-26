@@ -25,6 +25,7 @@ export function normalizeInviteCode(raw: string): string | null {
 
 export const formatInviteCode = (code: string): string => `${code.slice(0, 4)}-${code.slice(4)}`
 
+/** What a friend's game needs to join: `vanilla` — any Minecraft without mods, on a server of Paper too. The deployed coordinator accepts only these. */
 export const SERVER_TYPES = ['vanilla', 'fabric'] as const
 export type ServerType = (typeof SERVER_TYPES)[number]
 

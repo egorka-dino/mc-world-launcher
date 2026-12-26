@@ -4,7 +4,7 @@
 // Two scripted Minecraft clients (status ping + login) go through the two guests at the same time.
 //
 //   pnpm exec electron-vite build --mode e2e
-//   node scripts/p2p-e2e.mjs [--version 26.3] [--type vanilla|fabric] [--only srflx] [--keep]
+//   node scripts/p2p-e2e.mjs [--version 26.3] [--type paper|vanilla|fabric] [--only srflx] [--keep]
 //
 // `--only srflx` makes every launcher offer only its STUN (public) candidates, so the path must go through the NAT.
 import { spawn } from 'node:child_process'
@@ -19,7 +19,7 @@ const opt = (name, fallback) => {
   return i >= 0 ? args[i + 1] : fallback
 }
 const version = opt('version', '26.3')
-const type = opt('type', 'vanilla')
+const type = opt('type', 'paper')
 const only = opt('only', '')
 const keep = args.includes('--keep')
 // Also start real Minecraft clients: the host plays on its own server and both guests join through their launchers.
@@ -138,7 +138,11 @@ try {
     await sleep(2000)
   }
   step('host server running and online', { code, seconds: Math.round((Date.now() - startT) / 1000) })
-  if (type === 'fabric') {
+  if (type !== 'fabric') {
+    const paperLine = (await call(host, `friends.serverLog(${id})`)).find((l) => /Loading Paper|running Paper version/.test(l))
+    step('server software', { line: paperLine ?? null })
+    if ((type === 'paper') !== !!paperLine) throw new Error(`asked for ${type}, but the server log says otherwise`)
+  } else {
     const fabricLine = (await call(host, `friends.serverLog(${id})`)).find((l) => /Fabric Loader/i.test(l))
     step('server runs Fabric', { line: fabricLine ?? null })
     if (!fabricLine) throw new Error('the server log does not mention Fabric Loader')

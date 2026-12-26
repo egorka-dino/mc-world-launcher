@@ -1,8 +1,11 @@
-import { renderHook, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { cleanup, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFakeBridge } from '@renderer/dev/fakeBridge'
 import { useGameState, useServers, useSession } from '@renderer/hooks/useLauncher'
 import type { PollerEnv } from '@renderer/lib/statusPoller'
+
+// A hook left mounted draws itself again after the end of the file, when there is no `window` any more.
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 it('unsubscribes from game and session events on unmount', async () => {
   const bridge = createFakeBridge().bridge
@@ -106,14 +109,17 @@ it('useServers asks for live player counts while visible and stops on unmount', 
 describe('useAccountHead after a wardrobe change', () => {
   it('refetches the same head URL without the HTTP cache when the revision changes', async () => {
     const { useAccountHead } = await import('@renderer/hooks/useAccountHead')
-    const fetchHead = vi.fn(async () => ({ ok: true, headers: new Headers({ 'Content-Type': 'image/png' }), blob: async () => new Blob([new Uint8Array([1])], { type: 'image/png' }) }))
+    let served = 0
+    const fetchHead = vi.fn(async () => ({ ok: true, headers: new Headers({ 'Content-Type': 'image/png' }), blob: async () => new Blob([new Uint8Array([++served])], { type: 'image/png' }) }))
     vi.stubGlobal('fetch', fetchHead)
     const account = { id: 'a1', nickname: 'Alex_99', displayName: 'Алекс', avatarUrl: null, needsLogin: false }
-    const { rerender } = renderHook(({ revision }) => useAccountHead(account, revision), { initialProps: { revision: 0 } })
-    await waitFor(() => expect(fetchHead).toHaveBeenCalledTimes(1))
+    const { result, rerender } = renderHook(({ revision }) => useAccountHead(account, revision), { initialProps: { revision: 0 } })
+    await waitFor(() => expect(result.current).toBe('data:image/png;base64,AQ=='))
+    expect(fetchHead).toHaveBeenCalledTimes(1)
     rerender({ revision: 1 })
-    await waitFor(() => expect(fetchHead).toHaveBeenCalledTimes(2))
+    // The new head is on the screen: nothing of the hook is left to happen after the test.
+    await waitFor(() => expect(result.current).toBe('data:image/png;base64,Ag=='))
+    expect(fetchHead).toHaveBeenCalledTimes(2)
     expect(fetchHead.mock.calls[1]).toEqual(['https://mc-world.egorka.fun/api/skins/head/Alex_99.png?size=64', expect.objectContaining({ cache: 'no-store' })])
-    vi.unstubAllGlobals()
   })
 })

@@ -10,10 +10,10 @@ export interface CopyPlace { name: string; id: string }
 
 /** The copy of a world and its settings beside it, and the way back from it. Nothing that the launcher has not made is removed or written over. */
 export interface ServerCopy {
-  /** What lies in the folder of the server now, by name. */
+  /** What lies in the folder of the server now, by name, and in its folder of plugins, as `plugins/<name>`. */
   names(dir: string): Promise<string[]>
-  /** Bytes that the copy and the new files take, and bytes that are free. */
-  space(dir: string, level: string): Promise<{ need: number; free: number }>
+  /** Bytes that the copy and the new files take, and bytes that are free. `paper` — Paper already works here, only the plugins are new. */
+  space(dir: string, level: string, paper: boolean): Promise<{ need: number; free: number }>
   /** A name nobody has, which cannot be the world. */
   place(dir: string, level: string): Promise<CopyPlace>
   /** One complete copy; the previous one goes away only when the new one is ready. */
@@ -22,7 +22,7 @@ export interface ServerCopy {
   discard(dir: string, place: CopyPlace): Promise<void>
   /** Puts the copied world and settings in place of the changed ones and keeps the copy. May be repeated after a failure. */
   restore(dir: string, level: string, place: CopyPlace): Promise<void>
-  /** Takes away the files the launcher has put since `before`. */
+  /** Takes away the files the launcher has put since `before`, and puts back those it has moved aside. */
   clean(dir: string, before: string[]): Promise<void>
   /** Ends the server that outlived a launcher which was killed. */
   endStray(pid: number): Promise<void>
@@ -79,8 +79,8 @@ const reasonOf = (e: unknown): LinkError => {
 }
 
 /**
- * Gives an ordinary server the support of mobs: Paper and the pinned plugins open the same world. Paper changes the way the world is
- * stored, and Vanilla cannot read it afterwards, so a complete copy comes first and any failure puts it back.
+ * Gives a server the support of mobs. A Paper server gets the pinned plugins. The world of a Vanilla one is opened by Paper from now on:
+ * Paper changes the way it is stored, and Vanilla cannot read it afterwards. Either way a complete copy comes first and any failure puts it back.
  */
 export class MobSupport {
   private job: Job | null = null
@@ -161,7 +161,7 @@ export class MobSupport {
       await this.whole(id)
       const level = await host.level(id), before = await copy.names(dir), place = await copy.place(dir, level)
       host.patch(id, { change: { step: 'prepare', before, level, copy: place }, changeFailed: undefined })
-      const { need, free } = await copy.space(dir, level)
+      const { need, free } = await copy.space(dir, level, host.saved(id).config.type === 'paper' && before.includes('libraries'))
       if (free < need) throw new LauncherError('DISK_FULL', { details: `the copy of the world needs ${need} bytes, ${free} are free` })
       go()
       const { config, features = [] } = host.saved(id), next: HostedFeature[] = [...features, 'mobs']

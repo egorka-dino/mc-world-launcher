@@ -2,20 +2,29 @@ import { createHash } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { LauncherError } from '@shared/errors'
-import { PAPER_VERSION } from '@shared/friends'
+import { MOBS_VERSION } from '@shared/friends'
 import { MCW_MOB_PACK } from './mcwMobPack'
 import { download, hashFile } from './serverJars'
 
 /**
- * The server with mobs: one build of Paper pinned by SHA-256 and three plugins pinned by SHA-512, the same files the MC-World site puts
- * on its servers. Nothing else is ever installed, and every file is checked again before each start. BetterModel and BetterMob are free
- * (MIT) and come from their pages on Modrinth, MCW Mob Pack is ours and lies in the launcher.
+ * Paper: for each version one build pinned by SHA-256, always from the channel STABLE of https://fill.papermc.io/v3/projects/paper. With
+ * mobs there are also three plugins pinned by SHA-512, the same files the MC-World site puts on its servers. Nothing else is ever installed,
+ * and every file is checked again before each start. BetterModel and BetterMob are free (MIT) and come from their pages on Modrinth, MCW Mob
+ * Pack is ours and lies in the launcher.
  */
 export const PAPER_JAR = 'paper.jar'
-const PAPER = {
-  url: 'https://fill-data.papermc.io/v1/objects/4f241ca112ac83c862ef6ccb06fa9b6f89a2e65a3ca20d0d3e0ab90815683a80/paper-26.3-278.jar',
-  sha256: '4f241ca112ac83c862ef6ccb06fa9b6f89a2e65a3ca20d0d3e0ab90815683a80', size: 55_330_203,
+/** The keys are `PAPER_VERSIONS` of src/shared/friends.ts. 26.4 and 26.4.1 have only ALPHA and BETA builds (looked at on 2026-12-26). */
+export const PAPER_PINS: Readonly<Record<string, { url: string; sha256: string; size: number }>> = {
+  '26.3': {
+    url: 'https://fill-data.papermc.io/v1/objects/4f241ca112ac83c862ef6ccb06fa9b6f89a2e65a3ca20d0d3e0ab90815683a80/paper-26.3-278.jar',
+    sha256: '4f241ca112ac83c862ef6ccb06fa9b6f89a2e65a3ca20d0d3e0ab90815683a80', size: 55_330_203,
+  },
+  '1.21.1': {
+    url: 'https://fill-data.papermc.io/v1/objects/39bd8c00b9e18de91dcabd3cc3dcfa5328685a53b7187a2f63280c22e2d287b9/paper-1.21.1-133.jar',
+    sha256: '39bd8c00b9e18de91dcabd3cc3dcfa5328685a53b7187a2f63280c22e2d287b9', size: 49_394_394,
+  },
 }
+export const PLUGINS = 'plugins'
 export const MOB_PLUGINS = [
   {
     family: /^bettermodel[-_.].*\.jar$/i, file: 'bettermodel-3.7.0-paper.jar', size: 3_318_695,
@@ -43,26 +52,46 @@ async function putAside(path: string): Promise<void> {
   }
 }
 
-/** Takes back only what `ensurePaperServer` has put, known by its content. What Paper itself has made stays: Vanilla does not look at it. */
+/** Takes back only what `ensurePaperServer` has put, known by its content. What Paper itself has made stays: Vanilla does not look at it. `keep` — it was there before. */
 export async function removeOurPaper(dir: string, keep: (name: string) => boolean): Promise<void> {
-  if (!keep(PAPER_JAR) && (await hashFile(join(dir, PAPER_JAR), 'sha256')) === PAPER.sha256) await rm(join(dir, PAPER_JAR))
-  const plugins = join(dir, 'plugins'), stats = join(plugins, 'bStats', 'config.yml')
-  if (keep('plugins') || !(await isFolder(plugins))) return
-  for (const { file, sha512 } of MOB_PLUGINS) if ((await hashFile(join(plugins, file), 'sha512')) === sha512) await rm(join(plugins, file))
-  if ((await isFolder(join(plugins, 'bStats'))) && (await readFile(stats, 'utf8').catch(() => null)) === STATS) await rm(stats)
-  // Only empty folders go.
-  for (const folder of [join(plugins, 'bStats'), plugins]) await rmdir(folder).catch(() => undefined)
+  const jar = await hashFile(join(dir, PAPER_JAR), 'sha256')
+  if (!keep(PAPER_JAR) && Object.values(PAPER_PINS).some(({ sha256 }) => sha256 === jar)) await rm(join(dir, PAPER_JAR))
+  const plugins = join(dir, PLUGINS), bStats = join(plugins, 'bStats'), stats = join(bStats, 'config.yml')
+  // The folder was there, and nobody has written down what was inside.
+  if ((keep(PLUGINS) && !keep(`${PLUGINS}/`)) || !(await isFolder(plugins))) return
+  for (const { file, sha512 } of MOB_PLUGINS) if (!keep(`${PLUGINS}/${file}`) && (await hashFile(join(plugins, file), 'sha512')) === sha512) await rm(join(plugins, file))
+  if (!keep(`${PLUGINS}/bStats`)) {
+    if ((await isFolder(bStats)) && (await readFile(stats, 'utf8').catch(() => null)) === STATS) await rm(stats)
+    // Only empty folders go.
+    await rmdir(bStats).catch(() => undefined)
+  }
+  if (!keep(PLUGINS)) await rmdir(plugins).catch(() => undefined)
 }
 
-export async function ensurePaperServer(dir: string, versionId: string, onProgress: (fraction: number) => void, signal: AbortSignal, fetchImpl: typeof fetch): Promise<string> {
-  if (versionId !== PAPER_VERSION) throw new LauncherError('INVALID_INPUT', { details: `no pinned Paper for ${versionId}` })
-  const plugins = join(dir, 'plugins')
+/** The other builds and versions that `putAside` has renamed since `before` get their names back. */
+export async function putBack(dir: string, before: string[], keep: (name: string) => boolean): Promise<void> {
+  for (const name of before) {
+    if ((name !== PAPER_JAR && !(name.startsWith(`${PLUGINS}/`) && name.endsWith('.jar'))) || (await lstat(join(dir, name)).catch(() => null))) continue
+    for (let n = 1; ; n++) {
+      const aside = `${name}${n === 1 ? '' : `.${n}`}.disabled`
+      if (keep(aside)) continue
+      if (await isFile(join(dir, aside))) await rename(join(dir, aside), join(dir, name))
+      break
+    }
+  }
+}
+
+/** `mobs` — with the plugins; without them the server is a plain Paper. */
+export async function ensurePaperServer(dir: string, versionId: string, mobs: boolean, onProgress: (fraction: number) => void, signal: AbortSignal, fetchImpl: typeof fetch): Promise<string> {
+  const paper = PAPER_PINS[versionId]
+  if (!paper || (mobs && versionId !== MOBS_VERSION)) throw new LauncherError('INVALID_INPUT', { details: `no pinned Paper${mobs ? ' with mobs' : ''} for ${versionId}` })
+  const plugins = join(dir, PLUGINS), wanted = mobs ? MOB_PLUGINS : []
   await mkdir(plugins, { recursive: true })
-  const total = PAPER.size + MOB_PLUGINS.reduce((sum, p) => sum + p.size, 0)
-  if ((await hashFile(join(dir, PAPER_JAR), 'sha256')) !== PAPER.sha256) await putAside(join(dir, PAPER_JAR))
-  await download(PAPER.url, join(dir, PAPER_JAR), { algo: 'sha256', hash: PAPER.sha256, size: PAPER.size }, (done) => onProgress(done / total), signal, fetchImpl)
-  let before = PAPER.size
-  for (const plugin of MOB_PLUGINS) {
+  const total = paper.size + wanted.reduce((sum, p) => sum + p.size, 0)
+  if ((await hashFile(join(dir, PAPER_JAR), 'sha256')) !== paper.sha256) await putAside(join(dir, PAPER_JAR))
+  await download(paper.url, join(dir, PAPER_JAR), { algo: 'sha256', hash: paper.sha256, size: paper.size }, (done) => onProgress(done / total), signal, fetchImpl)
+  let before = paper.size
+  for (const plugin of wanted) {
     // Two versions of one plugin stop the server: another one makes room for the pinned one.
     for (const name of await readdir(plugins)) if (plugin.family.test(name) && (await hashFile(join(plugins, name), 'sha512')) !== plugin.sha512) await putAside(join(plugins, name))
     const path = join(plugins, plugin.file)
