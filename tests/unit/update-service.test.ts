@@ -150,6 +150,19 @@ describe('UpdateService: release notes', () => {
 })
 
 describe('UpdateService: versions', () => {
+  it.each(['mac', 'windows'] as const)('accepts a signed 1.0.0 update from 0.23.2 on %s', async (platform) => {
+    const t = setup({ platform, current: '0.23.2', remote: '1.0.0', notes: 'valid' })
+    await t.svc.check()
+    const suffix = platform === 'windows' ? '-windows' : ''
+    for (const ext of ['.json', '.json.sig']) {
+      expect(t.fetchImpl).toHaveBeenCalledWith(
+        expect.stringContaining(`update-manifest${suffix}${ext}`), expect.anything(),
+      )
+    }
+    expect(t.svc.state()).toEqual({ kind: 'ready', version: '1.0.0', canApplyNow: true })
+    expect(t.updater.download).toHaveBeenCalledTimes(1)
+  })
+
   it('newer → downloading with progress → ready', async () => {
     const t = setup()
     await t.svc.check()

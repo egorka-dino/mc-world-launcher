@@ -37,6 +37,7 @@ import { useAccountHead } from '../hooks/useAccountHead'
 import { t } from '../i18n/t'
 
 interface PlayScreenProps {
+  newYear?: boolean
   bridge: LauncherBridge
   settings: Settings | undefined
   session: SessionSummary | undefined
@@ -86,6 +87,7 @@ const nicknameErrors = new Set<ErrorCode>(['NICKNAME_REQUIRED', 'NICKNAME_INVALI
 const lastFocusRefresh = new WeakMap<LauncherBridge, number>()
 
 export default function PlayScreen({
+  newYear = false,
   bridge,
   settings,
   session,
@@ -272,7 +274,7 @@ export default function PlayScreen({
           {showLog ? (
             logScreen
           ) : destination === 'home' ? (
-            <Hero />
+            <Hero newYear={newYear} />
           ) : destination === 'settings' ? (
             settingsScreen
           ) : destination === 'wardrobe' ? (

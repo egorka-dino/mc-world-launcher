@@ -1438,3 +1438,38 @@ button.workspace-option:hover:enabled {
     flex-basis: 36px;
   }
 }
+
+.new-year-garlands {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.new-year-garlands::before,
+.new-year-garlands::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: url('../assets/new-year-garland.png') center top / 64px 32px repeat-x;
+  image-rendering: pixelated;
+}
+.new-year-garlands::before {
+  left: 88px;
+  right: calc(50% + 152px);
+}
+.new-year-garlands::after {
+  left: calc(50% + 152px);
+  right: 140px;
+}
+.new-year-scene {
+  position: absolute;
+  inset: 0 0 36%;
+  pointer-events: none;
+  background:
+    url('../assets/new-year-tree.png') right clamp(12px, 4vw, 56px) bottom / auto 94% no-repeat,
+    url('../assets/new-year-flakes.png') left top / 256px 192px repeat;
+  image-rendering: pixelated;
+}
+@media (max-width: 640px) {
+  .new-year-garlands { display: none; }
+}
