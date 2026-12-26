@@ -62,7 +62,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
     servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, refreshStatuses: spies.serversRefreshStatuses, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined } as ServerService,
-    platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, openPath: spies.openPath },
+    platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, pickAddon: async () => null, openPath: spies.openPath },
     update: {
       state: () => ({ kind: 'idle' }),
       check: spies.updateCheck,
@@ -373,6 +373,10 @@ describe('preload bridge', () => {
     await b.wardrobe.select(account, 'capes', null, item)
     const cfg = { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 } as const
     await b.friends.state(); await b.friends.create('Мир', cfg, true); await b.friends.update('srv', cfg)
+    await b.friends.restart('srv-1')
+    await b.friends.addons('srv-1')
+    await b.friends.addonChange('srv-1', { action: 'install', project: 'fALzjamp' })
+    await b.friends.addonFile('srv-1')
     await b.friends.start('srv'); await b.friends.stop('srv'); await b.friends.remove('srv'); await b.friends.site('srv', true); await b.friends.operator('srv', 'Alex', true); await b.friends.playOwn('srv'); await b.friends.serverLog('srv')
     await b.friends.openServerDir('srv'); await b.friends.add('P9MXR4TA'); await b.friends.forget('P9MXR4TA'); await b.friends.refresh()
     await b.friends.connect('P9MXR4TA'); await b.friends.play('P9MXR4TA'); await b.friends.disconnect('P9MXR4TA')

@@ -210,6 +210,11 @@ function registerIpc(c: Container, update: UpdateService): void {
         const r = await (mainWindow ? dialog.showOpenDialog(mainWindow, opts) : dialog.showOpenDialog(opts))
         return r.canceled ? null : (r.filePaths[0] ?? null)
       },
+      async pickAddon() {
+        const opts = { title: 'JAR', properties: ['openFile' as const], filters: [{ name: 'JAR', extensions: ['jar'] }] }
+        const r = await (mainWindow ? dialog.showOpenDialog(mainWindow, opts) : dialog.showOpenDialog(opts))
+        return r.canceled ? null : (r.filePaths[0] ?? null)
+      },
       async openPath(path) {
         const error = await shell.openPath(path)
         if (error) throw new Error(error)

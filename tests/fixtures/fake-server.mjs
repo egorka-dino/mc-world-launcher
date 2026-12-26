@@ -1,5 +1,5 @@
 // Stands in for a Minecraft server JVM: prints the real "Done" line, answers a few commands the way 26.3 does, saves and exits on `stop`.
-// Behaviour comes from the working directory's `fake-mode` file: `crash` exits before ready, `hang` ignores `stop`, `paper` writes the log
+// Behaviour comes from the working directory's `fake-mode` file: `crash` exits before ready (and prints `fake-log` first), `hang` ignores `stop`, `paper` writes the log
 // like Paper, `silent` never answers. Started as `paper.jar`, it takes its mode from `fake-paper` and changes the world as Paper does, so that
 // Vanilla could not read it: `half` crashes in the middle of that, `mute` has no plugins. `join <name>` and `leave <name>` play a player; `chat <text>` is said by Steve; after `hush` it answers no more.
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -24,6 +24,7 @@ if (existsSync('world/level.dat')) {
 writeFileSync('fake-args.json', JSON.stringify(process.argv.slice(2)))
 console.log('[12:00:00] [ServerMain/INFO]: Environment: Environment[sessionHost=https://sessionserver.mojang.com]')
 if (mode === 'crash') {
+  if (existsSync('fake-log')) console.log(readFileSync('fake-log', 'utf8'))
   console.error('[12:00:00] [main/ERROR]: Failed to start the minecraft server')
   process.exit(1)
 }

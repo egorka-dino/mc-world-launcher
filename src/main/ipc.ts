@@ -15,12 +15,15 @@ import type { WardrobeKind } from '@shared/wardrobe'
 import type { Container } from './container'
 import type { FriendsService } from '@core/services/FriendsService'
 import type { HostedConfig } from '@shared/friends'
+import type { AddonChange } from '@shared/addons'
 import type { CatalogTranslationRequest, ModChange, ModDetailsRequest, ModSearch } from '@shared/mods'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
 export interface PlatformApi {
   pickJava(): Promise<string | null>
   pickGameDir(): Promise<string | null>
+  /** A plugin or a mod for an own server. */
+  pickAddon(): Promise<string | null>
   openPath(path: string): Promise<void>
 }
 
@@ -208,6 +211,13 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'friends:delete': guarded('friends:delete', (p: { id: string }) => d.friends.deleteServer(p.id)),
     'friends:site': guarded('friends:site', (p: { id: string; on: boolean }) => d.friends.setSite(p.id, p.on)),
     'friends:operator': guarded('friends:operator', (p: { id: string; nickname: string; on: boolean }) => d.friends.setOperator(p.id, p.nickname, p.on)),
+    'friends:restart': guarded('friends:restart', (p: { id: string }) => notWhileUpdating(() => d.friends.restartServer(p.id))),
+    'friends:addons': guarded('friends:addons', (p: { id: string }) => d.friends.addons(p.id)),
+    'friends:addonChange': guarded('friends:addonChange', (p: { id: string; change: AddonChange }) => notWhileUpdating(() => d.friends.changeAddon(p.id, p.change))),
+    'friends:addonFile': guarded('friends:addonFile', async (p: { id: string }) => {
+      const picked = await d.platform.pickAddon()
+      return picked === null ? null : notWhileUpdating(() => d.friends.addAddon(p.id, picked))
+    }),
     'friends:playOwn': guarded('friends:playOwn', (p: { id: string }) => notWhileUpdating(() => d.friends.playOwn(p.id))),
     'friends:serverLog': guarded('friends:serverLog', (p: { id: string }) => d.friends.serverLog(p.id)),
     'friends:openServerDir': guarded('friends:openServerDir', async (p: { id: string }) => {

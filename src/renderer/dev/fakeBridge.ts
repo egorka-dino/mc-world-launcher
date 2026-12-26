@@ -2,7 +2,7 @@ import { ERROR_CODES, publicError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { ipcPayloadSchemas } from '@shared/ipc'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
-import type { InstalledMod } from '@shared/mods'
+import type { InstalledMod, SourceKind } from '@shared/mods'
 import type { GameEvent, GameState } from '@shared/lifecycle'
 import { EMPTY_SERVER_LIST_STATE } from '@shared/servers'
 import { WORKSHOP_PACK_NAME } from '@shared/resourcePacks'
@@ -18,7 +18,7 @@ import previewSkin from './assets/preview-skin.png'
 import previewCape from './assets/preview-cape.png'
 import changelog from '../../../CHANGELOG.md?raw'
 import { parseReleaseNotes } from '@shared/releaseNotes.mjs'
-import { createFakeFriends } from './fakeFriends'
+import { createFakeFriends, sampleAddons } from './fakeFriends'
 
 declare const __MCWL_FAKE_ERROR__: string
 
@@ -241,6 +241,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     resourcepack: { id: 'RLUn97gP', title: 'Faithful 32x', description: 'Привычный вид игры, но чётче.', icon: null, downloads: 9_000_000 },
     shader: { id: 'HVnmMxH1', title: 'Complementary Shaders - Reimagined', description: 'Красивые шейдеры для любого компьютера.', icon: null, downloads: 12_000_000 },
   }
+  const samplesOf = (kind: SourceKind) => (kind === 'plugin' || kind === 'server-mod' ? sampleAddons[kind] : [sampleMods[kind]])
   const installedMods = new Map<string, InstalledMod>()
   const modList = (version: string) => ({
     supported: true,
@@ -251,12 +252,18 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
   const bridge: LauncherBridge = {
     app: { info: async () => ok({ version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb }) },
     mods: {
-      search: async ({ kind, query }) => ok({ items: sampleMods[kind].title.toLowerCase().includes(query.toLowerCase()) ? [sampleMods[kind]] : [], next: null }),
+      search: async ({ kind, query }) => {
+        if (new URLSearchParams(location.search).get('catalog') === 'offline') return fail('NETWORK_OFFLINE')
+        return ok({ items: samplesOf(kind).filter(({ title }) => title.toLowerCase().includes(query.toLowerCase())), next: null })
+      },
       translations: async () => ok([]),
-      details: async ({ id, kind, version }) => ok({
-        body: sampleMods[kind].description, categories: [], gallery: [], downloads: sampleMods[kind].downloads,
-        supportedVersions: [version], compatible: true, url: `https://modrinth.com/${kind}/${id}`,
-      }),
+      details: async ({ id, kind, version }) => {
+        const sample = samplesOf(kind).find((mod) => mod.id === id) ?? samplesOf(kind)[0]!
+        return ok({
+          body: sample.description, categories: [], gallery: [], downloads: sample.downloads,
+          supportedVersions: [version], compatible: true, url: `https://modrinth.com/${kind}/${id}`,
+        })
+      },
       list: async (version) => ok(modList(version)),
       change: async ({ kind, version, action }) => {
         if (action === 'remove') installedMods.delete(`${kind}:${version}`)

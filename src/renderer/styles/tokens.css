@@ -804,6 +804,56 @@ button.workspace-option:hover:enabled {
 .catalog-actions [aria-expanded='true'] svg {
   rotate: 180deg;
 }
+/* A checkbox that is a switch, in the place of an icon button. */
+.addon-switch {
+  width: 20px;
+  height: 20px;
+  margin: 6px;
+  accent-color: var(--color-accent);
+}
+.addon-switch[aria-disabled='true'] {
+  opacity: 0.6;
+}
+/* As wide as the icon buttons of the other rows. */
+.addon-mark {
+  width: 40px;
+  justify-content: center;
+}
+.catalog-details .status-icon {
+  margin-left: 6px;
+  vertical-align: -2px;
+}
+.catalog-tag {
+  margin-left: 6px;
+  color: var(--color-accent-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.addon-restart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--color-accent-2) 18%, var(--color-panel));
+}
+.addon-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.addon-tabs [aria-pressed='true'] {
+  background: var(--color-selected);
+  color: var(--color-selected-text);
+}
+.catalog-actions .addon-install {
+  min-height: 32px;
+  padding: 0 12px;
+}
 .catalog-project {
   grid-column: 2 / -1;
   min-width: 0;
@@ -921,6 +971,9 @@ button.workspace-option:hover:enabled {
   }
   .catalog-downloads {
     grid-column: 2;
+  }
+  .addon-install span {
+    display: none;
   }
   .catalog-actions {
     grid-column: 3;

@@ -4,14 +4,20 @@ import { versionIdSchema } from './versions'
 export const modIdSchema = z.string().regex(/^[A-Za-z0-9]{1,32}$/)
 export const MOD_PAGE_SIZE = 20
 export const catalogKindSchema = z.enum(['mod', 'shader', 'resourcepack'])
+/** What the owner of a server puts on it: a Paper plugin or a Fabric mod that works on the server side. */
+export const ADDON_KINDS = ['plugin', 'server-mod'] as const
+export type AddonKind = (typeof ADDON_KINDS)[number]
+/** Everything that can be looked for on Modrinth: for the game and for an own server. */
+export const sourceKindSchema = z.enum([...catalogKindSchema.options, ...ADDON_KINDS])
+export type SourceKind = z.infer<typeof sourceKindSchema>
 export const modSearchSchema = z.object({
-  kind: catalogKindSchema,
+  kind: sourceKindSchema,
   version: versionIdSchema,
   query: z.string().trim().max(120),
   offset: z.int().min(0).max(10_000),
 }).strict()
 export const modListSchema = z.object({ version: versionIdSchema }).strict()
-export const modDetailsSchema = modListSchema.extend({ kind: catalogKindSchema, id: modIdSchema }).strict()
+export const modDetailsSchema = modListSchema.extend({ kind: sourceKindSchema, id: modIdSchema }).strict()
 export const MAX_CATALOG_BODY = 16_000
 export const catalogTranslationSchema = z.discriminatedUnion('field', [
   z.object({
@@ -42,6 +48,8 @@ export const catalogModSchema = z.object({
   description: z.string(),
   icon: z.string().nullable(),
   downloads: z.int().nonnegative(),
+  /** A mod of a server that every friend needs too. */
+  friends: z.boolean().optional(),
 })
 export type CatalogMod = z.infer<typeof catalogModSchema>
 export interface CatalogDetails {

@@ -1,18 +1,14 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Box, Check, ChevronDown, Download, HardDrive, LoaderCircle, Package, Palette, Plus, Power, Puzzle, RotateCw, Search, Sparkles, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Box, Check, HardDrive, LoaderCircle, Palette, Plus, Power, Puzzle, RotateCw, Sparkles, Trash2 } from 'lucide-react'
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
-import { MOD_PAGE_SIZE } from '@shared/mods'
-import type { CatalogKind, CatalogMod, ModChange, ModList, ModPage } from '@shared/mods'
+import type { CatalogKind, CatalogMod, ModChange, ModList } from '@shared/mods'
 import { invoke } from '../bridge'
+import { CatalogMore, CatalogRow, CatalogSearch } from '../components/CatalogParts'
 import { StatusIcon } from '../components/Status'
 import { IconButton } from '../components/ui/Button'
+import { useCatalogSearch, useTranslations } from '../hooks/useCatalog'
 import { errorCopy, t } from '../i18n/t'
-
-const CatalogProjectDetails = lazy(() => import('./CatalogProjectDetails'))
-
-const downloads = new Intl.NumberFormat('ru', { notation: 'compact' })
-const whole = new Intl.NumberFormat('ru')
 
 const SEARCH = { mod: 'catalog.search', shader: 'catalog.searchShaders', resourcepack: 'catalog.searchResourcepacks' } as const
 const EMPTY = {
@@ -20,32 +16,15 @@ const EMPTY = {
   installed: { mod: 'catalog.noInstalled', shader: 'catalog.noInstalledShaders', resourcepack: 'catalog.noInstalledResourcepacks' },
 } as const
 
-function ModIcon({ mod }: { mod: CatalogMod }) {
-  const [failed, setFailed] = useState(false)
-  return (
-    <span className="catalog-icon" aria-hidden>
-      {mod.icon && !failed
-        ? <img src={mod.icon} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-        : <Package size={23} />}
-    </span>
-  )
-}
-
 export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBridge['mods']; version: string; locked: boolean }) {
   const [view, setView] = useState<'browse' | 'installed'>('browse')
   const [kind, setKind] = useState<CatalogKind>('mod')
-  const [query, setQuery] = useState('')
   const [list, setList] = useState<ModList>()
-  const [page, setPage] = useState<ModPage>()
-  const [loadingMore, setLoadingMore] = useState(false)
   const [listError, setListError] = useState<PublicError>()
-  const [searchError, setSearchError] = useState<PublicError>()
   const [changeError, setChangeError] = useState<PublicError>()
-  const [revisions, setRevisions] = useState({ list: 0, search: 0 })
+  const [revision, setRevision] = useState(0)
   const [changing, setChanging] = useState<string>()
   const [expanded, setExpanded] = useState<string>()
-  const [translations, setTranslations] = useState(new Map<string, { original: string; text: string }>())
-  const searchGeneration = useRef(0)
 
   useEffect(() => {
     let active = true
@@ -55,42 +34,12 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
       else setListError(result.error)
     })
     return () => { active = false }
-  }, [bridge, version, revisions.list])
+  }, [bridge, version, revision])
 
   // Mods and shaders need Fabric; resource packs work on any version.
   const supported = kind === 'resourcepack' ? list !== undefined : list?.supported
-  useEffect(() => {
-    if (!supported) return
-    let active = true
-    const timer = setTimeout(() => {
-      void invoke(() => bridge.search({ kind, version, query, offset: 0 })).then((result) => {
-        if (!active) return
-        if (result.ok) setPage(result.value)
-        else setSearchError(result.error)
-      })
-    }, query ? 250 : 0)
-    return () => { active = false; clearTimeout(timer) }
-  }, [bridge, kind, version, query, supported, revisions.search])
-
-  async function more() {
-    const previous = page
-    if (!previous || previous.next == null || loadingMore) return
-    const offset = previous.next
-    const generation = searchGeneration.current
-    setLoadingMore(true)
-    setSearchError(undefined)
-    const result = await invoke(() => bridge.search({ kind, version, query, offset }))
-    if (generation !== searchGeneration.current) return
-    setLoadingMore(false)
-    if (result.ok) {
-      setPage((current) => current === previous ? {
-        items: [...previous.items, ...result.value.items.filter((item) => !previous.items.some(({ id }) => id === item.id))],
-        next: result.value.next,
-      } : current)
-    } else {
-      setSearchError(result.error)
-    }
-  }
+  const search = useCatalogSearch(bridge, kind, version, supported === true)
+  const { page } = search
 
   async function change(mod: CatalogMod, action: ModChange['action']) {
     setChanging(mod.id)
@@ -103,56 +52,24 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
 
   function switchKind(next: CatalogKind) {
     if (next === kind) return
-    searchGeneration.current++
+    search.reset()
     setKind(next)
     setExpanded(undefined)
-    setPage(undefined)
-    setSearchError(undefined)
     setChangeError(undefined)
-    setLoadingMore(false)
   }
 
   function retry() {
     if (listError) {
       setListError(undefined)
-      setRevisions((previous) => ({ ...previous, list: previous.list + 1 }))
-    } else if (page) {
-      void more()
-    } else {
-      setSearchError(undefined)
-      setRevisions((previous) => ({ ...previous, search: previous.search + 1 }))
-    }
+      setRevision((previous) => previous + 1)
+    } else search.retry()
   }
 
-  const error = listError ?? (view === 'browse' ? searchError : undefined)
+  const error = listError ?? (view === 'browse' ? search.error : undefined)
   const own = kind === 'mod' ? list?.items : kind === 'shader' ? list?.shaders : list?.resourcepacks
   const installed = new Map(own?.map((mod) => [mod.id, mod]))
   const items = view === 'installed' ? own : page?.items
-  useEffect(() => {
-    if (!items?.length) return
-    let active = true
-    const sources = items.filter(({ description }) => description.trim() && description.length <= 512)
-    async function translate() {
-      for (let offset = 0; active && offset < sources.length; offset += MOD_PAGE_SIZE) {
-        const batch = sources.slice(offset, offset + MOD_PAGE_SIZE)
-        const result = await invoke(() => bridge.translations({
-          field: 'summary', items: batch.map(({ id, description }) => ({ id, text: description })),
-        }))
-        if (!active || !result.ok || !result.value.length) continue
-        const originals = new Map(batch.map(({ id, description }) => [id, description]))
-        setTranslations((previous) => {
-          const next = new Map(previous)
-          for (const { id, text } of result.value) {
-            const original = originals.get(id)
-            if (original !== undefined) next.set(id, { original, text })
-          }
-          return next
-        })
-      }
-    }
-    void translate()
-    return () => { active = false }
-  }, [bridge, items])
+  const about = useTranslations(bridge, items)
   const unavailable = view === 'browse' && supported === false
   const busy = locked || Boolean(changing)
   return (
@@ -180,17 +97,7 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
         </div>
       </header>
       {view === 'browse' && supported && (
-        <label className="catalog-search">
-          <Search size={17} aria-hidden />
-          <input type="search" aria-label={t(SEARCH[kind])} placeholder={t(SEARCH[kind])} maxLength={120} value={query} onChange={(event) => {
-            searchGeneration.current++
-            setQuery(event.target.value)
-            setExpanded(undefined)
-            setPage(undefined)
-            setSearchError(undefined)
-            setLoadingMore(false)
-          }} />
-        </label>
+        <CatalogSearch label={t(SEARCH[kind])} value={search.query} onChange={(query) => { setExpanded(undefined); search.setQuery(query) }} />
       )}
       {changeError && <p className="catalog-error" role="alert">{errorCopy(changeError).title}</p>}
       {error && (
@@ -207,69 +114,47 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
         <ul className="workspace-panel catalog-list" aria-label={t(view === 'browse' ? 'catalog.browse' : 'catalog.installed')}>
           {items.map((mod) => {
             const local = installed.get(mod.id)
-            const translation = translations.get(mod.id)
-            const open = expanded === mod.id
-            const detailsId = `catalog-project-${mod.id}`
             return (
-              <li key={mod.id} className="catalog-row" data-disabled={local && !local.enabled ? true : undefined}>
-                <ModIcon mod={mod} />
-                <div className="catalog-details">
-                  <strong>{mod.title}</strong>
-                  {view === 'installed' && local && <small className="catalog-version">{local.version}</small>}
-                  <p>{translation?.original === mod.description ? translation.text : mod.description}</p>
-                </div>
-                {!open && <span className="catalog-downloads" title={t('catalog.downloads', { count: whole.format(mod.downloads) })}>
-                  <Download size={13} aria-hidden />
-                  <span aria-hidden>{downloads.format(mod.downloads)}</span>
-                  <span className="sr-only">{t('catalog.downloads', { count: whole.format(mod.downloads) })}</span>
-                </span>}
-                <div className="catalog-actions" aria-live="polite">
-                  <IconButton
-                    label={t(open ? 'catalog.collapse' : 'catalog.expand', { name: mod.title })}
-                    aria-expanded={open}
-                    aria-controls={detailsId}
-                    onClick={() => setExpanded(open ? undefined : mod.id)}
-                  ><ChevronDown size={17} aria-hidden /></IconButton>
-                  {changing === mod.id ? (
-                    <StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.working', { name: mod.title })} />
-                  ) : view === 'installed' && local ? (
-                    <>
-                      {kind === 'mod' && (
-                        <IconButton label={t(local.enabled ? 'catalog.disable' : 'catalog.enable', { name: mod.title })} disabled={busy} onClick={() => void change(mod, local.enabled ? 'disable' : 'enable')}>
-                          <Power size={17} aria-hidden data-enabled={local.enabled} />
-                        </IconButton>
-                      )}
-                      <IconButton label={t('catalog.remove', { name: mod.title })} disabled={busy} onClick={() => void change(mod, 'remove')}>
-                        <Trash2 size={17} aria-hidden />
+              <CatalogRow
+                key={mod.id}
+                bridge={bridge}
+                mod={mod}
+                kind={kind}
+                version={version}
+                installedVersion={view === 'installed' ? local?.version : undefined}
+                about={about(mod)}
+                disabled={local?.enabled === false}
+                open={expanded === mod.id}
+                onToggle={() => setExpanded(expanded === mod.id ? undefined : mod.id)}
+              >
+                {changing === mod.id ? (
+                  <StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.working', { name: mod.title })} />
+                ) : view === 'installed' && local ? (
+                  <>
+                    {kind === 'mod' && (
+                      <IconButton label={t(local.enabled ? 'catalog.disable' : 'catalog.enable', { name: mod.title })} disabled={busy} onClick={() => void change(mod, local.enabled ? 'disable' : 'enable')}>
+                        <Power size={17} aria-hidden data-enabled={local.enabled} />
                       </IconButton>
-                    </>
-                  ) : local?.enabled ? (
-                    <StatusIcon icon={Check} tone="ok" label={t('catalog.installedMod', { name: mod.title })} />
-                  ) : (
-                    <IconButton
-                      label={t(local ? 'catalog.enable' : 'catalog.install', { name: mod.title })}
-                      disabled={busy || !list}
-                      onClick={() => void change(mod, local ? 'enable' : 'install')}
-                    >{local ? <Power size={17} aria-hidden /> : <Plus size={17} aria-hidden />}</IconButton>
-                  )}
-                </div>
-                <div id={detailsId} className="catalog-project" hidden={!open}>
-                  {open && <Suspense fallback={<StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.loadingDetails')} />}>
-                    <CatalogProjectDetails key={`${version}:${kind}:${mod.id}`} bridge={bridge} id={mod.id} kind={kind} version={version} />
-                  </Suspense>}
-                </div>
-              </li>
+                    )}
+                    <IconButton label={t('catalog.remove', { name: mod.title })} disabled={busy} onClick={() => void change(mod, 'remove')}>
+                      <Trash2 size={17} aria-hidden />
+                    </IconButton>
+                  </>
+                ) : local?.enabled ? (
+                  <StatusIcon icon={Check} tone="ok" label={t('catalog.installedMod', { name: mod.title })} />
+                ) : (
+                  <IconButton
+                    label={t(local ? 'catalog.enable' : 'catalog.install', { name: mod.title })}
+                    disabled={busy || !list}
+                    onClick={() => void change(mod, local ? 'enable' : 'install')}
+                  >{local ? <Power size={17} aria-hidden /> : <Plus size={17} aria-hidden />}</IconButton>
+                )}
+              </CatalogRow>
             )
           })}
         </ul>
       )}
-      {view === 'browse' && page?.next != null && !error && (
-        <div className="catalog-more">
-          <IconButton label={t('catalog.more')} disabled={loadingMore} onClick={() => void more()}>
-            {loadingMore ? <LoaderCircle size={17} className="animate-spin" aria-hidden /> : <ChevronDown size={17} aria-hidden />}
-          </IconButton>
-        </div>
-      )}
+      {view === 'browse' && page?.next != null && !error && <CatalogMore busy={search.loadingMore} onClick={() => void search.more()} />}
     </section>
   )
 }

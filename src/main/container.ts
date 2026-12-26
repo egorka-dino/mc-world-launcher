@@ -53,6 +53,7 @@ import { LauncherLink } from '@core/services/LauncherLink'
 import type { LinkSocketLike, LinkTicket } from '@core/services/LauncherLink'
 import { OwnServerActions } from '@core/services/OwnServerActions'
 import { ownServerFiles } from '@adapters/hosting/ownServerFiles'
+import { ServerAddons } from '@adapters/hosting/serverAddons'
 import { serverCopy } from '@adapters/hosting/serverCopy'
 import { MC_WORLD_ORIGIN } from '@adapters/accounts/mcWorld'
 import { COORDINATOR_URL } from '@shared/friends'
@@ -296,7 +297,7 @@ export function createContainer(input: ContainerInput): Container {
   })
   const hostedServer = new HostedServerController({
     ensureJava: (versionId, signal) => java.ensure(versionId, () => undefined, signal),
-    ensureJar: (dir, config, features, onProgress, signal) => ensureServerJar({ getMeta: (id) => versions.getMeta(id) }, dir, config.version, config.type, features, onProgress, signal),
+    ensureJar: (dir, config, features, onProgress, signal, running) => ensureServerJar({ getMeta: (id) => versions.getMeta(id) }, dir, config.version, config.type, features, onProgress, signal, running),
     spawn: spawnServer,
     freePort,
     // A small server for a few friends: a quarter of the game's memory budget is plenty, within 1-3 GB.
@@ -318,6 +319,7 @@ export function createContainer(input: ContainerInput): Container {
     onlyCandidates: input.onlyCandidates,
     serversDir: join(paths.userData, 'servers'),
     copy: serverCopy,
+    addons: new ServerAddons(modrinth),
     nickname: () => session.get().nickname,
     account: () => accounts?.signedIn?.key ?? null,
     withAccountToken: (use) => {

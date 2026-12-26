@@ -3,6 +3,9 @@ import type { FriendServer, FriendsState, HostedServerState } from '@shared/frie
 import { ipcPayloadSchemas } from '@shared/ipc'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import { normalizeInviteCode } from '@shared/p2pProtocol'
+import { addonKind } from '@shared/addons'
+import type { ServerAddon } from '@shared/addons'
+import type { AddonKind, CatalogMod } from '@shared/mods'
 
 const ok = <T>(value: T): IpcResult<T> => ({ ok: true, value })
 const fail = (code: Parameters<typeof publicError>[0]) => ({ ok: false as const, error: publicError(code) })
@@ -13,8 +16,26 @@ const sampleFriends: FriendServer[] = [
   { code: 'H4ZT8WQP', name: 'Сервер Alex_99', version: '1.21.1', type: 'vanilla', hostNickname: 'Alex_99', online: false, connection: { state: 'idle' } },
 ]
 
+export const sampleAddons: Record<AddonKind, CatalogMod[]> = {
+  plugin: [
+    { id: 'fALzjamp', title: 'Chunky', description: 'Заранее создаёт мир, чтобы он не тормозил', icon: null, downloads: 12_400_000 },
+    { id: 'OhduvhIc', title: 'VeinMiner', description: 'Добывает всю жилу руды сразу', icon: null, downloads: 9_100_000 },
+    { id: 'vE2FN5qn', title: 'Let Me Despawn', description: 'Меньше лишних мобов, сервер работает быстрее', icon: null, downloads: 6_300_000 },
+  ],
+  'server-mod': [
+    { id: 'P7dR8mSH', title: 'Fabric API', description: 'Нужен большинству модов', icon: null, downloads: 190_000_000 },
+    { id: 'gvQqBUqZ', title: 'Lithium', description: 'Ускоряет сервер', icon: null, downloads: 81_000_000 },
+    { id: 'uXXizFIs', title: 'FerriteCore', description: 'Меньше расход памяти', icon: null, downloads: 95_000_000 },
+    { id: 'lhGA9TYQ', title: 'Architectury API', description: 'Нужен модам с новыми блоками', icon: null, downloads: 77_000_000, friends: true },
+  ],
+}
+const addon = (mod: CatalogMod, patch: Partial<ServerAddon> = {}): ServerAddon => ({
+  file: `${mod.title}.jar`, id: mod.id, title: mod.title, description: mod.description, icon: null, version: '1.4.2', enabled: true, source: 'modrinth', friends: mod.friends === true, missing: [], ...patch,
+})
+const fromLauncher = (title: string, version: string): ServerAddon => ({ file: `${title}.jar`, id: null, title, description: '', icon: null, version, enabled: true, source: 'launcher', friends: false, missing: [] })
+
 /**
- * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed` picks a start state;
+ * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed|crashed` picks a start state;
  * buttons then walk through the real sequence (create → prepare → start → friends connect).
  */
 export function createFakeFriends(scenario: string | null): { friends: LauncherBridge['friends']; subscribe: LauncherBridge['on']['friendsState'] } {
@@ -22,11 +43,11 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
   let state: FriendsState = { servers: [], friends: scenario === 'empty' ? [] : sampleFriends, link: 'on', nickname: 'Steve' }
   const hosted = (patch: Partial<HostedServerState>): HostedServerState => ({
     id: crypto.randomUUID(), name: 'Сервер Steve', config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 }, features: [],
-    status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], players: [], operators: [], site: true, ...patch,
+    addons: { count: 0, restart: false, busy: false }, status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], players: [], operators: [], site: true, ...patch,
   })
   const mobs = hosted({ name: 'Мобы и друзья', features: ['mobs'], config: { version: '26.3', type: 'paper', gameMode: 'creative', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'W3KD8NQZ', site: false })
-  const old = hosted({ name: 'Старый мир', config: { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'T6BN4HXA' })
-  if (scenario === 'host') state = { ...state, servers: [hosted({}), mobs, old] }
+  const old = hosted({ name: 'Старый мир', config: { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'T6BN4HXA', addons: null })
+  if (scenario === 'host' || scenario === 'crashed') state = { ...state, servers: [hosted({}), mobs, old] }
   if (scenario === 'running' || scenario === 'failed') {
     state = {
       ...state,
@@ -45,6 +66,31 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
         ? state.friends.map((f, i) => (i === 0 ? { ...f, connection: { state: 'failed' as const, error: publicError('P2P_FAILED'), reason: 'both sides are behind NAT' } } : f))
         : state.friends,
     }
+  }
+  const addons = new Map<string, ServerAddon[]>()
+  for (const { id, config, features, name } of state.servers) {
+    const [first, second] = sampleAddons['server-mod']
+    addons.set(id, features.includes('mobs')
+      ? [fromLauncher('BetterModel', '3.7.0'), fromLauncher('BetterMob', '1.3.0'), fromLauncher('MCW Mob Pack', '0.8.0'), addon(sampleAddons.plugin[0]!), addon(sampleAddons.plugin[2]!, { file: 'mine.jar', id: null, title: 'Мой плагин', description: 'Лежит в папке сервера', source: 'own', enabled: false })]
+      : config.type === 'fabric' && name === 'Сервер Steve' ? [addon(first!), addon(second!), addon(sampleAddons['server-mod'][3]!)] : [])
+  }
+  const counted = (s: HostedServerState): HostedServerState => (s.addons ? { ...s, addons: { ...s.addons, count: addons.get(s.id)?.length ?? 0 } } : s)
+  state = { ...state, servers: state.servers.map(counted) }
+  if (scenario === 'crashed') {
+    const [fabric, paper] = state.servers
+    state.servers[0] = { ...fabric!, status: 'error', error: publicError('ADDON_FAILED', { name: 'Lithium' }), addons: { ...fabric!.addons!, culprit: { file: 'Lithium.jar', title: 'Lithium' } } }
+    state.servers[1] = { ...paper!, status: 'error', error: publicError('SERVER_FAILED') }
+  }
+  const change = async (id: string, edit: (list: ServerAddon[], kind: AddonKind) => ServerAddon[] | Parameters<typeof publicError>[0]): Promise<IpcResult<ServerAddon[]>> => {
+    const server = state.servers.find((s) => s.id === id), kind = server && addonKind(server)
+    if (!server?.addons || !kind) return fail('INVALID_INPUT')
+    setHosted(id, { addons: { ...server.addons, busy: true } })
+    await wait(300)
+    const next = edit(addons.get(id) ?? [], kind)
+    if (typeof next !== 'string') addons.set(id, next)
+    const running = state.servers.find((s) => s.id === id)?.status === 'running', failed = typeof next === 'string'
+    setHosted(id, { addons: { count: addons.get(id)!.length, restart: server.addons.restart || (running && !failed), busy: false }, ...(server.status === 'error' && !failed ? { status: 'stopped', error: undefined } : {}) })
+    return typeof next === 'string' ? fail(next) : ok(next)
   }
   const set = (next: FriendsState): IpcResult<FriendsState> => {
     state = next
@@ -91,6 +137,19 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
       const others = state.servers.find((s) => s.id === id)?.operators.filter((name) => name !== nickname) ?? []
       return setHosted(id, { operators: on ? [...others, nickname] : others })
     },
+    restart: async (id) => {
+      const server = state.servers.find((s) => s.id === id)
+      await friends.stop(id)
+      if (server?.addons) setHosted(id, { addons: { ...server.addons, restart: false } })
+      return friends.start(id)
+    },
+    addons: async (id) => ok(addons.get(id) ?? []),
+    addonChange: (id, request) => change(id, (list, kind) => {
+      if (request.action === 'install') return [...list, addon(sampleAddons[kind].find((mod) => mod.id === request.project)!)]
+      if (request.action === 'remove') return list.filter((a) => a.file !== request.file)
+      return list.map((a) => (a.file === request.file ? { ...a, enabled: request.action === 'enable', file: request.action === 'enable' ? a.file.replace('.disabled', '') : `${a.file}.disabled` } : a))
+    }),
+    addonFile: (id) => change(id, () => 'ADDON_INVALID'),
     playOwn: async () => ok(undefined),
     serverLog: async () => ok(['[Server thread/INFO]: Starting minecraft server version 26.3', '[Server thread/INFO]: Preparing level "world"', '[Server thread/INFO]: Done (3.412s)! For help, type "help"']),
     openServerDir: async () => ok(undefined),
