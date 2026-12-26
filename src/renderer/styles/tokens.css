@@ -1301,3 +1301,66 @@ button.workspace-option:hover:enabled {
   align-items: center;
   vertical-align: -2px;
 }
+
+/* Actions in "My servers" on the Friends screen. */
+.ui-button.hosted-action {
+  background: var(--color-panel-2);
+  border: 0;
+}
+.ui-button.hosted-action:hover:enabled,
+.ui-button.hosted-action[aria-expanded='true'] {
+  background: var(--color-panel-3);
+}
+.ui-button.hosted-action[aria-pressed='true'] {
+  background: var(--color-selected);
+}
+.ui-button.hosted-addons {
+  color: var(--color-text);
+}
+.ui-button.hosted-addons-unavailable svg {
+  opacity: 0.4;
+}
+.hosted-addon-count {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 15px;
+  padding: 1px 3px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--color-accent-2) 36%, #482300);
+  color: var(--color-text);
+  font: 700 10px/13px var(--font-mono);
+}
+.hosted-addon-count-installed {
+  background: var(--color-accent-shadow);
+}
+.anchored-menu {
+  width: min(250px, calc(100vw - 16px));
+  padding: 4px;
+}
+.hosted-menu-item {
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  text-align: left;
+}
+.hosted-menu-item:hover,
+.hosted-menu-item:focus {
+  background: var(--color-panel-3);
+}
+.hosted-menu-item[aria-disabled='true'] {
+  color: var(--color-muted);
+  cursor: not-allowed;
+}
+
+@media (max-width: 800px) {
+  .ui-button.hosted-action {
+    width: 36px;
+    flex-basis: 36px;
+  }
+}

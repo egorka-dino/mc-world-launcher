@@ -35,7 +35,7 @@ const addon = (mod: CatalogMod, patch: Partial<ServerAddon> = {}): ServerAddon =
 const fromLauncher = (title: string, version: string): ServerAddon => ({ file: `${title}.jar`, id: null, title, description: '', icon: null, version, enabled: true, source: 'launcher', friends: false, missing: [] })
 
 /**
- * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed|crashed` picks a start state;
+ * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed|crashed|rows` picks a start state;
  * buttons then walk through the real sequence (create → prepare → start → friends connect).
  */
 export function createFakeFriends(scenario: string | null): { friends: LauncherBridge['friends']; subscribe: LauncherBridge['on']['friendsState'] } {
@@ -47,6 +47,18 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
   })
   const mobs = hosted({ name: 'Мобы и друзья', features: ['mobs'], config: { version: '26.3', type: 'paper', gameMode: 'creative', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'W3KD8NQZ', site: false })
   const old = hosted({ name: 'Старый мир', config: { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'T6BN4HXA', addons: null })
+  const paper = { ...mobs, name: 'Бумажный сервер', features: [] }
+  if (scenario === 'rows') {
+    state = {
+      ...state,
+      servers: [
+        { ...old, name: 'Обычный сервер', config: { ...old.config, version: '26.4' } },
+        hosted({ name: 'Модный сервер' }),
+        paper,
+      ],
+      friends: [],
+    }
+  }
   if (scenario === 'host' || scenario === 'crashed') state = { ...state, servers: [hosted({}), mobs, old] }
   if (scenario === 'running' || scenario === 'failed') {
     state = {
@@ -70,7 +82,8 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
   const addons = new Map<string, ServerAddon[]>()
   for (const { id, config, features, name } of state.servers) {
     const [first, second] = sampleAddons['server-mod']
-    addons.set(id, features.includes('mobs')
+    addons.set(id, scenario === 'rows' && id === paper.id ? sampleAddons.plugin.map((mod) => addon(mod))
+      : features.includes('mobs')
       ? [fromLauncher('BetterModel', '3.7.0'), fromLauncher('BetterMob', '1.3.0'), fromLauncher('MCW Mob Pack', '0.8.0'), addon(sampleAddons.plugin[0]!), addon(sampleAddons.plugin[2]!, { file: 'mine.jar', id: null, title: 'Мой плагин', description: 'Лежит в папке сервера', source: 'own', enabled: false })]
       : config.type === 'fabric' && name === 'Сервер Steve' ? [addon(first!), addon(second!), addon(sampleAddons['server-mod'][3]!)] : [])
   }
