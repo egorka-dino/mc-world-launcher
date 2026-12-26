@@ -4,7 +4,9 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { serverCopy } from '../../src/adapters/hosting/serverCopy'
+import { COPY, serverCopy } from '../../src/adapters/hosting/serverCopy'
+import { MCW_MOB_PACK } from '../../src/adapters/hosting/mcwMobPack'
+import { ensurePaperServer } from '../../src/adapters/hosting/paperServer'
 import { ownServerFiles } from '../../src/adapters/hosting/ownServerFiles'
 import { freePort, spawnServer } from '../../src/adapters/hosting/serverProcess'
 import { FriendsService } from '../../src/core/services/FriendsService'
@@ -56,7 +58,7 @@ async function setup(o: { config?: Partial<HostedConfig>; copy?: Partial<ServerC
     })
     const friends = new FriendsService({
       store: { get: (k: string) => structuredClone(data.get(k)), set: (k: string, v: unknown) => void data.set(k, structuredClone(v)) }, server, serversDir: root, logger,
-      copy: { ...serverCopy, make: async (...a: [string, string]) => { copies++; return serverCopy.make(...a) }, ...copy },
+      copy: { ...serverCopy, make: async (...a: Parameters<ServerCopy['make']>) => { copies++; return serverCopy.make(...a) }, ...copy },
       net: { send: async (m: { t: string }) => void sent.push(m), onEvent: () => () => undefined }, coordinator: { info: async () => ({}), remove: async () => undefined },
       nickname: () => 'Steve', account: () => 'steve', withAccountToken: () => null, onGameStopped: () => () => undefined, record: () => undefined,
     } as unknown as FriendsDeps)
@@ -79,7 +81,6 @@ const ENABLE = { kind: 'mobs.enable', then: 'running' }
 async function asBefore(m: Awaited<ReturnType<typeof setup>>, by: Pick<Awaited<ReturnType<typeof setup>>, 'friends' | 'server'> = m) {
   expect(await m.world()).toEqual(WORLD)
   expect(await readFile(join(m.dir, 'server.properties'), 'utf8')).toMatch(/resource-pack=https\\:\/\/site\.test\/a\.zip/)
-  for (const name of ['paper.jar', 'plugins', 'bukkit.yml', 'backup.part']) expect(existsSync(join(m.dir, name)), name).toBe(false)
   expect(m.saved()).toMatchObject(SAVED)
   expect(m.saved()['features'] ?? []).toEqual([])
   expect(m.saved()['change']).toBeUndefined()
@@ -105,8 +106,8 @@ describe('support of mobs on an ordinary server', () => {
     expect(m.starts).toEqual(['vanilla', 'paper'])
     expect(m.sent.filter((s) => s.t === 'host-start').map((s) => s.mobPack)).toEqual([false, true])
     // The copy is the world of before.
-    expect(await m.world('backup/world')).toEqual(WORLD)
-    expect(await readFile(join(m.dir, 'backup', 'server.properties'), 'utf8')).toMatch(/motd=Мир/)
+    expect(await m.world(`${COPY}/world`)).toEqual(WORLD)
+    expect(await readFile(join(m.dir, COPY, 'server.properties'), 'utf8')).toMatch(/motd=Мир/)
     // Once more: nothing happens.
     expect(await m.act({ ...ENABLE, evenWithPlayers: true })).toEqual({ ok: true, value: { state: 'on' } })
     expect(m.copies()).toBe(1)
@@ -170,7 +171,7 @@ describe('a change that fails', () => {
     await m.until(() => m.server.state().status === 'running')
     if (untouched) expect(m.server.state().port).toBe(before)
     await asBefore(m)
-    if (options.paper) expect(await m.world('backup/world')).toEqual(WORLD)
+    if (options.paper) expect(await m.world(`${COPY}/world`)).toEqual(WORLD)
     // The owner may try again.
     await rm(join(m.dir, 'fake-paper'), { force: true })
     if (options.paper) {
@@ -233,11 +234,11 @@ describe('the launcher ends in the middle', () => {
 
   it('killed while Paper was working: its process is ended before the world is touched', async () => {
     const m = await setup()
-    await serverCopy.make(m.dir, 'world')
+    const copy = await copyNow(m.dir)
     await writeFile(join(m.dir, 'world', 'level.dat'), 'paper:half')
     // `node … -jar paper.jar nogui` is what the process list shows for Paper.
     const stray = spawn(process.execPath, ['-e', 'setInterval(() => 0, 1000)', '--', '-jar', 'paper.jar', 'nogui'], { stdio: 'ignore' }), gone = new Promise((r) => stray.on('exit', r))
-    m.data.set('friends.servers', [{ ...m.saved(), change: { step: 'apply', before: ['server.properties', 'world'], level: 'world', pid: stray.pid } }])
+    m.data.set('friends.servers', [{ ...m.saved(), change: { step: 'apply', before: ['server.properties', 'world'], level: 'world', copy, pid: stray.pid } }])
     // Even without `recover`: a start puts the world back first.
     await m.friends.startServer(SAVED.id)
     await gone
@@ -260,20 +261,153 @@ describe('the launcher ends in the middle', () => {
 
   it('without a complete copy nothing is removed', async () => {
     const m = await setup()
-    await expect(serverCopy.restore(m.dir, 'world')).rejects.toThrow()
-    await serverCopy.make(m.dir, 'world')
-    await rm(join(m.dir, 'backup', 'world'), { recursive: true })
-    await expect(serverCopy.restore(m.dir, 'world')).rejects.toMatchObject({ code: 'UNKNOWN' })
+    await expect(serverCopy.restore(m.dir, 'world', { name: COPY, id: 'none' })).rejects.toThrow()
+    const copy = await copyNow(m.dir)
+    await expect(serverCopy.restore(m.dir, 'world', { ...copy, id: 'another' })).rejects.toMatchObject({ code: 'UNKNOWN' })
+    await rm(join(m.dir, COPY, 'world', 'level.dat'))
+    await expect(serverCopy.restore(m.dir, 'world', copy)).rejects.toMatchObject({ code: 'UNKNOWN' })
     expect(await m.world()).toEqual(WORLD)
   })
 
   it('keeps one copy, the latest', async () => {
     const m = await setup()
-    await serverCopy.make(m.dir, 'world')
+    await copyNow(m.dir)
     await writeFile(join(m.dir, 'world', 'level.dat'), 'later')
-    await serverCopy.make(m.dir, 'world')
-    expect(await readFile(join(m.dir, 'backup', 'world', 'level.dat'), 'utf8')).toBe('later')
-    expect((await readdir(m.dir)).filter((n) => n.startsWith('backup'))).toEqual(['backup'])
-    expect((await stat(join(m.dir, 'backup', 'КАК ВЕРНУТЬ.txt'))).isFile()).toBe(true)
+    const { name } = await copyNow(m.dir)
+    expect((await readdir(m.dir)).filter((n) => n.startsWith('backup'))).toEqual([name])
+    expect(await readFile(join(m.dir, name, 'world', 'level.dat'), 'utf8')).toBe('later')
+    expect((await stat(join(m.dir, name, 'КАК ВЕРНУТЬ.txt'))).isFile()).toBe(true)
+  })
+})
+
+async function copyNow(dir: string, level = 'world') {
+  const place = await serverCopy.place(dir, level)
+  await serverCopy.make(dir, level, place)
+  return place
+}
+/** Every file of a folder with its text. */
+async function all(root: string, at = ''): Promise<Record<string, string>> {
+  const found: Record<string, string> = {}
+  for (const e of await readdir(join(root, at), { withFileTypes: true })) Object.assign(found, e.isDirectory() ? { [`${at}${e.name}/`]: '', ...(await all(root, `${at}${e.name}/`)) } : { [at + e.name]: await readFile(join(root, at, e.name), 'utf8') })
+  return found
+}
+const put = async (dir: string, files: Record<string, string>) => { for (const [path, text] of Object.entries(files)) { await mkdir(join(dir, path, '..'), { recursive: true }); await writeFile(join(dir, path), text) } }
+
+describe('what the player keeps in the folder of the server', () => {
+  const MINE = {
+    'backup/world/level.dat': 'an old world', 'backup/note.txt': 'mine', 'backup.old/a.txt': 'old', 'backup.part/b.txt': 'part',
+    'backup (MC World)/my.txt': 'the same name', 'Backup (mc world) 2/my.txt': 'other letters',
+    'Plugins/my.jar': 'plugin', 'cache/c.txt': 'c', 'config/d.txt': 'd', 'libraries/e.txt': 'e', 'versions/f.txt': 'f', 'bukkit.yml': 'g', 'paper.jar.part': 'h',
+  }
+  const mine = async (dir: string) => { const now = await all(dir); return Object.fromEntries(Object.keys(MINE).map((k) => [k, now[k]])) }
+
+  it.each(['good', 'half', 'mute'])('stays as it was, whatever the end is: %s', async (paper) => {
+    const m = await setup(paper === 'good' ? {} : { paper })
+    await put(m.dir, MINE)
+    await m.act({ kind: 'mobs.enable', then: 'stopped' })
+    await m.ended()
+    expect(m.friends.mobSupport(SAVED.id).state).toBe(paper === 'good' ? 'on' : 'off')
+    // Paper of the test writes bukkit.yml by itself, as the real one does.
+    expect(await mine(m.dir)).toEqual({ ...MINE, 'bukkit.yml': 'made: by paper' })
+    expect(await m.world(`${COPY} 3/world`)).toEqual(WORLD)
+    if (paper !== 'good') await asBefore(m)
+  })
+
+  it('a new copy does not take away an earlier one with something of the player inside', async () => {
+    const m = await setup()
+    const first = await copyNow(m.dir)
+    await writeFile(join(m.dir, first.name, 'photo.png'), 'mine')
+    const second = await copyNow(m.dir)
+    await writeFile(join(m.dir, second.name, 'world', 'house.schem'), 'mine')
+    const third = await copyNow(m.dir)
+    expect((await readdir(m.dir)).filter((n) => n.startsWith('backup')).sort()).toEqual([first.name, second.name, third.name].sort())
+    // A copy of another server, put here by hand, is not ours to remove either.
+    await writeFile(join(m.dir, third.name, 'copy.json'), JSON.stringify({ madeBy: 'mc-world-launcher', server: 'another', id: 'x', complete: true, entries: [] }))
+    await copyNow(m.dir)
+    expect(existsSync(join(m.dir, third.name))).toBe(true)
+  })
+
+  it('an unfinished copy goes away, a complete one and a folder of the player do not', async () => {
+    const m = await setup(), place = await serverCopy.place(m.dir, 'world')
+    await put(m.dir, { [`${place.name}/mine.txt`]: 'mine' })
+    await expect(serverCopy.make(m.dir, 'world', place)).rejects.toMatchObject({ code: 'EEXIST' })
+    await serverCopy.discard(m.dir, place)
+    expect(await readFile(join(m.dir, place.name, 'mine.txt'), 'utf8')).toBe('mine')
+    const done = await copyNow(m.dir)
+    await serverCopy.discard(m.dir, done)
+    expect(existsSync(join(m.dir, done.name))).toBe(true)
+    const note = JSON.parse(await readFile(join(m.dir, done.name, 'copy.json'), 'utf8')) as object
+    await writeFile(join(m.dir, done.name, 'copy.json'), JSON.stringify({ ...note, complete: false }))
+    await serverCopy.discard(m.dir, done)
+    expect(existsSync(join(m.dir, done.name))).toBe(false)
+  })
+})
+
+describe('the name of the world', () => {
+  const LEVELS = ['backup', 'Backup', 'BACKUP', 'backup.old', 'backup.part', 'plugins', 'Cache', 'copy.json', 'Мой мир']
+  it.each(LEVELS.flatMap((level) => [[level, 'good'], [level, 'half']]))('«%s» is not mixed up with the copy (%s)', async (level, paper) => {
+    const m = await setup({ world: false, ...(paper === 'half' ? { paper } : {}) })
+    await writeFile(join(m.dir, 'server.properties'), `level-name=${level}\n`)
+    await put(join(m.dir, level), WORLD)
+    // The server of the test changes only `world`: what a real Paper would do with this one happens here.
+    if (paper === 'half') {
+      const place = await copyNow(m.dir, level)
+      await rm(join(m.dir, level, 'region'), { recursive: true })
+      await writeFile(join(m.dir, level, 'level.dat'), 'paper:half')
+      m.data.set('friends.servers', [{ ...m.data.get('friends.hosted') as object, ...SAVED, config: DEFAULT_HOSTED_CONFIG, change: { step: 'apply', before: await readdir(m.dir), level, copy: place } }])
+      m.friends.recover()
+    } else await m.act({ kind: 'mobs.enable', then: 'stopped' })
+    await m.ended()
+    expect(await m.world(level)).toEqual(WORLD)
+    expect(await m.world(`${COPY}/world`)).toEqual(WORLD)
+  })
+
+  it.each(['..', '.', '', '../other', 'backup (MC World)', 'BACKUP (mc world)', 'backup (MC World)/world', 'backup (MC World) 7', '../../etc'])('«%s» is refused before anything is touched', async (level) => {
+    const m = await setup(), was = await all(m.dir), place = { name: COPY, id: 'x' }
+    await expect(serverCopy.place(m.dir, level)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    await expect(serverCopy.make(m.dir, level, place)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    await expect(serverCopy.restore(m.dir, level, place)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    expect(await all(m.dir)).toEqual(was)
+    if (!level) return
+    await writeFile(join(m.dir, 'server.properties'), `level-name=${level}\n`)
+    await m.act({ kind: 'mobs.enable', then: 'stopped' })
+    await m.ended()
+    expect(m.friends.mobSupport(SAVED.id).state).toBe('off')
+    expect(await all(m.dir)).toEqual({ ...was, 'server.properties': `level-name=${level}\n` })
+  })
+
+  it('a world in a folder of a folder is copied and put back', async () => {
+    const m = await setup({ world: false }), level = 'worlds/backup'
+    await put(join(m.dir, level), WORLD)
+    const place = await copyNow(m.dir, level)
+    await writeFile(join(m.dir, level, 'level.dat'), 'changed')
+    await serverCopy.restore(m.dir, level, place)
+    expect(await m.world(level)).toEqual(WORLD)
+  })
+})
+
+describe('the files of Paper', () => {
+  const none = (async () => { throw new Error('no internet in tests') }) as unknown as typeof fetch
+  const pack = `mcw-mob-pack-${MCW_MOB_PACK.version}.jar`
+
+  it('takes back only its own files and leaves everything else in the same folders', async () => {
+    const m = await setup()
+    await put(m.dir, { 'paper.jar': 'Paper of the player', 'plugins/mine.jar': 'mine', 'plugins/bettermodel-3.7.0-paper.jar': 'not the pinned one', 'plugins/bStats/config.yml': 'enabled: true' })
+    const was = await all(m.dir)
+    await writeFile(join(m.dir, 'plugins', pack), Buffer.from(MCW_MOB_PACK.base64, 'base64'))
+    await serverCopy.clean(m.dir, ['world', 'server.properties'])
+    expect(await all(m.dir)).toEqual(was)
+    // The same folder was there before, in other letters: nothing in it is touched.
+    await writeFile(join(m.dir, 'plugins', pack), Buffer.from(MCW_MOB_PACK.base64, 'base64'))
+    await serverCopy.clean(m.dir, ['Plugins'])
+    expect(existsSync(join(m.dir, 'plugins', pack))).toBe(true)
+  })
+
+  it('a Paper of the player is moved aside, not written over', async () => {
+    const m = await setup()
+    await put(m.dir, { 'paper.jar': 'mine', 'paper.jar.disabled': 'an earlier one' })
+    await expect(ensurePaperServer(m.dir, '26.3', () => undefined, new AbortController().signal, none)).rejects.toMatchObject({ code: 'NETWORK_OFFLINE' })
+    expect(await readFile(join(m.dir, 'paper.jar.2.disabled'), 'utf8')).toBe('mine')
+    expect(await readFile(join(m.dir, 'paper.jar.disabled'), 'utf8')).toBe('an earlier one')
   })
 })

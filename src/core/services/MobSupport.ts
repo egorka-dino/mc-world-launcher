@@ -5,17 +5,24 @@ import type { LinkError } from '@shared/linkProtocol'
 import type { Logger } from '../ports'
 import type { HostedServerController } from './HostedServer'
 
-/** The copy of a world and its settings beside it (`backup` in the folder of the server), and the way back from it. */
+/** One copy: the name of its folder in the folder of the server, and the id written inside it. */
+export interface CopyPlace { name: string; id: string }
+
+/** The copy of a world and its settings beside it, and the way back from it. Nothing that the launcher has not made is removed or written over. */
 export interface ServerCopy {
   /** What lies in the folder of the server now, by name. */
   names(dir: string): Promise<string[]>
   /** Bytes that the copy and the new files take, and bytes that are free. */
   space(dir: string, level: string): Promise<{ need: number; free: number }>
+  /** A name nobody has, which cannot be the world. */
+  place(dir: string, level: string): Promise<CopyPlace>
   /** One complete copy; the previous one goes away only when the new one is ready. */
-  make(dir: string, level: string): Promise<void>
+  make(dir: string, level: string, place: CopyPlace): Promise<void>
+  /** Takes away a copy that was not finished; a complete one stays. */
+  discard(dir: string, place: CopyPlace): Promise<void>
   /** Puts the copied world and settings in place of the changed ones and keeps the copy. May be repeated after a failure. */
-  restore(dir: string, level: string): Promise<void>
-  /** Takes away what Paper has added since `before`. */
+  restore(dir: string, level: string, place: CopyPlace): Promise<void>
+  /** Takes away the files the launcher has put since `before`. */
   clean(dir: string, before: string[]): Promise<void>
   /** Ends the server that outlived a launcher which was killed. */
   endStray(pid: number): Promise<void>
@@ -27,6 +34,8 @@ export interface ServerChange {
   step: 'prepare' | 'apply'
   before: string[]
   level: string
+  /** Where the copy is, or was going to be. */
+  copy: CopyPlace
   pid?: number
 }
 export interface ChangingServer { config: HostedConfig; features?: HostedFeature[]; change?: ServerChange | undefined; changeFailed?: LinkError | undefined }
@@ -150,8 +159,8 @@ export class MobSupport {
     let stopped = false
     try {
       await this.whole(id)
-      const level = await host.level(id), before = await copy.names(dir)
-      host.patch(id, { change: { step: 'prepare', before, level }, changeFailed: undefined })
+      const level = await host.level(id), before = await copy.names(dir), place = await copy.place(dir, level)
+      host.patch(id, { change: { step: 'prepare', before, level, copy: place }, changeFailed: undefined })
       const { need, free } = await copy.space(dir, level)
       if (free < need) throw new LauncherError('DISK_FULL', { details: `the copy of the world needs ${need} bytes, ${free} are free` })
       go()
@@ -169,9 +178,9 @@ export class MobSupport {
       }
       this.step(job, 'copy')
       go()
-      await copy.make(dir, level)
+      await copy.make(dir, level, place)
       go()
-      const change: ServerChange = { step: 'apply', before, level }
+      const change: ServerChange = { step: 'apply', before, level, copy: place }
       host.patch(id, { change })
       this.step(job, 'launch')
       const port = await host.begin(id, next, (pid) => host.patch(id, { change: { ...change, pid } }))
@@ -205,7 +214,8 @@ export class MobSupport {
     const { host, copy } = this.d, { change } = host.saved(id), dir = host.dir(id)
     try {
       if (stray && change?.pid !== undefined) await copy.endStray(change.pid)
-      if (change?.step === 'apply') await copy.restore(dir, change.level)
+      if (change?.step === 'apply') await copy.restore(dir, change.level, change.copy)
+      else if (change) await copy.discard(dir, change.copy)
       if (change) await copy.clean(dir, change.before)
     } catch (e) {
       host.patch(id, { changeFailed: reason })
