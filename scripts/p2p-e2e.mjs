@@ -4,7 +4,7 @@
 // Two scripted Minecraft clients (status ping + login) go through the two guests at the same time.
 //
 //   pnpm exec electron-vite build --mode e2e
-//   node scripts/p2p-e2e.mjs [--version 26.3] [--type vanilla|fabric|paper] [--only srflx] [--keep]
+//   node scripts/p2p-e2e.mjs [--version 26.3] [--type vanilla|fabric] [--only srflx] [--keep]
 //
 // `--only srflx` makes every launcher offer only its STUN (public) candidates, so the path must go through the NAT.
 import { spawn } from 'node:child_process'
