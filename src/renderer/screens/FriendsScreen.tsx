@@ -1,7 +1,7 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  BadgeCheck, CircleAlert, Crown, Folder, Globe, Link2, LoaderCircle, Moon, Play, Plus, Power, Puzzle, RotateCw, Server, SlidersHorizontal, SquareTerminal,
+  BadgeCheck, CircleAlert, Crown, Ellipsis, Folder, Globe, GlobeLock, Link2, LoaderCircle, Moon, Play, Plus, Power, Puzzle, RotateCw, Server, SlidersHorizontal, SquareTerminal,
   Sun, CircleHelp, Trash2, Unplug, Users, X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -16,6 +16,7 @@ import { ErrorLine } from '../components/ErrorLine'
 import { HostedServerDialog, typeLabel } from '../components/HostedServerDialog'
 import { PlayerHead } from '../components/PlayerHead'
 import { StatusIcon } from '../components/Status'
+import { AnchoredPopover } from '../components/ui/AnchoredPopover'
 import { Button, IconButton } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Overlay } from '../components/ui/Overlay'
@@ -88,6 +89,82 @@ function PeerStatus({ peer }: { peer: HostedPeer }) {
   )
 }
 
+function ServerActions({ hosted, busy, running, onSite, onEdit, onLog, onFolder, onDelete }: {
+  hosted: HostedServerState
+  busy: boolean
+  running: boolean
+  onSite(): void
+  onEdit(): void
+  onLog(): void
+  onFolder(): void
+  onDelete(): void
+}) {
+  const anchor = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  const [focus, setFocus] = useState<'first' | 'last' | null>(null)
+  const label = t('friends.actions', { name: hosted.name })
+  function dismiss(restoreFocus: boolean) {
+    if (restoreFocus) anchor.current?.focus()
+    setFocus(null)
+  }
+
+  return (
+    <>
+      <IconButton
+        ref={anchor}
+        className="hosted-action"
+        label={label}
+        aria-haspopup="menu"
+        aria-expanded={focus !== null}
+        aria-controls={focus ? id : undefined}
+        onClick={() => focus ? dismiss(true) : setFocus('first')}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          event.preventDefault()
+          setFocus(event.key === 'ArrowUp' ? 'last' : 'first')
+        }}
+      >
+        <Ellipsis size={18} aria-hidden />
+      </IconButton>
+      {focus && (
+        <AnchoredPopover id={id} label={label} anchor={anchor} side="below-end" onDismiss={dismiss} menuFocus={focus}>
+          {hosted.site !== null && (
+            <button type="button" className="hosted-menu-item" role="menuitemcheckbox" aria-label={t('friends.site.label')} aria-checked={hosted.site} tabIndex={-1}
+              onClick={() => { dismiss(true); onSite() }}>
+              <Globe size={16} aria-hidden />
+              {t('friends.site.label')}
+              <span aria-hidden className={hosted.site ? 'ml-auto text-accent' : 'ml-auto text-text-soft'}>
+                {t(hosted.site ? 'friends.site.enabled' : 'friends.site.disabled')}
+              </span>
+            </button>
+          )}
+          <button type="button" className="hosted-menu-item" role="menuitem" aria-disabled={running || busy} tabIndex={-1}
+            onClick={() => { if (!running && !busy) { dismiss(true); onEdit() } }}>
+            <SlidersHorizontal size={16} aria-hidden />
+            {t('friends.edit')}
+          </button>
+          <button type="button" className="hosted-menu-item" role="menuitem" tabIndex={-1}
+            onClick={() => { dismiss(true); onLog() }}>
+            <SquareTerminal size={16} aria-hidden />
+            {t('friends.log')}
+          </button>
+          <button type="button" className="hosted-menu-item" role="menuitem" tabIndex={-1}
+            onClick={() => { dismiss(true); onFolder() }}>
+            <Folder size={16} aria-hidden />
+            {t('friends.folder')}
+          </button>
+          <div role="separator" className="my-1 border-t border-border" />
+          <button type="button" className="hosted-menu-item text-danger-text" role="menuitem" aria-disabled={busy} tabIndex={-1}
+            onClick={() => { if (!busy) { dismiss(true); onDelete() } }}>
+            <Trash2 size={16} aria-hidden />
+            {t('friends.delete')}
+          </button>
+        </AnchoredPopover>
+      )}
+    </>
+  )
+}
+
 function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onAddons, focusAddons }: {
   bridge: LauncherBridge
   hosted: HostedServerState
@@ -106,6 +183,7 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onA
   const running = hosted.status === 'running'
   const [confirm, setConfirm] = useState(false)
   const { addons } = hosted, plugins = addonKind(hosted) === 'plugin'
+  const addonsLabel = addons ? `${t(plugins ? 'addons.plugins' : 'addons.mods')} · ${addons.count}` : t('friends.noAddons')
   const failed = hosted.error?.code === 'SERVER_FAILED' || hosted.error?.code === 'ADDON_FAILED'
   // Who plays without a connection of a friend plays on this computer: the host.
   const local = hosted.players.filter((name) => name === host || !hosted.peers.some((p) => p.nickname === name))
@@ -122,12 +200,12 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onA
     />
   )
   return (
-    <li className="space-y-2" aria-label={hosted.name}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <li className="min-w-0 space-y-2" aria-label={hosted.name}>
+      <div className="flex items-center gap-3 max-[800px]:gap-2">
         <span className={`launcher-tile server-tile ${hostedTone[hosted.status] === 'error' ? 'idle' : hostedTone[hosted.status]}`} aria-hidden>
           <Server size={16} strokeWidth={1.8} />
         </span>
-        <div className="min-w-40 flex-1">
+        <div className="min-w-0 flex-1">
           <p className="truncate font-semibold" title={hosted.name}>{hosted.name}</p>
           <div className="server-meta">
             <StatusIcon
@@ -139,6 +217,14 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onA
             />
             <span>{hosted.config.version}</span>
             <span>{typeLabel[softwareOf(hosted)]}</span>
+            {hosted.site !== null && (
+              <StatusIcon
+                icon={hosted.site ? Globe : GlobeLock}
+                tone={hosted.site ? 'ok' : 'idle'}
+                size={13}
+                label={`${t('friends.site.label')}: ${t(hosted.site ? 'friends.site.enabled' : 'friends.site.disabled')}`}
+              />
+            )}
             {running && (
               <StatusIcon icon={Link2} tone={hosted.online ? 'ok' : 'warn'} size={13} label={t(hosted.online ? 'friends.online' : 'friends.notOnline')} />
             )}
@@ -152,19 +238,31 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onA
             {hosted.status === 'preparing' && hosted.progress !== undefined && <span>{Math.round(hosted.progress * 100)}%</span>}
           </div>
         </div>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-          {addons && (
-            <Button className="px-3" aria-busy={addons.busy} autoFocus={focusAddons} onClick={onAddons}>
-              {addons.busy ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Puzzle size={16} strokeWidth={1.8} aria-hidden />}
-              {t(plugins ? 'addons.plugins' : 'addons.mods')} · {addons.count}
-            </Button>
-          )}
-          {hosted.code && (
-            <button type="button" className="ui-button font-mono" title={t('friends.copyLink')} onClick={() => void copyText(shareLink(hosted.code!))}>
-              {formatInviteCode(hosted.code)}
-            </button>
-          )}
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="w-28 max-[800px]:w-26">
+            {hosted.code && (
+              <Button className="w-full font-mono" title={t('friends.copyLink')} onClick={() => void copyText(shareLink(hosted.code!))}>
+                {formatInviteCode(hosted.code)}
+              </Button>
+            )}
+          </div>
           <IconButton
+            className={`hosted-action ${addons ? 'hosted-addons' : 'hosted-addons-unavailable'}`}
+            label={addonsLabel}
+            disabled={!addons}
+            aria-busy={addons?.busy}
+            autoFocus={focusAddons}
+            onClick={onAddons}
+          >
+            {addons?.busy ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Puzzle size={18} strokeWidth={1.8} aria-hidden />}
+            {addons && (
+              <span className={`hosted-addon-count ${addons.count > 0 ? 'hosted-addon-count-installed' : ''}`} aria-hidden>
+                {addons.count}
+              </span>
+            )}
+          </IconButton>
+          <IconButton
+            className="hosted-action"
             label={other ? t('friends.otherRuns', { name: other }) : t(running || busy ? 'friends.stop' : 'friends.start')}
             disabled={hosted.status === 'stopping' || other !== undefined}
             aria-pressed={running}
@@ -172,30 +270,19 @@ function HostedServer({ bridge, hosted, host, other, perform, onEdit, onLog, onA
           >
             <Power size={18} strokeWidth={1.8} aria-hidden />
           </IconButton>
-          <IconButton label={t('friends.playOwn')} disabled={!running} onClick={() => void perform(() => bridge.friends.playOwn(hosted.id))}>
+          <IconButton className="hosted-action" label={t('friends.playOwn')} disabled={!running} onClick={() => void perform(() => bridge.friends.playOwn(hosted.id))}>
             <Play size={18} strokeWidth={1.8} aria-hidden />
           </IconButton>
-          {hosted.site !== null && (
-            <IconButton
-              label={t(hosted.site ? 'friends.site.off' : 'friends.site.on')}
-              aria-pressed={hosted.site}
-              onClick={() => void perform(() => bridge.friends.site(hosted.id, !hosted.site))}
-            >
-              <Globe size={18} strokeWidth={1.8} aria-hidden />
-            </IconButton>
-          )}
-          <IconButton label={t('friends.edit')} disabled={running || busy} onClick={onEdit}>
-            <SlidersHorizontal size={18} strokeWidth={1.8} aria-hidden />
-          </IconButton>
-          <IconButton label={t('friends.log')} onClick={onLog}>
-            <SquareTerminal size={18} strokeWidth={1.8} aria-hidden />
-          </IconButton>
-          <IconButton label={t('friends.folder')} onClick={() => void perform(() => bridge.friends.openServerDir(hosted.id))}>
-            <Folder size={18} strokeWidth={1.8} aria-hidden />
-          </IconButton>
-          <IconButton label={t('friends.delete')} disabled={busy} onClick={() => setConfirm(true)}>
-            <Trash2 size={18} strokeWidth={1.8} aria-hidden />
-          </IconButton>
+          <ServerActions
+            hosted={hosted}
+            busy={busy}
+            running={running}
+            onSite={() => void perform(() => bridge.friends.site(hosted.id, !hosted.site))}
+            onEdit={onEdit}
+            onLog={onLog}
+            onFolder={() => void perform(() => bridge.friends.openServerDir(hosted.id))}
+            onDelete={() => setConfirm(true)}
+          />
         </div>
       </div>
       {hosted.status === 'preparing' && hosted.progress !== undefined && (
