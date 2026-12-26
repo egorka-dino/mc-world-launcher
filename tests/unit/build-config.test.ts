@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import semver from 'semver'
 import { describe, expect, it } from 'vitest'
 import { UPDATE_FEED_URL } from '../../src/shared/release'
 
@@ -31,7 +32,8 @@ describe('electron-builder.yml (v0.2 release shape)', () => {
 
 describe('package.json (v0.2)', () => {
   it('is version 0.2.x or later', () => {
-    expect(pkg.version).toMatch(/^0\.(?:[2-9]|\d{2,})\.\d+$/)
+    expect(semver.valid(pkg.version)).toBe(pkg.version)
+    expect(semver.satisfies(pkg.version, '>=0.2.0')).toBe(true)
   })
 
   it('every mac dist script builds universal; the local ones ad-hoc sign', () => {
