@@ -352,6 +352,9 @@ export const ru = {
   'diag.failed': 'Не удалось скопировать диагностику',
   'common.empty': '—',
   'servers.title': 'Серверы MC World',
+  'servers.tab.world': 'MC World',
+  'servers.tab.local': 'Локальные',
+  'servers.tab.external': 'Внешние',
   'servers.refresh': 'Обновить список серверов',
   'servers.play': 'Играть на сервере',
   'servers.playOn': 'Играть на сервере {name}',
@@ -375,6 +378,18 @@ export const ru = {
   'servers.nobody': 'Никого нет',
   'servers.playerNames': 'Кто играет',
   'servers.versionUnavailable': 'Версию сервера {server} не скачать, запустится {game}.',
+  'external.checking': 'Проверяем…',
+  'external.offline': 'Не отвечает',
+  'external.players': 'Играют: {online} из {max}',
+  'external.license': 'Нужна лицензия Minecraft',
+  'external.refused': 'Сервер не пустил: нужна лицензия Minecraft.',
+  'external.notJoined': 'Войти не получилось. Возможно, нужна лицензия Minecraft.',
+  'external.address': 'Адрес сервера',
+  'external.empty': 'Пока пусто',
+  'external.fileFailed': 'Список серверов Minecraft не читается.',
+  'external.auto': 'Автоматически',
+  'external.autoKnown': 'Автоматически ({version})',
+  'external.removeConfirm': 'Убрать «{name}»? Он пропадёт и из списка серверов в Minecraft.',
 } as const
 
 export const errorsRu = {
@@ -485,5 +500,7 @@ export const errorsRu = {
   ADDON_LOCKED: ['«{name}» ставит лаунчер', 'Без него не будет мобов с сайта, поэтому менять его нельзя.', null],
   ADDON_DUPLICATE: ['«{name}» уже есть на сервере', 'Чтобы поставить другой файл, сначала выключи или удали этот.', null],
   ADDON_FAILED: ['Сервер не запустился из-за «{name}»', 'Выключи его и запусти сервер снова.', null],
+  SERVER_ADDRESS_INVALID: ['Адрес не подходит', 'Пример: play.example.com или play.example.com:25565.', null],
+  SERVER_EXISTS: ['Этот сервер уже есть', 'Найди его в списке серверов.', null],
   UNKNOWN: ['Что-то пошло не так', 'Скопируй диагностику и покажи взрослому.', 'Повторить'],
 } as const satisfies Record<ErrorCode, readonly [string, string, string | null]>

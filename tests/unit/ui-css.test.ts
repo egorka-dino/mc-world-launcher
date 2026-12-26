@@ -11,3 +11,8 @@ describe('layout rules that keep the long labels on one line (review P3, checked
     expect(/body\s*\{[^}]*text-wrap:\s*pretty/.test(css)).toBe(true)
   })
 })
+
+it('clickable things show the hand, and the rule has no specificity, so `not-allowed` of a disabled control wins', () => {
+  const rule = /\n:where\(a\[href\], button,[^{]*\{\s*cursor: pointer;\s*\}/.exec(css)?.[0] ?? ''
+  for (const part of ['summary', 'select', "[type='checkbox']", "[type='range']", ':disabled', "[aria-disabled='true']"]) expect(rule).toContain(part)
+})

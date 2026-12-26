@@ -16,7 +16,7 @@ export const SERVER_STATUS_INTERVAL_MS = 30_000
  * leading `-`, spaces, slashes or a `host:port` mix are refused here rather than escaped later. Underscores are allowed:
  * real MC-World servers use them (`Geyser_craft.exaroton.me`) and the game resolves them.
  */
-const HOST = /^(?=.{1,253}$)[A-Za-z0-9_][A-Za-z0-9_-]{0,62}(?:\.[A-Za-z0-9_][A-Za-z0-9_-]{0,62})*$/
+export const HOST = /^(?=.{1,253}$)[A-Za-z0-9_][A-Za-z0-9_-]{0,62}(?:\.[A-Za-z0-9_][A-Za-z0-9_-]{0,62})*$/
 
 export const SERVER_STATUSES = ['online', 'offline', 'starting', 'stopping', 'unknown'] as const
 export type ServerStatus = (typeof SERVER_STATUSES)[number]
@@ -26,7 +26,7 @@ export type ServerJoinState =
   | { kind: 'timeout' | 'fallback'; id: string }
 
 /** Control characters never reach the UI or servers.dat; long names are cut. */
-const cleanText = (max: number) =>
+export const cleanText = (max: number) =>
   z
     .string()
     // eslint-disable-next-line no-control-regex -- stripping control characters is the point
@@ -125,6 +125,37 @@ export function normalizeAddress(ip: string): string | null {
   const port = m[2] === undefined ? DEFAULT_MINECRAFT_PORT : Number(m[2])
   return port === DEFAULT_MINECRAFT_PORT ? m[1]! : `${m[1]}:${port}`
 }
+
+/**
+ * An address typed by the player or found in the game's list, in the form of `normalizeAddress`, or null when it cannot be used.
+ * The host passes the same rule as the site's servers. A Cyrillic (IDN) name becomes the ASCII name the game asks DNS for.
+ */
+export function parseServerAddress(text: string): string | null {
+  const m = /^([^:\s]+)(?::(\d{1,5}))?$/.exec(text.trim())
+  if (!m) return null
+  let host = m[1]!.toLowerCase()
+  // eslint-disable-next-line no-control-regex -- anything outside ASCII
+  if (/[^\u0000-\u007f]/.test(host)) {
+    if (!/^[\p{L}\p{M}\p{N}._-]+$/u.test(host)) return null
+    try {
+      host = new URL(`http://${host}`).hostname
+    } catch {
+      return null
+    }
+  }
+  const port = m[2] === undefined ? DEFAULT_MINECRAFT_PORT : Number(m[2])
+  if (!HOST.test(host) || port < 1 || port > 65535) return null
+  return serverAddress({ address: host, port })
+}
+
+/** The parts of an address from `parseServerAddress`. */
+export function splitAddress(address: string): JoinTarget {
+  const [host, port] = address.split(':')
+  return { host: host!, port: port === undefined ? DEFAULT_MINECRAFT_PORT : Number(port) }
+}
+
+/** This computer: an own server or the local end of the connection to a friend. */
+export const isLoopback = (address: string): boolean => /^(?:localhost|.*\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0)(?::\d+)?$/.test(address)
 
 /**
  * The Minecraft version inside the site's version text: `26.3 (0.20.1)` and `26.3 (273)` (plugin/build numbers) are 26.3.

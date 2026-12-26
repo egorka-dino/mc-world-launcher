@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo, IpcResult, LauncherBridge, Unsubscribe } from '@shared/ipc'
 import type { GameState, InstallStatus } from '@shared/lifecycle'
+import type { ExternalServersState } from '@shared/externalServers'
 import type { FriendsState } from '@shared/friends'
 import type { ServerListState } from '@shared/servers'
 import type { SessionSummary } from '@shared/session'
@@ -180,4 +181,18 @@ export function useServers(bridge: LauncherBridge, pollerEnv: () => PollerEnv = 
 export function useFriends(bridge: LauncherBridge) {
   const { value, setValue } = useBridgeValue<FriendsState>(bridge.friends.state, bridge.on.friendsState)
   return { friends: value, setFriends: setValue }
+}
+
+const FRIENDS_STATUS_INTERVAL_MS = 20_000
+
+/** The online status of the friends' servers while they are on screen: in «Друзья», in the servers panel, or in both. */
+export function useFriendsPolling(bridge: LauncherBridge, shown: boolean) {
+  useEffect(() => {
+    if (shown) return startPolling(() => invoke(bridge.friends.refresh), documentPollerEnv(), FRIENDS_STATUS_INTERVAL_MS)
+  }, [bridge, shown])
+}
+
+/** Third-party servers: the state from main, kept current by its pushes. */
+export function useExternalServers(bridge: LauncherBridge) {
+  return useBridgeValue<ExternalServersState>(bridge.external.state, bridge.on.externalState).value
 }

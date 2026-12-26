@@ -98,6 +98,11 @@ export class GameControllerImpl implements GameController {
     return this.current
   }
 
+  /** Where the current or the latest game was told to connect. */
+  joinTarget(): JoinTarget | undefined {
+    return this.join
+  }
+
   subscribe(cb: (state: GameState) => void): Unsubscribe {
     this.listeners.add(cb)
     return () => this.listeners.delete(cb)

@@ -32,6 +32,7 @@ describe('settings defaults', () => {
       gameDir: '/Users/kid/Library/Application Support/MC World Launcher/game',
       resourcePack: 'none',
       showUnverified: false,
+      serversTab: 'world',
       window: { width: 1000, height: 650, maximized: false },
     })
     expect(defaults(8 * GB).memoryMb).toBe(2048)

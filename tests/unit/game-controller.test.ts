@@ -377,6 +377,18 @@ describe('GameController: MC-World servers', () => {
     expect(launch.requests[1]!.server).toBeUndefined()
   })
 
+  it('playAt joins an address on its version, tells where, and leaves the selected version alone', async () => {
+    const { c } = withServers(undefined, async (id) => id === '1.21.11')
+    await ready(c)
+    const target = { host: 'play.example.com', port: 25570 }
+    await expect(c.playAt(target, '1.0')).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    await c.playAt(target, '1.21.11'); await c.settled()
+    expect(launch.requests).toMatchObject([{ versionId: '1.21.11', server: target }])
+    expect(c.joinTarget()).toEqual(target)
+    expect(settings.get().selectedVersion).toBe('1.21.1')
+    await expect(c.playAt(target, '1.21.11')).rejects.toMatchObject({ code: 'ALREADY_RUNNING' })
+  })
+
   it('an unknown server id is refused without starting anything', async () => {
     const { c } = withServers()
     await ready(c)

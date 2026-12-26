@@ -42,6 +42,11 @@ const valid: Record<IpcPayloadChannel, unknown> = {
   'friends:connect': { code: 'ABCDEFGH' },
   'friends:play': { code: 'ABCDEFGH' },
   'friends:disconnect': { code: 'ABCDEFGH' },
+  'external:refresh': { force: false },
+  'external:add': { address: 'Play.Example.com:25565' },
+  'external:update': { address: 'play.example.com', name: 'Мой', version: null },
+  'external:remove': { address: 'play.example.com' },
+  'external:play': { address: 'play.example.com:25570' },
 }
 
 describe('IPC payload schemas', () => {

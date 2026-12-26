@@ -190,6 +190,7 @@ function registerIpc(c: Container, update: UpdateService): void {
     redact: c.redact,
     approveJava: c.approveJava,
     friends: c.friends,
+    external: c.external,
     takeSeedWorldLink: () => {
       const link = seedWorldLink
       seedWorldLink = null
@@ -243,6 +244,7 @@ function wirePushes(c: Container, win: BrowserWindow): void {
     c.session.onChange((s) => send('session:changed', s)),
     c.servers.onChange((s) => send('servers:state', s)),
     c.friends.onChange((s) => send('friends:state', s)),
+    c.external.onChange((s) => send('external:state', s)),
     ...(updateService ? [updateService.subscribe((s) => send('update:state', s))] : []),
   ]
   const batcher = createLogBatcher((lines) => send('game:log', lines))
@@ -414,6 +416,7 @@ if (!app.requestSingleInstanceLock()) {
     deepLinks.onReady()
     void updateService.start()
     void c.servers.refresh()
+    void c.external.sync()
     // Whether or not a server runs: the site shows this computer's servers while the launcher is open.
     c.link.start()
     if (!adopted) void c.controller.refresh().catch(() => undefined)

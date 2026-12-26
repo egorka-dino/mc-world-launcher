@@ -16,6 +16,7 @@ import type { GameState } from '../../src/shared/lifecycle'
 import { FakeDiagnostics, FakeSession, FakeSettings } from '../helpers/fakeServices'
 import type { SettingsService, VersionService, JavaService, GameController, ServerService } from '../../src/core/services/types'
 import { EMPTY_SERVER_LIST_STATE } from '../../src/shared/servers'
+import { EMPTY_EXTERNAL_STATE } from '../../src/shared/externalServers'
 
 function deps(over: Partial<IpcDeps> = {}, applying = false) {
   const gameDir = mkdtempSync(join(tmpdir(), 'mcwl-ipc-'))
@@ -36,6 +37,10 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     cancelWake: vi.fn(),
     serversRefresh: vi.fn(async () => ({ ...EMPTY_SERVER_LIST_STATE, source: 'network' as const })),
     serversRefreshStatuses: vi.fn(async () => undefined),
+    external: {
+      state: vi.fn(() => EMPTY_EXTERNAL_STATE), refresh: vi.fn(async () => EMPTY_EXTERNAL_STATE), add: vi.fn(async () => EMPTY_EXTERNAL_STATE),
+      update: vi.fn(async () => EMPTY_EXTERNAL_STATE), remove: vi.fn(async () => EMPTY_EXTERNAL_STATE), play: vi.fn(async () => undefined),
+    },
   }
   const session = new FakeSession()
   session.setNickname = (n: string) => { spies.setNickname(n); return { nickname: n, uuid: 'u' } }
@@ -61,7 +66,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     },
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
-    servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, refreshStatuses: spies.serversRefreshStatuses, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined } as ServerService,
+    servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, refreshStatuses: spies.serversRefreshStatuses, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined, reservedAddresses: () => [] } as ServerService,
     platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, pickAddon: async () => null, openPath: spies.openPath },
     update: {
       state: () => ({ kind: 'idle' }),
@@ -76,6 +81,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     approveJava: spies.approveJava,
     takeSeedWorldLink: () => null,
     friends: { state: () => ({ hosted: null, friends: [] }), serverDir: () => null } as unknown as FriendsService,
+    external: spies.external as unknown as IpcDeps['external'],
     ...over,
   }
   return { d, handlers: createIpcHandlers(d), spies, setState: (s: GameState) => (state = s) }
@@ -120,6 +126,34 @@ describe('IPC handlers: wardrobe', () => {
   it('reports a public error when accounts are unavailable', async () => {
     const { handlers } = deps()
     expect(await handlers['wardrobe:list']({ accountId: account, kind: 'skins', cursor: null })).toMatchObject({ ok: false, error: { code: 'ACCOUNT_STORAGE_FAILED' } })
+  })
+})
+
+describe('IPC handlers: third-party servers', () => {
+  it('passes only checked addresses, names and versions to the service', async () => {
+    const { handlers, spies } = deps()
+    const address = 'play.example.com:25570'
+    for (const bad of [undefined, {}, { address: '' }, { address: '-x' }, { address: 'a b' }, { address: 'PLAY.example.com' }, { address: 'play.example.com:25565' }, { address: 'http://a' }, { address, extra: 1 }]) {
+      expect(await handlers['external:play'](bad)).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
+      expect(await handlers['external:remove'](bad)).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
+    }
+    for (const bad of [{ address, name: '', version: null }, { address, name: 'A', version: '../26.3' }, { address, name: 'A' }]) {
+      expect(await handlers['external:update'](bad)).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
+    }
+    expect(spies.external.play).not.toHaveBeenCalled()
+    expect(spies.external.update).not.toHaveBeenCalled()
+    expect(await handlers['external:play']({ address })).toEqual({ ok: true, value: undefined })
+    expect(spies.external.play).toHaveBeenCalledWith(address)
+    await handlers['external:update']({ address, name: ' \u00a7aМой\u0007 ', version: '1.21.1' })
+    expect(spies.external.update).toHaveBeenCalledWith(address, 'Мой', '1.21.1')
+    await handlers['external:refresh']({ force: true })
+    expect(spies.external.refresh).toHaveBeenCalledWith(true)
+  })
+
+  it('starts nothing while an update is handed over', async () => {
+    const { handlers, spies } = deps({}, true)
+    expect(await handlers['external:play']({ address: 'a.example' })).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
+    expect(spies.external.play).not.toHaveBeenCalled()
   })
 })
 
@@ -380,6 +414,8 @@ describe('preload bridge', () => {
     await b.friends.start('srv'); await b.friends.stop('srv'); await b.friends.remove('srv'); await b.friends.site('srv', true); await b.friends.operator('srv', 'Alex', true); await b.friends.playOwn('srv'); await b.friends.serverLog('srv')
     await b.friends.openServerDir('srv'); await b.friends.add('P9MXR4TA'); await b.friends.forget('P9MXR4TA'); await b.friends.refresh()
     await b.friends.connect('P9MXR4TA'); await b.friends.play('P9MXR4TA'); await b.friends.disconnect('P9MXR4TA')
+    await b.external.state(); await b.external.refresh(true); await b.external.add('play.example.com'); await b.external.play('play.example.com')
+    await b.external.update('play.example.com', 'Мой', null); await b.external.remove('play.example.com')
   }
 
   it('uses exactly the contract channels, with the right payload shapes', async () => {
@@ -402,7 +438,7 @@ describe('preload bridge', () => {
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'friends', 'game', 'java', 'mods', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'mods', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 
@@ -410,7 +446,7 @@ describe('preload bridge', () => {
     const { ipc, listeners } = fakeIpc()
     const b = createBridge(ipc)
     const got: unknown[] = []
-    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world')), b.on.friendsState((s) => got.push(s)), b.on.friendsOpen(() => got.push('friends'))]
+    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world')), b.on.friendsState((s) => got.push(s)), b.on.friendsOpen(() => got.push('friends')), b.on.externalState((s) => got.push(s))]
     expect([...listeners.keys()].sort()).toEqual([...PUSH_CHANNELS].sort())
     for (const l of listeners.get('game:log')!) l({}, ['a'] as never)
     expect(got).toEqual([['a']])

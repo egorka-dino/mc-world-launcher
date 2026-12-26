@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Toaster } from 'sonner'
 import type { PublicError } from '@shared/errors'
-import type { LauncherBridge } from '@shared/ipc'
+import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { GameState } from '@shared/lifecycle'
 import type { SeedWorldLink } from '@shared/seedWorld'
 import { invoke, launcherBridge, preview } from './bridge'
@@ -15,6 +15,7 @@ import { TopBar } from './components/TopBar'
 import { WhatsNew } from './components/WhatsNew'
 import {
   useAppInfo,
+  useExternalServers,
   useFriends,
   useGameState,
   useServers,
@@ -52,6 +53,7 @@ function Launcher({
   const { value: whatsNew, setValue: setWhatsNew } = useWhatsNew(bridge)
   const { servers, refreshServers } = useServers(bridge)
   const { friends } = useFriends(bridge)
+  const external = useExternalServers(bridge)
   const waking = servers?.join?.kind === 'waking'
   // The X on the ready banner hides it until the next start.
   const [updateDismissed, setUpdateDismissed] = useState(false)
@@ -59,7 +61,7 @@ function Launcher({
   // Every installable release: a server on any of them is played on its own version.
   const { versions: releases } = useVersions(bridge, true, versionRevision)
 
-  const [nickname, setNickname] = useState<{ draft: string; play: boolean; serverId?: string | undefined }>()
+  const [nickname, setNickname] = useState<{ draft: string; play: boolean; start?: (() => Promise<IpcResult<unknown>>) | undefined }>()
   const [seedLink, setSeedLink] = useState<{ link: SeedWorldLink; revision: number }>()
   const seedLinkRevision = useRef(0)
   const [playFailure, setPlayFailure] = useState<{ game: GameState | undefined; error: PublicError }>()
@@ -157,9 +159,10 @@ function Launcher({
         refreshVersions={refreshVersions}
         onSettings={openSettings}
         mac={mac}
-        onNeedNickname={(draft, serverId) => setNickname({ draft, play: true, serverId })}
+        onNeedNickname={(draft, start) => setNickname({ draft, play: true, start })}
         servers={servers}
         friends={friends}
+        external={external}
         refreshServers={() => void refreshServers()}
         onOpenLogs={() => openLogs('launcher')}
         update={update}
@@ -196,7 +199,7 @@ function Launcher({
         <NicknameDialog
           initialName={nickname.draft}
           play={nickname.play}
-          serverId={nickname.serverId}
+          start={nickname.start}
           bridge={bridge}
           saveNickname={saveNickname}
           onDismiss={() => setNickname(undefined)}

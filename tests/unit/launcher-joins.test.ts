@@ -12,6 +12,20 @@ test('recognizes the multiplayer join file and normalizes the default port', () 
   expect(readQuickPlayJoin(joined('example.test', 'singleplayer'))).toBeUndefined()
 })
 
+test('says at the end of the game where the player got in, listed or not', async () => {
+  const finished = vi.fn()
+  const joins = new LauncherJoins({ origin: 'https://mc-world.test', version: '1', os: 'darwin', servers: () => [], finished })
+  for (const [text, expected] of [[joined('Other.test:25565'), ['other.test']], ['', []]] as const) {
+    const monitor = await joins.prepare('Steve')
+    let finish: Parameters<GameProcessHandle['onExit']>[0] | undefined
+    monitor.watch({ pid: 1, onOutput: vi.fn(), onExit: cb => { finish = cb }, kill: vi.fn() })
+    if (text) await writeFile(monitor.path, text)
+    finish?.(0, null)
+    await vi.waitFor(() => expect(finished).toHaveBeenLastCalledWith(new Set(expected)))
+  }
+  expect(finished).toHaveBeenCalledTimes(2)
+})
+
 test.each(['example.test:25565', 'other.test'])('reports only a successful join to a listed server (%s)', async address => {
   const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }))
   const joins = new LauncherJoins({

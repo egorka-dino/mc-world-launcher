@@ -14,6 +14,7 @@ import type { WardrobeService } from '@core/services/WardrobeService'
 import type { WardrobeKind } from '@shared/wardrobe'
 import type { Container } from './container'
 import type { FriendsService } from '@core/services/FriendsService'
+import type { ExternalServers } from '@core/services/ExternalServers'
 import type { HostedConfig } from '@shared/friends'
 import type { AddonChange } from '@shared/addons'
 import type { CatalogTranslationRequest, ModChange, ModDetailsRequest, ModSearch } from '@shared/mods'
@@ -48,6 +49,7 @@ export interface IpcDeps {
   approveJava: (path: string) => void
   takeSeedWorldLink(): SeedWorldLink | null
   friends: FriendsService
+  external: ExternalServers
 }
 
 export type IpcHandler = (payload: unknown) => Promise<IpcResult<unknown>>
@@ -232,6 +234,12 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'friends:connect': guarded('friends:connect', (p: { code: string }) => d.friends.connect(p.code)),
     'friends:play': guarded('friends:play', (p: { code: string }) => notWhileUpdating(() => d.friends.playFriend(p.code))),
     'friends:disconnect': guarded('friends:disconnect', (p: { code: string }) => d.friends.disconnect(p.code)),
+    'external:state': plain(() => d.external.state()),
+    'external:refresh': guarded('external:refresh', (p: { force: boolean }) => d.external.refresh(p.force)),
+    'external:add': guarded('external:add', (p: { address: string }) => d.external.add(p.address)),
+    'external:update': guarded('external:update', (p: { address: string; name: string; version: string | null }) => d.external.update(p.address, p.name, p.version)),
+    'external:remove': guarded('external:remove', (p: { address: string }) => d.external.remove(p.address)),
+    'external:play': guarded('external:play', (p: { address: string }) => notWhileUpdating(() => d.external.play(p.address))),
     'diag:recentLog': guarded('diag:recentLog', (p: { lines: number; source?: 'game' | 'launcher' }) => d.diagnostics.recentLog(p.source ?? 'game', p.lines)),
   }
   // Compile-time/ runtime guard: every channel in the contract has a handler.

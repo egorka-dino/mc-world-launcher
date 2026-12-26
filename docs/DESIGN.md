@@ -338,6 +338,15 @@ As built (v0.2): the dismiss state of the ready banner lives in `App.tsx` (it su
 
 ### 5.10 Servers (item #61)
 
+The panel «Серверы» stays on the right of the home screen. Under its heading a segmented tab list (`tablist`, arrow keys, Home/End) switches between «MC World», «Локальные» and «Внешние»; the last open tab is saved (`serversTab`). RotateCw refreshes the open tab. Screenshots: [MC World](servers-panel/world.png), [Локальные](servers-panel/local.png), [friends' servers](servers-panel/local-friends.png), [Внешние](servers-panel/external.png), [800 × 550](servers-panel/external-800.png).
+
+- All rows share one layout: 34 px tile, name (truncated, `title`), meta line (state icon, version, then players or type), square buttons on the right. States are icons with a tooltip and hidden text; no helper text.
+- **Локальные**: «Мои серверы» (power, Play) and «Серверы друзей» (Play, code field with «+» inside). It uses the state and actions of «Друзья»; servers are created and set up only there. Play on a stopped own server starts it and joins when it is ready.
+- **Внешние**: most recently played first. Tile = the server's own icon or Globe; Sun online, Moon no answer, LoaderCircle being asked; `KeyRound` in `warn` «Нужна лицензия Minecraft». «⋯» has «Настройки сервера» (name, version or «Автоматически») and «Убрать сервер» (with a confirmation). A join that failed leaves one `danger-text` line under the row until the next try. Address field with «+» inside at the end.
+- `pnpm dev:ui`: `?tab=local|external`, `?external=list|loading|checking|empty|offline|failed|refused`, `?friends=…`.
+
+The rest of this section describes the tab «MC World».
+
 A panel «Серверы MC World» over the right side of the hero (the title stays on the left over the sky): `panel` fill at 96 %, 1 px `border`, radius 8, popover shadow, `top: 16px`, width `min(420px, 100% − 2·gutter − 300px)`, at most the hero height minus 32 px with its own vertical scroll. Header: title (Jost 18/600) and an icon button «Обновить список серверов» (RotateCw, spins while loading).
 
 | State | Content |

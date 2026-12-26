@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { NbtError, TAG, decodeModifiedUtf8, encodeModifiedUtf8, readNbt, writeNbt } from '../../src/adapters/minecraft/nbt'
 import type { NbtCompound, NbtTag } from '../../src/adapters/minecraft/nbt'
-import { FileServersDat, mergeServersDat } from '../../src/adapters/minecraft/serversDat'
+import { FileServersDat, applyEdit, mergeServersDat, readItems } from '../../src/adapters/minecraft/serversDat'
 
 const str = (value: string): NbtTag => ({ type: TAG.String, value })
 const byte = (value: number): NbtTag => ({ type: TAG.Byte, value })
@@ -128,6 +128,36 @@ describe('mergeServersDat', () => {
   })
 })
 
+describe('the player\'s part of the list', () => {
+  const hidden = (ip: string) => ({ type: TAG.Compound, value: new Map<string, NbtTag>([['hidden', byte(1)], ['ip', str(ip)], ['name', str('Minecraft Server')]]) }) as NbtTag
+  const none = { remove: [], rename: new Map<string, string>(), add: [] }
+
+  it('reads what the player has; addresses the launcher cannot join stay unknown', () => {
+    const items = readItems(file(entry('Mine.example:25565', '§aМой', [['icon', str('not a png')]]), hidden('direct.example'), entry('[::1]:25565', 'IPv6'), entry('-Dx=y', 'bad')))
+    expect(items).toEqual([
+      { address: 'mine.example', name: '§aМой', hidden: false, icon: null },
+      { address: 'direct.example', name: 'Minecraft Server', hidden: true, icon: null },
+      { address: null, name: 'IPv6', hidden: false, icon: null },
+      { address: null, name: 'bad', hidden: false, icon: null },
+    ])
+  })
+
+  it('changes only the named entries: the others keep their order and every key', () => {
+    const extra: [string, NbtTag][] = [['icon', str('iVBORw0K')], ['acceptTextures', byte(1)], ['future', str('x')]]
+    const before = file(entry('a.example', 'A', extra), entry('gone.example', 'G'), entry('[::1]', 'IPv6'), hidden('gone.example:25565'), entry('b.example', 'B', extra), entry('b.example', 'B2'))
+    const after = applyEdit(before, { remove: ['gone.example'], rename: new Map([['b.example', 'Новый']]), add: [{ name: 'C', ip: 'c.example' }] })
+    expect(rows(after).map((r) => [r.ip, r.name])).toEqual([['a.example', 'A'], ['[::1]', 'IPv6'], ['b.example', 'Новый'], ['b.example', 'B2'], ['c.example', 'C']])
+    expect(rows(after)[2]!.keys).toEqual(['hidden', 'ip', 'name', 'icon', 'acceptTextures', 'future'])
+    expect(rows(before)).toHaveLength(6)
+    expect(writeNbt(applyEdit(before, none))).toEqual(writeNbt(before))
+  })
+
+  it('adding a server that is there as a hidden entry shows that entry', () => {
+    const after = applyEdit(file(hidden('c.example'), entry('a.example', 'A')), { ...none, add: [{ name: 'C', ip: 'c.example' }] })
+    expect(readItems(after)).toMatchObject([{ address: 'c.example', name: 'C', hidden: false }, { address: 'a.example' }])
+  })
+})
+
 describe('FileServersDat', () => {
   const dir = () => mkdtempSync(join(tmpdir(), 'mcwl-serversdat-'))
   const site = [{ name: 'MC World', ip: 'play.mc-world.example' }]
@@ -166,6 +196,23 @@ describe('FileServersDat', () => {
     const d = dir()
     writeFileSync(join(d, 'servers.dat'), 'not nbt at all')
     await expect(new FileServersDat().sync(d, site, [])).rejects.toThrow()
+    expect(readFileSync(join(d, 'servers.dat'), 'utf8')).toBe('not nbt at all')
+  })
+
+  it('edit: null only reads, no change writes nothing, changes made at the same time do not undo each other', async () => {
+    const d = dir(), dat = new FileServersDat()
+    expect(await dat.edit(d, (items) => { expect(items).toBeNull(); return null })).toBeNull()
+    expect(existsSync(join(d, 'servers.dat'))).toBe(false)
+    const add = (ip: string) => dat.edit(d, () => ({ remove: [], rename: new Map(), add: [{ name: ip, ip }] }))
+    await Promise.all([add('a.example'), dat.sync(d, site, []), add('b.example')])
+    const items = await dat.edit(d, () => ({ remove: [], rename: new Map(), add: [] }))
+    expect(items!.map((i) => i.address)).toEqual(['play.mc-world.example', 'a.example', 'b.example'])
+  })
+
+  it('edit: a damaged file is not touched, not even by the next change', async () => {
+    const d = dir(), dat = new FileServersDat()
+    writeFileSync(join(d, 'servers.dat'), 'not nbt at all')
+    for (let i = 0; i < 2; i++) await expect(dat.edit(d, () => ({ remove: [], rename: new Map(), add: site }))).rejects.toThrow()
     expect(readFileSync(join(d, 'servers.dat'), 'utf8')).toBe('not nbt at all')
   })
 })
