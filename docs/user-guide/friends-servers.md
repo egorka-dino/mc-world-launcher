@@ -1,6 +1,6 @@
 ---
 verified: 2026-12-26
-source: egorka-dino/mc-world-launcher@1fa3f00d932e04986e5e3bd88996fdbaa88b155d
+source: egorka-dino/mc-world-launcher@af98ec2098563affc89db23c108c92c9d9fe68e6
 ---
 
 # Как играть с другом на своём сервере ("Друзья")?

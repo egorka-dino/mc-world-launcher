@@ -94,13 +94,13 @@ flowchart TD
 * **Сервер не запустился.** Виновник называется, только если его назвал сам Fabric или Paper в журнале и такой файл включён. Иначе лаунчер предлагает список и журнал.
 * **Сайт** плагины и моды не ставит, протокол для этого не расширен.
 
-![Плагины сервера Paper](10-paper-installed.png)
+![Плагины сервера Paper](09-paper-plugins.png)
 
-![Каталог и перезапуск](11-modrinth-restart.png)
+![Каталог и перезапуск](10-mods-restart.png)
 
-![Сервер не запустился из-за мода](13-broken-mod.png)
+![Сервер не запустился из-за мода](11-broken-mod.png)
 
-**Проверено на настоящих серверах 26.3 (Mac):** Paper с Chunky и ViaBackwards вместе с ViaVersion, Paper с мобами и чужими плагинами, Fabric с VeinMiner, Fabric API и Fabric Language Kotlin, свой JAR, выключение и удаление, мод, который ломает запуск. На Windows не проверено.
+**Проверено на настоящих серверах 26.3 (Mac), Fabric — и через окно лаунчера:** Paper с Chunky и ViaBackwards вместе с ViaVersion, Paper с мобами и чужими плагинами, Fabric с VeinMiner, Fabric API и Fabric Language Kotlin, свой JAR, выключение и удаление, мод, который ломает запуск. На Windows не проверено.
 
 ## Управление с сайта MC World
 

@@ -1,6 +1,6 @@
 ---
-verified: 2026-12-19
-source: egorka-dino/mc-world-launcher@d44460dde17b4493eee887d48930875dd31dc9d5
+verified: 2026-12-26
+source: egorka-dino/mc-world-launcher@af98ec2098563affc89db23c108c92c9d9fe68e6
 ---
 
 # Что значат слова в MC World Launcher?
