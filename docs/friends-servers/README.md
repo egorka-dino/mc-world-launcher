@@ -126,7 +126,7 @@ sequenceDiagram
 E2E-скрипт `scripts/p2p-e2e.mjs` запускает 3 экземпляра лаунчера (хозяин и 2 друга) через развёрнутый координатор и настоящий WebRTC:
 
 ```sh
-pnpm build
+pnpm exec electron-vite build --mode e2e
 node scripts/p2p-e2e.mjs                       # 26.3 Paper, скриптовые клиенты
 node scripts/p2p-e2e.mjs --type vanilla        # Vanilla
 node scripts/p2p-e2e.mjs --only srflx          # только srflx-кандидаты (как через NAT)
