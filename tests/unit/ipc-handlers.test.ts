@@ -446,7 +446,7 @@ describe('preload bridge', () => {
     const { ipc, listeners } = fakeIpc()
     const b = createBridge(ipc)
     const got: unknown[] = []
-    const offs = [b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world')), b.on.friendsState((s) => got.push(s)), b.on.friendsOpen(() => got.push('friends')), b.on.externalState((s) => got.push(s))]
+    const offs = [b.on.resume(() => got.push('resume')), b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world')), b.on.friendsState((s) => got.push(s)), b.on.friendsOpen(() => got.push('friends')), b.on.externalState((s) => got.push(s))]
     expect([...listeners.keys()].sort()).toEqual([...PUSH_CHANNELS].sort())
     for (const l of listeners.get('game:log')!) l({}, ['a'] as never)
     expect(got).toEqual([['a']])

@@ -116,6 +116,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       play: (address) => call('external:play', { address }),
     },
     on: {
+      resume: (cb) => subscribe('app:resume', cb),
       externalState: (cb) => subscribe('external:state', cb),
       friendsState: (cb) => subscribe('friends:state', cb),
       friendsOpen: (cb) => subscribe('friends:open', cb),

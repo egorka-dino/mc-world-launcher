@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { totalmem, homedir } from 'node:os'
-import { app, dialog, ipcMain, safeStorage, screen, shell } from 'electron'
+import { app, dialog, ipcMain, powerMonitor, safeStorage, screen, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createElectronStore } from '@adapters/store/electronStore'
@@ -239,7 +239,10 @@ function wirePushes(c: Container, win: BrowserWindow): void {
   const send = (channel: string, value: unknown): void => {
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, value)
   }
+  const onResume = () => send('app:resume', undefined)
+  powerMonitor.on('resume', onResume)
   const unsubscribers = [
+    () => powerMonitor.off('resume', onResume),
     c.controller.subscribe(createStatePusher((s) => send('game:state', s))),
     c.session.onChange((s) => send('session:changed', s)),
     c.servers.onChange((s) => send('servers:state', s)),

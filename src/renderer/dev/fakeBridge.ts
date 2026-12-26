@@ -432,6 +432,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     friends: fakeFriends.friends,
     external: fakeExternal.external,
     on: {
+      resume: () => () => undefined,
       externalState: fakeExternal.subscribe,
       friendsState: fakeFriends.subscribe,
       friendsOpen: () => () => undefined,

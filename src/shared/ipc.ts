@@ -118,7 +118,7 @@ export const INVOKE_CHANNELS = [
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
 
 /** Push channels (main → renderer). */
-export const PUSH_CHANNELS = ['game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link', 'friends:state', 'friends:open', 'external:state'] as const
+export const PUSH_CHANNELS = ['app:resume', 'game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link', 'friends:state', 'friends:open', 'external:state'] as const
 export type PushChannel = (typeof PUSH_CHANNELS)[number]
 
 export const MAX_LOG_LINES = 2000
@@ -328,6 +328,7 @@ export interface LauncherBridge {
     play(address: string): Promise<IpcResult<void>>
   }
   on: {
+    resume(cb: () => void): Unsubscribe
     externalState(cb: (state: ExternalServersState) => void): Unsubscribe
     friendsState(cb: (state: FriendsState) => void): Unsubscribe
     /** A friends link was opened: show the friends screen. */

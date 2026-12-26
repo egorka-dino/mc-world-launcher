@@ -25,6 +25,7 @@ import {
   useVersions,
   useWhatsNew,
 } from './hooks/useLauncher'
+import { useNewYear } from './hooks/useNewYear'
 import { t } from './i18n/t'
 import PlayScreen from './screens/PlayScreen'
 import SettingsScreen from './screens/SettingsScreen'
@@ -39,6 +40,7 @@ function Launcher({
   versionRevision: number
   refreshVersions(): void
 }) {
+  const newYear = useNewYear(bridge.on.resume)
   const [screen, setScreen] = useState<Destination>('home')
   const goBack = useCallback(() => {
     setScreen('home')
@@ -144,8 +146,9 @@ function Launcher({
 
   return (
     <>
-      <TopBar preview={preview} mac={mac} />
+      <TopBar preview={preview} mac={mac} newYear={newYear} />
       <PlayScreen
+        newYear={newYear}
         bridge={bridge}
         game={playState}
         gameError={gameError}
