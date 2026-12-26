@@ -84,7 +84,7 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
     const [first, second] = sampleAddons['server-mod']
     addons.set(id, scenario === 'rows' && id === paper.id ? sampleAddons.plugin.map((mod) => addon(mod))
       : features.includes('mobs')
-      ? [fromLauncher('BetterModel', '3.7.0'), fromLauncher('BetterMob', '1.3.0'), fromLauncher('MCW Mob Pack', '0.8.0'), addon(sampleAddons.plugin[0]!), addon(sampleAddons.plugin[2]!, { file: 'mine.jar', id: null, title: 'Мой плагин', description: 'Лежит в папке сервера', source: 'own', enabled: false })]
+      ? [fromLauncher('BetterModel', '3.7.0'), fromLauncher('BetterMob', '1.3.0'), fromLauncher('MCW Mob Pack', '0.9.0'), addon(sampleAddons.plugin[0]!), addon(sampleAddons.plugin[2]!, { file: 'mine.jar', id: null, title: 'Мой плагин', description: 'Лежит в папке сервера', source: 'own', enabled: false })]
       : config.type === 'fabric' && name === 'Сервер Steve' ? [addon(first!), addon(second!), addon(sampleAddons['server-mod'][3]!)] : [])
   }
   const counted = (s: HostedServerState): HostedServerState => (s.addons ? { ...s, addons: { ...s.addons, count: addons.get(s.id)?.length ?? 0 } } : s)
