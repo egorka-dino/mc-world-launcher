@@ -56,8 +56,9 @@ function readServers(raw: unknown): LinkServer[] | null {
   const servers: LinkServer[] = []
   for (const item of raw as Partial<LinkServer>[]) {
     if (!item || !isId(item.id) || !isText(item.name, 64) || !isText(item.version, 32) || !isText(item.type, 32) || !STATUSES.includes(item.status as LinkServerStatus) ||
-      !Array.isArray(item.players) || item.players.length > 100 || !item.players.every((p) => isText(p, 16)) || typeof item.maxPlayers !== 'number') return null
-    servers.push({ id: item.id, name: item.name, version: item.version, type: item.type, status: item.status as LinkServerStatus, players: [...item.players], maxPlayers: item.maxPlayers })
+      !Array.isArray(item.players) || item.players.length > 100 || !item.players.every((p) => isText(p, 16)) || typeof item.maxPlayers !== 'number' ||
+      (item.features !== undefined && !(Array.isArray(item.features) && item.features.length <= 16 && item.features.every((f) => isText(f, 32))))) return null
+    servers.push({ id: item.id, name: item.name, version: item.version, type: item.type, features: [...(item.features ?? [])], status: item.status as LinkServerStatus, players: [...item.players], maxPlayers: item.maxPlayers })
   }
   return servers
 }

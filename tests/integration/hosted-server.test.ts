@@ -14,7 +14,7 @@ function controller(over: Partial<ConstructorParameters<typeof HostedServerContr
   const jars: string[] = []
   const c = new HostedServerController({
     ensureJava: async () => ({ path: process.execPath, version: '25.0.1', major: 25, arch: 'arm64', source: 'managed' }),
-    ensureJar: async (dir, _config, onProgress) => {
+    ensureJar: async (dir, _config, _features, onProgress) => {
       jars.push(dir)
       onProgress(0.5)
       return 'server.jar'

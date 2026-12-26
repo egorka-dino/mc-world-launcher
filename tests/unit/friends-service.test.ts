@@ -41,6 +41,7 @@ function service(remove: () => Promise<void>, opts: { stopFails?: boolean; activ
     net: { send: () => Promise.resolve(), onEvent: () => () => undefined },
     coordinator: { remove, info: () => Promise.resolve({}), createRoom },
     serversDir: '/tmp/servers',
+    copy: {},
     nickname: () => 'Steve',
     account: () => account.key,
     withAccountToken: () => null,
@@ -85,7 +86,7 @@ describe('FriendsService removal', () => {
   })
 })
 
-const SECOND = { id: 'two', name: 'Мобы', config: { ...DEFAULT_HOSTED_CONFIG, type: 'paper' }, code: null, hostToken: null, owner: null }
+const SECOND = { id: 'two', name: 'Мобы', config: DEFAULT_HOSTED_CONFIG, features: ['mobs'], code: null, hostToken: null, owner: null }
 
 describe('several own servers', () => {
   const ok = () => Promise.resolve()

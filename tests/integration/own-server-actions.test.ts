@@ -9,7 +9,8 @@ import type { FriendsDeps } from '../../src/core/services/FriendsService'
 import { HostedServerController, parseProperties } from '../../src/core/services/HostedServer'
 import { OwnServerActions } from '../../src/core/services/OwnServerActions'
 import { DEFAULT_HOSTED_CONFIG } from '../../src/shared/friends'
-import type { HostedType } from '../../src/shared/friends'
+import type { HostedFeature } from '../../src/shared/friends'
+import { serverCopy } from '../../src/adapters/hosting/serverCopy'
 import { linkActionSchema } from '../../src/shared/linkActions'
 import { storedZip } from '../helpers/storedZip'
 
@@ -19,7 +20,7 @@ const stops: (() => Promise<unknown>)[] = []
 afterEach(async () => { await Promise.all(stops.splice(0).map((stop) => stop())) })
 
 /** The real services and a scripted server process; only the network and the downloads are replaced. */
-async function setup(type: HostedType = 'vanilla', mode = 'ok', commandTimeoutMs = 3000) {
+async function setup(features: HostedFeature[] = [], mode = 'ok', commandTimeoutMs = 3000) {
   const serversDir = await mkdtemp(join(tmpdir(), 'mcwl-act-')), data = new Map<string, unknown>(), said: ((text: string) => void)[] = []
   const server = new HostedServerController({
     ensureJava: async () => ({ path: process.execPath, version: '25', major: 25, arch: 'arm64', source: 'managed' }), ensureJar: async () => 'server.jar',
@@ -27,13 +28,14 @@ async function setup(type: HostedType = 'vanilla', mode = 'ok', commandTimeoutMs
     freePort, memoryMb: () => 1024, logger, stopTimeoutMs: 1500, commandTimeoutMs,
   })
   const friends = new FriendsService({
-    store: { get: (k: string) => data.get(k), set: (k: string, v: unknown) => void data.set(k, v) }, server, serversDir, logger,
+    store: { get: (k: string) => data.get(k), set: (k: string, v: unknown) => void data.set(k, v) }, server, serversDir, copy: serverCopy, logger,
     net: { send: async () => undefined, onEvent: () => () => undefined }, coordinator: { createRoom: async () => ({ code: 'ABCDEFGH', hostToken: 't' }), info: async () => ({}) },
     nickname: () => 'Steve', account: () => null, withAccountToken: () => null, onGameStopped: () => () => undefined, record: () => undefined,
   } as unknown as FriendsDeps)
   let zip: Buffer = Buffer.alloc(0)
   const actions = new OwnServerActions({ friends, server, files: ownServerFiles, download: async () => zip, siteOrigin: 'https://site.test', logger, pauseMs: 10 })
-  const { servers } = await friends.createServer('Мир', { ...DEFAULT_HOSTED_CONFIG, type })
+  const { servers } = await friends.createServer('Мир', DEFAULT_HOSTED_CONFIG)
+  data.set('friends.servers', (data.get('friends.servers') as { features?: HostedFeature[] }[]).map((s) => ({ ...s, features })))
   const id = servers[0]!.id, dir = friends.serverDir(id)!
   await writeFile(join(dir, 'fake-mode'), mode)
   stops.push(() => friends.shutdown())
@@ -47,7 +49,7 @@ const FILE = { sha256: 'a'.repeat(64), size: 1 }
 
 describe('actions of the site on an own server', () => {
   it.each(['ok', 'paper'])('runs give and summon and tells the truth about them (log of %s)', async (mode) => {
-    const m = await setup('vanilla', mode)
+    const m = await setup([], mode)
     expect(await m.act({ kind: 'command.run', command: 'give Steve minecraft:diamond 1' })).toMatchObject({ error: 'SERVER_STOPPED' })
     await m.start()
     expect(await m.act({ kind: 'command.run', command: 'give Alex minecraft:diamond 1' })).toEqual({ ok: false, error: 'COMMAND_FAILED', message: 'No player was found' })
@@ -68,7 +70,7 @@ describe('actions of the site on an own server', () => {
   })
 
   it('a server that does not answer gives an error, not silence', async () => {
-    const m = await setup('vanilla', 'silent', 200)
+    const m = await setup([], 'silent', 200)
     await m.start()
     expect(await m.act({ kind: 'command.run', command: 'give Steve minecraft:diamond 1' })).toMatchObject({ ok: false, error: 'FAILED' })
   })
@@ -95,8 +97,8 @@ describe('actions of the site on an own server', () => {
 
   it('puts a mob, checks it and calls it to a player, on a server with mobs only', async () => {
     const plain = await setup()
-    expect(await plain.act({ kind: 'mob.install', mob: 'dragon', file: FILE })).toMatchObject({ error: 'MOBS_UNSUPPORTED' })
-    const m = await setup('paper', 'paper')
+    expect(await plain.act({ kind: 'mob.install', mob: 'dragon', file: FILE })).toMatchObject({ error: 'MOBS_OFF' })
+    const m = await setup(['mobs'], 'paper')
     m.give(storedZip({ 'mc-world.json': '{"madeBy":"mc-world","name":"Дракон"}', 'mobs/dragon.yml': 'Type: ZOMBIE', 'model.bbmodel': '{}' }))
     expect(await m.act({ kind: 'mob.install', mob: 'dragon', file: FILE })).toEqual({ ok: true, value: { running: false } })
     expect(await m.act({ kind: 'mob.check', mob: 'dragon' })).toEqual({ ok: true, value: { phase: 'off' } })

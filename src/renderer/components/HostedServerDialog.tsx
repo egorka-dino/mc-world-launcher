@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { PublicError } from '@shared/errors'
-import { DEFAULT_HOSTED_CONFIG, DIFFICULTIES, GAME_MODES, HOSTED_TYPES, HOSTED_VERSIONS, MAX_PLAYERS, MIN_PLAYERS, PAPER_VERSION } from '@shared/friends'
+import { DEFAULT_HOSTED_CONFIG, DIFFICULTIES, GAME_MODES, HOSTED_VERSIONS, MAX_PLAYERS, MIN_PLAYERS } from '@shared/friends'
+import { SERVER_TYPES } from '@shared/p2pProtocol'
 import type { FriendsState, HostedConfig } from '@shared/friends'
 import type { IpcResult } from '@shared/ipc'
 import { invoke } from '../bridge'
@@ -10,7 +11,7 @@ import { Input } from './ui/Input'
 import { Overlay } from './ui/Overlay'
 
 const EULA_URL = 'https://aka.ms/MinecraftEULA'
-export const typeLabel = { vanilla: 'Vanilla', fabric: 'Fabric', paper: t('friends.type.paper') } as const
+export const typeLabel = { vanilla: t('friends.type.vanilla'), fabric: t('friends.type.fabric') } as const
 
 /** "Создать сервер" and the settings of an existing one (then version and type are fixed and the EULA was already accepted). */
 export function HostedServerDialog({ initial, suggestedName, onSubmit, onDismiss }: {
@@ -54,13 +55,13 @@ export function HostedServerDialog({ initial, suggestedName, onSubmit, onDismiss
           )}
           <label htmlFor={`${id}-version`}>{t('friends.version')}</label>
           <select id={`${id}-version`} ref={first} className="ui-input" value={config.version} disabled={!creating} onChange={(e) => set('version', e.currentTarget.value)}>
-            {HOSTED_VERSIONS.map((v) => <option key={v} value={v} disabled={config.type === 'paper' && v !== PAPER_VERSION}>{v}</option>)}
+            {HOSTED_VERSIONS.map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
           <span id={`${id}-type`}>{t('friends.type')}</span>
           <div role="group" aria-labelledby={`${id}-type`} className="flex gap-1">
-            {HOSTED_TYPES.map((type) => (
-              <Button key={type} aria-pressed={config.type === type} disabled={!creating} className="flex-1 whitespace-nowrap px-2 aria-pressed:bg-selected aria-pressed:text-selected-text" title={type === 'paper' ? t('friends.type.paperHint') : undefined}
-                onClick={() => setConfig((c) => ({ ...c, type, ...(type === 'paper' ? { version: PAPER_VERSION } : {}) }))}>
+            {SERVER_TYPES.map((type) => (
+              <Button key={type} aria-pressed={config.type === type} disabled={!creating} className="flex-1 whitespace-nowrap px-2 aria-pressed:bg-selected aria-pressed:text-selected-text"
+                onClick={() => set('type', type)}>
                 {typeLabel[type]}
               </Button>
             ))}

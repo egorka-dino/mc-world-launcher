@@ -24,26 +24,26 @@ export const MAX_PLAYERS = 20
 /** The versions a hosted server can run: the ones verified for the game itself. */
 export const HOSTED_VERSIONS = SUPPORTED_VERSIONS
 
-/** `paper` — the server with mobs of MC World: Paper and pinned plugins, only for the version they are made for. */
-export const HOSTED_TYPES = [...SERVER_TYPES, 'paper'] as const
-export type HostedType = (typeof HOSTED_TYPES)[number]
+/** What an existing server has been given since it was made. `mobs` — Paper and pinned plugins open the same world; players join as before. */
+export const HOSTED_FEATURES = ['mobs'] as const
+export type HostedFeature = (typeof HOSTED_FEATURES)[number]
+/** The version Paper and the plugins are pinned for. */
 export const PAPER_VERSION = '26.3'
-/** Friends' launchers and the coordinator know only the types a player joins with; Paper is joined like Vanilla. */
-export const roomType = (type: HostedType): ServerType => (type === 'paper' ? 'vanilla' : type)
+/** Paper does not run mods, and the plugins know one version of the game. */
+export const mobsPossible = (c: { version: string; type: string }): boolean => c.type === 'vanilla' && c.version === PAPER_VERSION
 export const MAX_HOSTED_SERVERS = 10
 export const serverNameSchema = z.string().trim().min(1).max(40).regex(/^\P{Cc}*$/u)
 
 export const hostedConfigSchema = z
   .object({
     version: z.string().refine((v) => HOSTED_VERSIONS.includes(v), 'unsupported version'),
-    type: z.enum(HOSTED_TYPES),
+    type: z.enum(SERVER_TYPES),
     gameMode: z.enum(GAME_MODES),
     difficulty: z.enum(DIFFICULTIES),
     pvp: z.boolean(),
     maxPlayers: z.int().min(MIN_PLAYERS).max(MAX_PLAYERS),
   })
   .strict()
-  .refine((c) => c.type !== 'paper' || c.version === PAPER_VERSION, 'mobs need another version')
 export type HostedConfig = z.infer<typeof hostedConfigSchema>
 
 export const createServerSchema = z.object({ name: serverNameSchema, config: hostedConfigSchema, acceptEula: z.literal(true) }).strict()
@@ -75,6 +75,7 @@ export interface HostedServerState {
   id: string
   name: string
   config: HostedConfig
+  features: HostedFeature[]
   status: HostedStatus
   /** Download progress while preparing (0..1), when known. */
   progress?: number | undefined

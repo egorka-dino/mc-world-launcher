@@ -9,6 +9,7 @@
 export const LINK_ACTION_KINDS = [
   'server.start', 'server.stop', 'server.restart',
   'command.run',
+  'mobs.enable', 'mobs.status',
   'mob.list', 'mob.install', 'mob.remove', 'mob.check', 'mob.summon', 'mob.egg',
   'datapack.install', 'datapack.remove',
   'placement.report', 'placement.control',
@@ -34,8 +35,13 @@ export const LINK_ERRORS = [
   /** People play: the action restarts or stops the server and was not confirmed. */
   'PLAYERS_ONLINE',
   'PLAYER_OFFLINE',
-  /** This type of server has no mobs of MC World. */
+  /** A server with mods or of another version can never have mobs of MC World. */
   'MOBS_UNSUPPORTED',
+  /** The server can have them, but their support was not added yet. */
+  'MOBS_OFF',
+  'NO_SPACE',
+  /** The owner stopped it in the launcher. */
+  'CANCELLED',
   'COMMAND_FAILED',
   'DOWNLOAD_FAILED',
   'START_FAILED',
@@ -51,6 +57,8 @@ export interface LinkServer {
   name: string
   version: string
   type: string
+  /** What was added to the server: `mobs`. */
+  features: string[]
   status: LinkServerStatus
   players: string[]
   maxPlayers: number

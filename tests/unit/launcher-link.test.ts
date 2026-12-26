@@ -28,7 +28,7 @@ function make(data = new Map<string, unknown>(), over: Partial<LauncherLinkDeps>
     account: () => account.id,
     ticket: async () => ({ ticket: 't' }),
     socket: () => { const s = new FakeSocket(); sockets.push(s); return s },
-    servers: () => [{ id: SERVER, name: 'Мир', version: '26.3', type: 'vanilla', status: 'stopped', players: [], maxPlayers: 8 }],
+    servers: () => [{ id: SERVER, name: 'Мир', version: '26.3', type: 'vanilla', features: [], status: 'stopped', players: [], maxPlayers: 8 }],
     perform, onState: (s) => states.push(s),
     logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
     ...over,

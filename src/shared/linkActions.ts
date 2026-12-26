@@ -79,6 +79,12 @@ export const linkActionSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('server.stop'), evenWithPlayers }),
   z.strictObject({ kind: z.literal('server.restart'), evenWithPlayers }),
   z.strictObject({ kind: z.literal('command.run'), command: z.string().min(1).refine(isAllowedCommand, 'command'), as: player.optional(), at: player.optional() }),
+  z.strictObject({
+    kind: z.literal('mobs.enable'), evenWithPlayers,
+    /** The state in which the site has promised to leave the server. */
+    then: z.enum(['running', 'stopped']),
+  }),
+  z.strictObject({ kind: z.literal('mobs.status') }),
   z.strictObject({ kind: z.literal('mob.list') }),
   z.strictObject({ kind: z.literal('mob.install'), mob, file }),
   z.strictObject({ kind: z.literal('mob.remove'), mob }),

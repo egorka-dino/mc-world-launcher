@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { LauncherError, toPublicError } from '@shared/errors'
 import type { PublicError } from '@shared/errors'
-import type { HostedConfig, HostedStatus } from '@shared/friends'
+import type { HostedConfig, HostedFeature, HostedStatus } from '@shared/friends'
 import { ServerConsole } from './ServerConsole'
 import type { ResolvedJava } from '@shared/java'
 import type { Logger } from '../ports'
@@ -20,7 +20,7 @@ export interface HostedServerDeps {
   /** The Java for this Minecraft version, installed by the launcher when missing (the same runtime the game uses). */
   ensureJava(versionId: string, signal: AbortSignal): Promise<ResolvedJava>
   /** Downloads and verifies the server JAR(s) into `dir`; returns the JAR file name to run. */
-  ensureJar(dir: string, config: HostedConfig, onProgress: (fraction: number) => void, signal: AbortSignal): Promise<string>
+  ensureJar(dir: string, config: HostedConfig, features: readonly HostedFeature[], onProgress: (fraction: number) => void, signal: AbortSignal): Promise<string>
   spawn(javaPath: string, args: string[], cwd: string): ServerProcess
   /** A free TCP port on 127.0.0.1. */
   freePort(): Promise<number>
@@ -45,6 +45,8 @@ export interface HostedServerSnapshot {
 
 const READY = /\]: Done \([\d.,]+s\)!|^Done \([\d.,]+s\)!/
 const LOG_LINES = 500
+/** Paper waits half a minute before it changes a Vanilla world, so that its owner can make a copy. The launcher has made one (MobSupport.ts). */
+const NO_DELAY = '-Dpaper.disableMigrationDelay=true'
 
 /** Keys the launcher always controls, whatever is in the file: the server is reachable only through the launcher. */
 export function managedProperties(port: number): Record<string, string> {
@@ -141,6 +143,11 @@ export class HostedServerController {
     return this.snapshot.status === 'preparing' || this.snapshot.status === 'starting' || this.snapshot.status === 'running' || this.snapshot.status === 'stopping'
   }
 
+  /** The server that has failed is not the one that is here now. */
+  forgetError(): void {
+    if (this.snapshot.status === 'error') this.set({ status: 'stopped', port: null })
+  }
+
   private set(patch: Omit<HostedServerSnapshot, 'players'> & { players?: string[] }): void {
     const next = { ...patch, players: patch.status === 'running' ? patch.players ?? [] : [] }
     this.snapshot = next
@@ -174,8 +181,14 @@ export class HostedServerController {
     await writeFile(file, serializeProperties(props))
   }
 
+  /** Java and the files of the server, without a start. A working server does not notice. */
+  async prepare(dir: string, config: HostedConfig, features: readonly HostedFeature[], onProgress: (fraction: number) => void, signal: AbortSignal): Promise<void> {
+    await this.d.ensureJava(config.version, signal)
+    await this.d.ensureJar(dir, config, features, onProgress, signal)
+  }
+
   /** Resolves with the port once the server prints "Done"; rejects (and the state is `error`) when it cannot start. */
-  async start(dir: string, config: HostedConfig): Promise<number> {
+  async start(dir: string, config: HostedConfig, features: readonly HostedFeature[] = [], spawned?: (pid: number) => void): Promise<number> {
     if (this.isActive()) throw new LauncherError('ALREADY_RUNNING')
     const abort = new AbortController()
     this.abort = abort
@@ -185,7 +198,7 @@ export class HostedServerController {
     this.set({ status: 'preparing', port: null, progress: 0 })
     try {
       const java = await this.d.ensureJava(config.version, abort.signal)
-      const jar = await this.d.ensureJar(dir, config, (progress) => {
+      const jar = await this.d.ensureJar(dir, config, features, (progress) => {
         if (this.snapshot.status === 'preparing') this.set({ status: 'preparing', port: null, progress })
       }, abort.signal)
       const port = await this.d.freePort()
@@ -193,11 +206,11 @@ export class HostedServerController {
       // The last look before the process: after this line `stop` finds it.
       if (abort.signal.aborted) throw new LauncherError('CANCELLED')
       const mem = this.d.memoryMb()
-      const args = [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, '-jar', jar, 'nogui']
-      this.d.logger.info('hosted server starting', { version: config.version, type: config.type, port, memoryMb: mem, java: java.version })
+      const args = [`-Xms${Math.min(1024, mem)}M`, `-Xmx${mem}M`, ...(features.includes('mobs') ? [NO_DELAY] : []), '-jar', jar, 'nogui']
+      this.d.logger.info('hosted server starting', { version: config.version, type: config.type, features, port, memoryMb: mem, java: java.version })
       this.console.closed()
       this.set({ status: 'starting', port })
-      return await this.run(java.path, args, dir, port, abort.signal)
+      return await this.run(java.path, args, dir, port, abort.signal, spawned)
     } catch (e) {
       const error = toPublicError(e)
       this.proc = null
@@ -210,9 +223,10 @@ export class HostedServerController {
     }
   }
 
-  private run(javaPath: string, args: string[], dir: string, port: number, signal: AbortSignal): Promise<number> {
+  private run(javaPath: string, args: string[], dir: string, port: number, signal: AbortSignal, spawned?: (pid: number) => void): Promise<number> {
     const proc = this.d.spawn(javaPath, args, dir)
     this.proc = proc
+    spawned?.(proc.pid)
     let resolveExit!: () => void
     this.exited = new Promise((r) => (resolveExit = r))
     return new Promise<number>((resolve, reject) => {

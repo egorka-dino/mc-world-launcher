@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { mobsPossible } from '@shared/friends'
 import { isLauncherError, toPublicError } from '@shared/errors'
 import type { LinkAction, LinkActionOf } from '@shared/linkActions'
 import type { LinkError, LinkResult } from '@shared/linkProtocol'
@@ -73,7 +74,10 @@ export class OwnServerActions {
     const running = state.status === 'running'
     const console = this.d.server.console
     const mustRun = () => { if (!running) throw new ActionRefused('SERVER_STOPPED') }
-    const mustHaveMobs = () => { if (state.config.type !== 'paper') throw new ActionRefused('MOBS_UNSUPPORTED') }
+    const canHaveMobs = () => { if (!mobsPossible(state.config)) throw new ActionRefused('MOBS_UNSUPPORTED') }
+    const mustHaveMobs = () => { canHaveMobs(); if (!state.features.includes('mobs')) throw new ActionRefused('MOBS_OFF') }
+    // The files of the server are being changed: only a question about it or a stop makes sense.
+    if (this.d.friends.changing === id && !['mobs.enable', 'mobs.status', 'server.stop'].includes(action.kind)) throw new ActionRefused('BUSY')
     const mustPlay = async (player: string) => {
       const found = ((await console.list()) ?? []).find((name) => name.toLowerCase() === player.toLowerCase())
       if (!found) throw new ActionRefused('PLAYER_OFFLINE')
@@ -88,7 +92,7 @@ export class OwnServerActions {
       case 'server.start':
         if (running || state.status === 'starting' || state.status === 'preparing') return {}
         if (state.status === 'stopping') throw new ActionRefused('BUSY')
-        if (this.d.server.isActive()) throw new ActionRefused('OTHER_SERVER_RUNNING')
+        if (this.d.server.isActive() || this.d.friends.changing) throw new ActionRefused('OTHER_SERVER_RUNNING')
         await this.d.friends.startServer(id)
         return {}
       case 'server.stop':
@@ -108,6 +112,19 @@ export class OwnServerActions {
         const as = action.as && await mustPlay(action.as), at = action.at && await mustPlay(action.at)
         return this.answer(await console.run(`${as ? `execute as ${as} run ` : ''}${at ? `execute at ${at} run ` : ''}${action.command}`))
       }
+
+      case 'mobs.enable': {
+        canHaveMobs()
+        const now = this.d.friends.mobSupport(id)
+        if (now.state !== 'off') return { ...now }
+        if (!running && state.status !== 'stopped' && state.status !== 'error') throw new ActionRefused('BUSY')
+        if (!running && (this.d.server.isActive() || this.d.friends.changing)) throw new ActionRefused('OTHER_SERVER_RUNNING')
+        if (running) await this.nobodyPlays(action)
+        return { ...this.d.friends.enableMobs(id, action.then, action.evenWithPlayers === true) }
+      }
+      case 'mobs.status':
+        canHaveMobs()
+        return { ...this.d.friends.mobSupport(id) }
 
       case 'mob.list':
         mustHaveMobs()
@@ -213,7 +230,7 @@ export class OwnServerActions {
   }
 
   /** People play: they are asked about first. The server itself is asked, not the memory of the launcher. */
-  private async nobodyPlays(action: LinkActionOf<'server.stop' | 'server.restart'>): Promise<void> {
+  private async nobodyPlays(action: LinkActionOf<'server.stop' | 'server.restart' | 'mobs.enable'>): Promise<void> {
     const players = (await this.d.server.console.list()) ?? this.d.server.state().players
     if (players.length && !action.evenWithPlayers) throw new ActionRefused('PLAYERS_ONLINE', players.join(', '))
   }

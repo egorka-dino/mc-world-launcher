@@ -21,10 +21,10 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
   const listeners = new Set<(s: FriendsState) => void>()
   let state: FriendsState = { servers: [], friends: scenario === 'empty' ? [] : sampleFriends, link: 'on' }
   const hosted = (patch: Partial<HostedServerState>): HostedServerState => ({
-    id: crypto.randomUUID(), name: 'Сервер Steve', config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 },
+    id: crypto.randomUUID(), name: 'Сервер Steve', config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 }, features: [],
     status: 'stopped', code: 'P9MXR4TA', online: false, peers: [], players: [], site: true, ...patch,
   })
-  const mobs = hosted({ name: 'Мобы и друзья', config: { version: '26.3', type: 'paper', gameMode: 'creative', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'W3KD8NQZ', site: false })
+  const mobs = hosted({ name: 'Мобы и друзья', features: ['mobs'], config: { version: '26.3', type: 'vanilla', gameMode: 'creative', difficulty: 'easy', pvp: false, maxPlayers: 8 }, code: 'W3KD8NQZ', site: false })
   if (scenario === 'host') state = { ...state, servers: [hosted({}), mobs] }
   if (scenario === 'running' || scenario === 'failed') {
     state = {
