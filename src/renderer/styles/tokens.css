@@ -126,6 +126,14 @@ pre {
   user-select: text;
 }
 
+/* Everything that can be clicked shows the hand. No specificity: a component's own cursor (not-allowed, grab) wins. */
+:where(a[href], button, summary, select, [role='button'], input:is([type='checkbox'], [type='radio'], [type='range'])):where(
+    :not(:disabled, [aria-disabled='true'])
+  ),
+:where(label:has(input:is([type='checkbox'], [type='radio']):enabled)) {
+  cursor: pointer;
+}
+
 .ui-button {
   display: inline-flex;
   align-items: center;
