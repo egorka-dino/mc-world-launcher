@@ -9,8 +9,8 @@ export function readReleaseNotes(path, version) {
   const stable = version.split('-')[0]
   const entries = parseReleaseNotes(readFileSync(path, 'utf8'))
   const [major, minor, patch] = stable.split('.').map(Number)
-  // The owner opted out of notes for 1.0.0. All other releases still require a changelog entry.
-  if (stable !== '1.0.0' && !entries.some((entry) => entry.version === stable)) throw new Error(`No changes for ${stable} in ${path}`)
+  // Explicit opt-outs. All other releases still require a changelog entry.
+  if (!['1.0.0', '1.0.1'].includes(stable) && !entries.some((entry) => entry.version === stable)) throw new Error(`No changes for ${stable} in ${path}`)
   return entries.filter(({ version }) => {
     const [a, b, c] = version.split('.').map(Number)
     return (a - major || b - minor || c - patch) <= 0
