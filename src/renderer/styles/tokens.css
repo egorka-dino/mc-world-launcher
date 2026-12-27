@@ -370,12 +370,13 @@ pre {
   background: var(--color-workspace);
 }
 .hero {
+  --hero-landscape: url('../../../design/assets/hero.png');
   position: relative;
   display: flex;
   align-items: flex-end;
   min-height: 100%;
   isolation: isolate;
-  background: #343c3d url('../../../design/assets/hero.png') center / cover no-repeat;
+  background: #343c3d var(--hero-landscape) center / cover no-repeat;
 }
 .hero::before {
   content: '';
@@ -1461,13 +1462,17 @@ button.workspace-option:hover:enabled {
   left: calc(50% + 152px);
   right: 140px;
 }
+.hero-new-year {
+  /* The tree layer uses the landscape's 1672 × 941 canvas. Frame both layers
+     together around the shore so tall and wide crops retain the ledge. */
+  background-image: url('../assets/new-year-tree.png'), var(--hero-landscape);
+  background-position: 92% 95%;
+}
 .new-year-scene {
   position: absolute;
   inset: 0 0 36%;
   pointer-events: none;
-  background:
-    url('../assets/new-year-tree.png') right clamp(12px, 4vw, 56px) bottom / auto 94% no-repeat,
-    url('../assets/new-year-flakes.png') left top / 256px 192px repeat;
+  background: url('../assets/new-year-flakes.png') left top / 256px 192px repeat;
   image-rendering: pixelated;
 }
 @media (max-width: 640px) {
