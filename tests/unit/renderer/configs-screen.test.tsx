@@ -84,6 +84,7 @@ describe('the file', () => {
     await userEvent.click(await button('Сохранить'))
     await userEvent.click(await button('Вернуть прежнюю версию'))
     await waitFor(() => expect(view.state.doc.toString()).toBe('radius: 3\n'))
+    expect(screen.getByText('Прежняя версия вернулась')).toBeTruthy()
     // Coming back is one more change of the text, and it can be undone.
     await userEvent.click(await button('Отменить'))
     expect(view.state.doc.toString()).toBe('radius: 5\n')

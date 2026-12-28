@@ -63,6 +63,8 @@ function Editor({ bridge, target, path, title, saved, banner, onBack }: {
   }, [attempt])
 
   function edit(next: string) {
+    // The editor also reports the text it was given.
+    if (next === text) return
     setText(next)
     setError(undefined)
     setNotice(undefined)
