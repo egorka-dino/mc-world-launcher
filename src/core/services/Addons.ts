@@ -1,4 +1,5 @@
 import type { AddonChange, ServerAddon } from '@shared/addons'
+import type { ConfigFile } from '@shared/configs'
 import type { AddonKind } from '@shared/mods'
 
 /** What the plugins and mods of a server depend on. */
@@ -9,6 +10,22 @@ export interface AddonServer {
   /** It has the pinned plugins for mobs, and nothing may take their place. */
   mobs: boolean
 }
+/** A mod or a plugin as the owner of its settings. */
+export interface ConfigOwner {
+  /** `ServerAddon.file` on a server, the project id in the game. */
+  key: string
+  /** The name of the plugin or the id of the mod first. */
+  ids: string[]
+  name: string
+  enabled: boolean
+  /** The launcher looks after it: nothing to change there. */
+  locked?: boolean
+  /** The files its author has described. */
+  files?: ConfigFile[] | undefined
+}
+/** Where settings are: `plugins/` of Paper, `config/` of Fabric and of the game. */
+export interface ConfigPlace { dir: string; base: 'plugins' | 'config'; owners: ConfigOwner[] }
+
 /** A file that got another name, or went away. */
 export type AddonMove = [from: string, to: string | null]
 
@@ -18,6 +35,7 @@ export type AddonMove = [from: string, to: string | null]
  */
 export interface AddonsPort {
   list(server: AddonServer): Promise<ServerAddon[]>
+  owners(server: AddonServer): Promise<ConfigOwner[]>
   /** `idle` — whether the files may be touched at this moment. */
   change(server: AddonServer, change: AddonChange, idle: () => boolean): Promise<void>
   /** A JAR the owner has chosen on this computer. */

@@ -15,6 +15,8 @@ import { jarFile, modHashSchema } from './modrinth'
 import type { Modrinth } from './modrinth'
 import { MAX_MODS, addToSet, conflict, installedSchema, missing, requires, unavailable, writeAtomic } from './modSet'
 import type { ModEntry as Entry } from './modSet'
+import { readJar } from '../hosting/jarInfo'
+import type { ConfigOwner } from '@core/services/Addons'
 
 const packEntrySchema = catalogModSchema.extend({
   version: z.string(),
@@ -88,6 +90,7 @@ async function setOptionsPack(gameDir: string, file: string, enabled: boolean): 
 /** The installed manifest is committed only after all required JARs have been verified and staged. */
 export class ModCatalog {
   private readonly changing = new Set<string>()
+  private readonly names = new Map<string, Pick<ConfigOwner, 'ids' | 'name'>>()
 
   constructor(private readonly root: string, private readonly source: Modrinth) {}
 
@@ -135,6 +138,22 @@ export class ModCatalog {
       items: [...mods.values()].map(({ id, title, description, icon, downloads, version, enabled }) =>
         ({ id, title, description, icon, downloads, version, enabled })),
     }
+  }
+
+  /** The mods of this version as the owners of files in `config/`. */
+  async owners(gameDir: string, version: string): Promise<ConfigOwner[]> {
+    const dir = this.dir(gameDir, version), owners: ConfigOwner[] = []
+    for (const entry of (await this.read(dir)).values()) {
+      let names = this.names.get(entry.hash)
+      if (!names) {
+        // A file that is gone or spoiled is a trouble of the start of the game, not of its settings.
+        const info = await readFile(jarPath(dir, entry)).then((bytes) => readJar(bytes, 'server-mod'), () => null)
+        names = { ids: info?.ids ?? [], name: info?.name ?? '' }
+        if (info) this.names.set(entry.hash, names)
+      }
+      owners.push({ key: entry.id, enabled: entry.enabled, ...names })
+    }
+    return owners
   }
 
   async change(gameDir: string, { kind, version, id, action }: ModChange): Promise<ModList> {

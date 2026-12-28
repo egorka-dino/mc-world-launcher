@@ -14,7 +14,7 @@ import type { CoordinatorError, CreateRoomRequest, CreateRoomResponse, RoomInfo,
 import type { NetCommand, NetEvent } from '@shared/netWorker'
 import type { JoinTarget } from '@shared/servers'
 import type { KeyValueStore, Logger } from '../ports'
-import type { AddonMove, AddonServer, AddonsPort } from './Addons'
+import type { AddonMove, AddonServer, AddonsPort, ConfigPlace } from './Addons'
 import { isOperator, readOperators, rememberOperators, writeOperator } from './Operators'
 import { levelName } from './HostedServer'
 import type { HostedServerController } from './HostedServer'
@@ -140,6 +140,8 @@ export class FriendsService {
   private readonly addonsSeen = new Map<string, { count: number; pending: boolean }>()
   /** The servers whose plugins or mods are being changed now. */
   private readonly addonsBusy = new Set<string>()
+  /** The working server has not read its new settings yet. */
+  private readonly configsChanged = new Set<string>()
   /** What did not let the active server start, by its log. */
   private culprit: { file: string; title: string } | null = null
 
@@ -256,7 +258,7 @@ export class FriendsService {
   private addonsSummary(saved: SavedHosted, running: boolean, active: boolean): HostedServerState['addons'] {
     if (!addonKind(saved)) return null
     const seen = this.addonsSeen.get(saved.id)
-    return { count: seen?.count ?? 0, restart: running && seen?.pending === true, busy: this.addonsBusy.has(saved.id), ...(active && this.culprit ? { culprit: this.culprit } : {}) }
+    return { count: seen?.count ?? 0, restart: running && (seen?.pending === true || this.configsChanged.has(saved.id)), busy: this.addonsBusy.has(saved.id), ...(active && this.culprit ? { culprit: this.culprit } : {}) }
   }
 
   private addonServer(id: string): AddonServer | null {
@@ -346,6 +348,24 @@ export class FriendsService {
     await this.lookAtAddons(id)
     this.publish()
     return list
+  }
+
+  /** Where the settings of the plugins or mods of this server are. */
+  async configs(id: string): Promise<ConfigPlace> {
+    const server = this.addonServer(id)
+    if (!server) throw new LauncherError('INVALID_INPUT', { details: 'this server has no plugins or mods' })
+    return { dir: server.dir, base: server.kind === 'plugin' ? 'plugins' : 'config', owners: await this.d.addons.owners(server) }
+  }
+
+  /** Changes a settings file. A working server learns about it at its next start, and only the owner decides when that is. */
+  async editConfigs<T extends { revision: string }>(id: string, revision: string, work: (place: ConfigPlace) => Promise<T>): Promise<T> {
+    if (this.mobs.busy === id || this.saved(id).change) throw new LauncherError('SERVER_BUSY')
+    const result = await work(await this.configs(id))
+    if (result.revision !== revision && !this.idle(id)) {
+      this.configsChanged.add(id)
+      this.publish()
+    }
+    return result
   }
 
   setLink(link: FriendsState['link']): void {
@@ -514,6 +534,7 @@ export class FriendsService {
       throw e
     }
     launch.asking = false
+    this.configsChanged.delete(id)
     const ready = this.d.server.start(join(this.d.serversDir, id), saved.config, features, spawned)
     ready.catch(() => undefined)
     this.publish()

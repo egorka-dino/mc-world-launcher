@@ -288,7 +288,7 @@ export default function PlayScreen({
           ) : destination === 'friends' && friends ? (
             <FriendsScreen bridge={bridge} friends={friends} gameLocked={launchLocked || accountBlocked} onNeedNickname={(start) => onNeedNickname(draft, start)} />
           ) : destination === 'catalog' ? (
-            <CatalogScreen key={JSON.stringify([settings?.gameDir, selected])} bridge={bridge.mods} version={selected} locked={launchLocked} />
+            <CatalogScreen key={JSON.stringify([settings?.gameDir, selected])} bridge={bridge.mods} configsBridge={bridge.configs} version={selected} locked={launchLocked} />
           ) : (
             <BuildsScreen
               versions={versions}

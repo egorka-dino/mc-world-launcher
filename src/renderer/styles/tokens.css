@@ -1032,6 +1032,128 @@ button.workspace-option:hover:enabled {
   justify-content: center;
   margin-top: 6px;
 }
+.config-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 360px;
+}
+.config-code {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius);
+}
+.config-code:focus-within {
+  border-color: var(--color-accent-3);
+}
+.config-code .cm-panels {
+  border-color: var(--color-border);
+  background: var(--color-panel-2);
+  color: var(--color-text);
+}
+.config-code .cm-search {
+  display: grid;
+  grid-template-columns: minmax(80px, 150px) repeat(3, auto) 1fr;
+  align-items: center;
+  justify-items: start;
+  gap: 4px;
+  padding: 6px 28px 6px 6px;
+}
+.config-code .cm-search [name='replace'].cm-textfield {
+  grid-column: 1;
+}
+.config-code .cm-search [name='replaceAll'] {
+  grid-column: 3 / -1;
+}
+.config-code .cm-search :is(.cm-textfield, .cm-button) {
+  min-height: 28px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-panel-3);
+  color: var(--color-text);
+  font: 13px var(--font-sans, inherit);
+}
+.config-code .cm-search .cm-textfield {
+  width: 100%;
+  background: var(--color-code-bg);
+}
+/* Case, whole words and patterns: more switches than a player needs. */
+.config-code .cm-search label {
+  display: none;
+}
+.config-code .cm-search [name='close'] {
+  right: 8px;
+  font-size: 18px;
+  color: var(--color-text-soft);
+}
+.config-code .cm-tooltip {
+  border-color: var(--color-border);
+  background: var(--color-panel-2);
+  color: var(--color-text);
+}
+.config-form {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 14px;
+  min-height: 0;
+  overflow: auto;
+}
+.config-field {
+  display: grid;
+  gap: 4px;
+  max-width: 520px;
+}
+.config-field label {
+  font-weight: 500;
+}
+.config-field small {
+  color: var(--color-text-soft);
+  font-size: 12px;
+}
+.config-field small.text-danger-text {
+  color: var(--color-danger-text);
+}
+.config-field[data-type='boolean'] {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+.config-field[data-type='boolean'] small {
+  grid-column: 1 / -1;
+}
+.config-field textarea {
+  padding-block: 8px;
+  resize: vertical;
+}
+.config-trouble {
+  margin: 10px 0 0;
+}
+.config-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 10px;
+}
+.config-left [role='tooltip'] {
+  right: auto;
+  left: 0;
+}
+.config-notice {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-soft);
+  font-size: 13px;
+}
+.config-problem {
+  color: var(--color-danger-text);
+  font-size: 13px;
+  text-decoration: underline;
+}
 @media (max-width: 700px) {
   .catalog-row {
     grid-template-columns: auto minmax(0, 1fr) auto;

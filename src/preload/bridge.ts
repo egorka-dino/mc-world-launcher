@@ -44,6 +44,12 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       list: (version) => call('mods:list', { version }),
       change: (request) => call('mods:change', request),
     },
+    configs: {
+      list: (target) => call('configs:list', { target }),
+      read: (target, path) => call('configs:read', { target, path }),
+      save: (target, path, revision, text, force) => call('configs:save', { target, path, revision, text, force }),
+      restore: (target, path, revision) => call('configs:restore', { target, path, revision }),
+    },
     world: {
       takeLink: () => call('world:takeLink'),
       play: (world) => call('world:play', world),

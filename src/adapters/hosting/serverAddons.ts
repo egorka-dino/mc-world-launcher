@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { AddonChange, ServerAddon } from '@shared/addons'
 import { LauncherError, isLauncherError } from '@shared/errors'
 import type { AddonKind } from '@shared/mods'
-import type { AddonMove, AddonServer, AddonsPort } from '@core/services/Addons'
+import type { AddonMove, AddonServer, AddonsPort, ConfigOwner } from '@core/services/Addons'
 import { MAX_MODS, addToSet, conflict, installedSchema, missing as absent, requires, unavailable, writeAtomic } from '../minecraft/modSet'
 import type { ModEntry } from '../minecraft/modSet'
 import { modHashSchema } from '../minecraft/modrinth'
@@ -149,6 +149,11 @@ export class ServerAddons implements AddonsPort {
         missing: isOn(f) ? this.missing(f, on) : [],
       }
     }).sort((a, b) => Number(b.source === 'launcher') - Number(a.source === 'launcher') || a.title.localeCompare(b.title, 'ru'))
+  }
+
+  async owners(server: AddonServer): Promise<ConfigOwner[]> {
+    const found = await this.locked(server.dir, async () => this.view(server, await this.manifest(server.dir)))
+    return found.map((f) => ({ key: f.file, ids: f.info?.ids ?? [], name: f.info?.name ?? '', enabled: isOn(f), locked: server.mobs && pinnedOf(f) !== undefined }))
   }
 
   private missing(one: Found, on: Found[]): string[] {

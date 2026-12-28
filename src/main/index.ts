@@ -172,6 +172,7 @@ function registerIpc(c: Container, update: UpdateService): void {
     settings: c.settings,
     listResourcePacks: c.listResourcePacks,
     mods: c.mods,
+    configs: c.configs,
     session: c.session,
     accounts: c.session.accounts,
     wardrobe: c.wardrobe,
