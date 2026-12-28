@@ -25,6 +25,10 @@ describe('redact', () => {
     expect(redact('--accessToken=plain-token-123')).toBe('--accessToken=<redacted>')
   })
 
+  it('removes the key of the pictures of the MC World catalog', () => {
+    expect(createRedactor()('GET https://mc-world.egorka.fun/api/plugins/images/a.png?ticket=abc.DEF-1&x=2 404')).toBe('GET https://mc-world.egorka.fun/api/plugins/images/a.png?ticket=<redacted>&x=2 404')
+  })
+
   it('removes secret values in JSON by key name', () => {
     const out = redact('{"refresh_token":"M.R3_BAY.abcdef","access_token":"at-123","user_code":"ABCD-EFGH","name":"Steve","n":5}')
     expect(out).not.toMatch(/M\.R3_BAY|at-123|ABCD-EFGH/)

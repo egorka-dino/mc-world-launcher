@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { REQUEST_NOT_SENT } from '@core/ports'
-import type { AccountProfile, AccountTokens, McWorldAccountApi, McWorldWardrobeApi } from '@core/ports'
+import type { AccountProfile, AccountTokens, McWorldAccountApi, McWorldPluginsApi, McWorldWardrobeApi } from '@core/ports'
 import { LauncherError } from '@shared/errors'
+import { pluginSchema, pluginsReplySchema } from '@shared/plugins'
+import type { Plugin } from '@shared/plugins'
 import { usernameSchema } from '@shared/settings'
 import { serverPlayerNamesSchema } from '@shared/servers'
 import {
@@ -10,6 +12,7 @@ import {
   wardrobeStateSchema,
 } from '@shared/wardrobe'
 import type { WardrobeKind, WardrobePage, WardrobeSelection } from '@shared/wardrobe'
+import { readLimited } from '../http/readLimited'
 import { createPkce, listenForCallback } from './loopback'
 
 export const MC_WORLD_ORIGIN = 'https://mc-world.egorka.fun'
@@ -68,7 +71,7 @@ class Quiet {
   }
 }
 
-export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
+export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi, McWorldPluginsApi {
   constructor(
     private readonly openExternal: (url: string) => Promise<void>,
     private readonly request: typeof fetch = fetch,
@@ -213,6 +216,44 @@ export class McWorldApi implements McWorldAccountApi, McWorldWardrobeApi {
       throw new LauncherError('ACCOUNT_UNAVAILABLE', { details: 'unexpected wardrobe conflict reply' })
     }
     return this.wardrobeFailure(response)
+  }
+
+  async features(token: string): Promise<string[]> {
+    const { features } = this.parse(z.object({ features: z.array(z.string()) }), await this.bearerJson(await this.get('/api/launcher/features', token)))
+    return features
+  }
+
+  async plugins(token: string, place: { minecraft: string; side: 'client' | 'server' }): Promise<Plugin[]> {
+    const { plugins } = this.parse(pluginsReplySchema, await this.pluginJson(await this.get(`/api/launcher/plugins?${new URLSearchParams(place)}`, token)))
+    return plugins.map((plugin) => this.withPictures(plugin))
+  }
+
+  async plugin(token: string, slug: string): Promise<Plugin> {
+    return this.withPictures(this.parse(pluginSchema, await this.pluginJson(await this.get(`/api/launcher/plugins/${encodeURIComponent(slug)}`, token))))
+  }
+
+  /** The same 404 for a guest, an account without the feature and an unknown plugin. */
+  private async pluginJson(response: Response): Promise<unknown> {
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new LauncherError(response.status === 404 ? 'MOD_UNAVAILABLE' : 'ACCOUNT_UNAVAILABLE', { details: `plugins HTTP ${response.status}` })
+    }
+    try {
+      return JSON.parse(Buffer.from(await readLimited(response, 16 * 1024 * 1024)).toString('utf8')) as unknown
+    } catch {
+      // The reply carries keys of pictures: nothing of it goes further.
+      throw new LauncherError('ACCOUNT_UNAVAILABLE', { details: 'plugins reply' })
+    }
+  }
+
+  /** Pictures only from the site itself. */
+  private withPictures(plugin: Plugin): Plugin {
+    const own = (value: string | null): string | null => {
+      if (value === null || !URL.canParse(value)) return null
+      const url = new URL(value)
+      return url.origin === this.origin && url.pathname.startsWith('/api/plugins/images/') && !url.username && !url.password ? url.href : null
+    }
+    return { ...plugin, icon: own(plugin.icon), cover: own(plugin.cover), gallery: plugin.gallery.flatMap(({ url, alt }) => { const picture = own(url); return picture ? [{ url: picture, alt }] : [] }) }
   }
 
   /** 401 rotates the access token once (McWorldAccounts.authorized); 403 means this grant predates wardrobe consent. */

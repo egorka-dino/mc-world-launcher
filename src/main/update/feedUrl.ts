@@ -39,7 +39,7 @@ export function resolveSiteOrigin(env: NodeJS.ProcessEnv): string {
  * Local update test only (same compile-time switch): where the test instance keeps its data and which DevTools port it
  * opens. Both are `undefined` in every other build.
  */
-export function e2eOverrides(env: NodeJS.ProcessEnv): { coordinatorUrl?: string; onlyCandidates?: string; userDataDir?: string; debugPort?: string; autoApply?: boolean; quitAfterCheck?: boolean; shotDir?: string; uiShotDir?: string; updatePublicKey?: string; openVia?: string } {
+export function e2eOverrides(env: NodeJS.ProcessEnv): { coordinatorUrl?: string; onlyCandidates?: string; userDataDir?: string; debugPort?: string; autoApply?: boolean; quitAfterCheck?: boolean; shotDir?: string; uiShotDir?: string; updatePublicKey?: string; openVia?: string; releasesVia?: string } {
   if (typeof __MCWL_E2E__ === 'undefined' || !__MCWL_E2E__) return {}
   return {
     ...(env['MCWL_E2E_USER_DATA'] ? { userDataDir: env['MCWL_E2E_USER_DATA'] } : {}),
@@ -57,5 +57,7 @@ export function e2eOverrides(env: NodeJS.ProcessEnv): { coordinatorUrl?: string;
     // Instead of the system browser, hand URLs to a loopback helper (`<helper>?url=…`) that plays the person in the browser:
     // the wardrobe mock's `/__mock/open`, or a helper that signs in to a locally running site and presses «Разрешить».
     ...(env['MCWL_E2E_OPEN_VIA'] && /^http:\/\/127\.0\.0\.1:\d+\//.test(env['MCWL_E2E_OPEN_VIA']) ? { openVia: env['MCWL_E2E_OPEN_VIA'] } : {}),
+    // A loopback stand-in for the files of GitHub releases (`<helper>?url=…`).
+    ...(env['MCWL_E2E_RELEASES_VIA'] && /^http:\/\/127\.0\.0\.1:\d+\//.test(env['MCWL_E2E_RELEASES_VIA']) ? { releasesVia: env['MCWL_E2E_RELEASES_VIA'] } : {}),
   }
 }

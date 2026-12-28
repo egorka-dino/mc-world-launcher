@@ -18,6 +18,10 @@ afterSign: build/adhoc-sign.cjs
 mac:
   category: public.app-category.games
   icon: resources/icon.icns
+  # macOS asks in the name of the launcher, because it starts the game: without these words (and, once the hardened runtime is on, the
+  # audio-input entitlement) a mod with voice hears only silence.
+  extendInfo:
+    NSMicrophoneUsageDescription: Микрофон нужен модам с голосом. Звук слышит игра, лаунчер его не записывает.
   # The in-place updater runs this script from Resources.
   extraResources:
     - from: build/mac-apply-update.sh

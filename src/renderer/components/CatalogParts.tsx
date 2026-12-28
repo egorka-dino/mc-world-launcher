@@ -42,7 +42,7 @@ export function CatalogMore({ busy, onClick }: { busy: boolean; onClick(): void 
 }
 
 /** One project or file: the picture, the words, the page of the project when there is one, and what can be done (`children`). */
-export function CatalogRow({ bridge, mod, kind, version, installedVersion, about, badges, disabled, open, onToggle, children }: {
+export function CatalogRow({ bridge, mod, kind, version, installedVersion, about, badges, disabled, open, onToggle, page, children }: {
   bridge: LauncherBridge['mods']
   /** `id` null — a file that is not from Modrinth. */
   mod: { id: string | null; title: string; icon: string | null; downloads?: number }
@@ -54,10 +54,12 @@ export function CatalogRow({ bridge, mod, kind, version, installedVersion, about
   disabled: boolean
   open: boolean
   onToggle(): void
+  /** What opens under the row instead of the page on Modrinth. */
+  page?: ReactNode
   children: ReactNode
 }) {
   const detailsId = useId()
-  const { id, title } = mod
+  const { id, title } = mod, more = Boolean(page) || id !== null
   return (
     <li className="catalog-row" data-disabled={disabled || undefined}>
       <CatalogIcon icon={mod.icon} />
@@ -73,18 +75,18 @@ export function CatalogRow({ bridge, mod, kind, version, installedVersion, about
         <span className="sr-only">{t('catalog.downloads', { count: whole.format(mod.downloads) })}</span>
       </span>}
       <div className="catalog-actions" aria-live="polite">
-        {id !== null && (
+        {more && (
           <IconButton label={t(open ? 'catalog.collapse' : 'catalog.expand', { name: title })} aria-expanded={open} aria-controls={detailsId} onClick={onToggle}>
             <ChevronDown size={17} aria-hidden />
           </IconButton>
         )}
         {children}
       </div>
-      {id !== null && (
+      {more && (
         <div id={detailsId} className="catalog-project" hidden={!open}>
-          {open && <Suspense fallback={<StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.loadingDetails')} />}>
+          {open && (page || (id !== null && <Suspense fallback={<StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.loadingDetails')} />}>
             <CatalogProjectDetails key={`${version}:${kind}:${id}`} bridge={bridge} id={id} kind={kind} version={version} />
-          </Suspense>}
+          </Suspense>))}
         </div>
       )}
     </li>

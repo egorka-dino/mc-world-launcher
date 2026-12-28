@@ -23,6 +23,13 @@ const devCsp = {
   },
 }
 
+/** Only the local test build: pictures from the stand-in of the site. */
+const e2eCsp = {
+  name: 'mcwl-e2e-csp',
+  apply: 'build' as const,
+  transformIndexHtml: (html: string) => html.replace("img-src 'self' data:", "img-src 'self' data: http://127.0.0.1:*"),
+}
+
 export default defineConfig(({ mode }) => ({
   main: {
     resolve: { alias },
@@ -44,6 +51,6 @@ export default defineConfig(({ mode }) => ({
   },
   renderer: {
     resolve: { alias },
-    plugins: [react(), tailwindcss(), devCsp],
+    plugins: [react(), tailwindcss(), devCsp, ...(mode === 'e2e' ? [e2eCsp] : [])],
   },
 }))

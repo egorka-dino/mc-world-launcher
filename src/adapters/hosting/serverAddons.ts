@@ -4,10 +4,11 @@ import { basename, join } from 'node:path'
 import { z } from 'zod'
 import type { AddonChange, ServerAddon } from '@shared/addons'
 import { LauncherError, isLauncherError } from '@shared/errors'
+import { pluginSlug } from '@shared/mods'
 import type { AddonKind } from '@shared/mods'
 import type { AddonMove, AddonServer, AddonsPort, ConfigOwner } from '@core/services/Addons'
-import { MAX_MODS, addToSet, conflict, installedSchema, missing as absent, requires, unavailable, writeAtomic } from '../minecraft/modSet'
-import type { ModEntry } from '../minecraft/modSet'
+import { MAX_MODS, addPlugin, addProject, conflict, installedSchema, missing as absent, requires, unavailable, writeAtomic } from '../minecraft/modSet'
+import type { ModEntry, PluginSource } from '../minecraft/modSet'
 import { modHashSchema } from '../minecraft/modrinth'
 import type { Modrinth } from '../minecraft/modrinth'
 import { readJar } from './jarInfo'
@@ -77,8 +78,8 @@ export class ServerAddons implements AddonsPort {
   private readonly busy = new Set<string>()
   private readonly known = new Map<string, Read & { stamp: string }>()
 
-  /** `retryMs` — how long Windows may hold a file after the end of the server. */
-  constructor(private readonly source: Modrinth, private readonly retryMs = 5000) {}
+  /** `source` — Modrinth, `plugins` — the MC World catalog, `retryMs` — how long Windows may hold a file after the end of the server. */
+  constructor(private readonly source: Modrinth, private readonly retryMs = 5000, private readonly plugins?: PluginSource) {}
 
   // --- reading ----------------------------------------------------------------------------------------------------
 
@@ -145,7 +146,7 @@ export class ServerAddons implements AddonsPort {
       return {
         file: f.file, id: pinned?.project ?? project?.id ?? null, title: titleOf(f), description: project?.description ?? f.info?.description ?? '',
         icon: project?.icon ?? null, version: project?.version ?? f.info?.version ?? '', enabled: isOn(f),
-        source: pinned ? 'launcher' : !f.item ? 'own' : project ? 'modrinth' : 'file', friends: project?.friends === true,
+        source: pinned ? 'launcher' : !f.item ? 'own' : !project ? 'file' : pluginSlug(project.id) === null ? 'modrinth' : 'mcworld', friends: project?.friends === true,
         missing: isOn(f) ? this.missing(f, on) : [],
       }
     }).sort((a, b) => Number(b.source === 'launcher') - Number(a.source === 'launcher') || a.title.localeCompare(b.title, 'ru'))
@@ -153,7 +154,7 @@ export class ServerAddons implements AddonsPort {
 
   async owners(server: AddonServer): Promise<ConfigOwner[]> {
     const found = await this.locked(server.dir, async () => this.view(server, await this.manifest(server.dir)))
-    return found.map((f) => ({ key: f.file, ids: f.info?.ids ?? [], name: f.info?.name ?? '', enabled: isOn(f), locked: server.mobs && pinnedOf(f) !== undefined }))
+    return found.map((f) => ({ key: f.file, ids: f.info?.ids ?? [], name: f.info?.name ?? '', enabled: isOn(f), locked: server.mobs && pinnedOf(f) !== undefined, files: f.item?.project?.config }))
   }
 
   private missing(one: Found, on: Found[]): string[] {
@@ -254,7 +255,7 @@ export class ServerAddons implements AddonsPort {
 
   async change(server: AddonServer, change: AddonChange, idle: () => boolean): Promise<void> {
     await this.exclusive(server, async () => {
-      if (change.action === 'install') return this.install(server, change.project, idle)
+      if (change.action === 'install') return this.install(server, change.project, idle, true)
       const project = await this.locked(server.dir, async () => {
         const manifest = await this.manifest(server.dir), found = await this.view(server, manifest)
         const one = found.find((f) => f.file === change.file)
@@ -305,16 +306,18 @@ export class ServerAddons implements AddonsPort {
   }
 
   /** Everything is downloaded and checked beside the server first; only then the list changes, at once. */
-  private async install(server: AddonServer, id: string, idle: () => boolean): Promise<void> {
+  private async install(server: AddonServer, id: string, idle: () => boolean, latest = false): Promise<void> {
     const { dir, kind } = server
     const pinned = server.mobs && MOB_PLUGINS.find((plugin) => plugin.project === id)
     if (pinned) throw locked(pinned.title)
     const mods = await this.locked(dir, async () => this.projects(server, await this.view(server, await this.manifest(dir))))
-    const downloads = await addToSet(this.source, kind, server.version, id, mods)
+    const slug = latest ? pluginSlug(id) : null, sources = { modrinth: this.source, plugins: this.plugins }
+    const downloads = slug === null ? await addProject(sources, kind, server.version, id, mods) : await addPlugin(sources, kind, server.version, slug, mods)
     const stage = await realFolder(dir, [STAGE]), fresh: { entry: ModEntry; info: JarInfo; name: string; from: string }[] = []
-    for (const [entry, file] of downloads) {
-      const temp = join(stage, `${randomUUID()}.tmp`), from = `${entry.hash.slice(0, 32)}.jar`
-      await this.source.download(file, temp)
+    for (const { entry, name, fetch } of downloads) {
+      const temp = join(stage, `${randomUUID()}.tmp`)
+      entry.hash = await fetch(temp)
+      const from = `${entry.hash.slice(0, 32)}.jar`
       const info = (await this.read(temp, kind))?.info
       this.known.delete(temp)
       if (!info) throw unavailable()
@@ -324,7 +327,7 @@ export class ServerAddons implements AddonsPort {
         continue
       }
       await rename(temp, join(stage, from))
-      fresh.push({ entry, info, name: jarName(file.filename, entry.versionId), from })
+      fresh.push({ entry, info, name: jarName(name, entry.versionId), from })
     }
 
     await this.locked(dir, async () => {
@@ -332,7 +335,14 @@ export class ServerAddons implements AddonsPort {
       let { changes } = manifest
       let { items } = manifest
       const taken = new Set(found.map((f) => fold(f.file)))
-      const on = found.filter(isOn)
+      const old = found.filter((f) => pluginSlug(f.item?.project?.id ?? '') !== null && fresh.some(({ entry }) => entry.id === f.item!.project!.id && entry.hash !== f.hash))
+      const on = found.filter((f) => isOn(f) && !old.includes(f))
+      // The earlier version gives its place up together with the arrival of the new one.
+      for (const one of old) {
+        taken.delete(fold(one.file))
+        changes = this.changed(changes, one, null)
+        if (one.staged) items = items.filter((item) => item !== one.item)
+      }
       // What was there already and has to work now.
       for (const entry of mods.values()) {
         const one = entry.enabled && found.find((f) => f.item?.project?.id === entry.id && f.hash === entry.hash)
@@ -352,10 +362,10 @@ export class ServerAddons implements AddonsPort {
         if (root && twin) throw twice(titleOf(twin))
         // The owner has put what is required there: a second copy would stop the server.
         if (pin || twin) continue
-        const file = freeName(name, true, taken)
+        const file = freeName(name, entry.enabled, taken)
         taken.add(fold(file))
         const { hash } = entry, project = itemSchema.shape.project.parse(entry)
-        items = [...items.filter((item) => item.hash !== hash), { hash, file, project }]
+        items = [...items.filter((item) => item.hash !== hash), { hash, file: baseOf(file), project }]
         changes = [...changes.filter((c) => !c.staged || c.from !== from), { staged: true, from, hash, to: file }]
       }
       await this.commit(server, { items, changes }, idle)

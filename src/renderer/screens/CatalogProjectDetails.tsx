@@ -1,40 +1,17 @@
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, Download, ExternalLink, Gamepad2, LoaderCircle, RotateCw } from 'lucide-react'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { Download, ExternalLink, Gamepad2, LoaderCircle, RotateCw } from 'lucide-react'
 import type { LauncherBridge } from '@shared/ipc'
 import { MAX_CATALOG_BODY } from '@shared/mods'
-import type { CatalogDetails, ModDetailsRequest } from '@shared/mods'
+import type { ModDetailsRequest } from '@shared/mods'
 import { invoke } from '../bridge'
+import { Gallery } from '../components/Gallery'
+import { SafeMarkdown } from '../components/SafeMarkdown'
 import { StatusIcon } from '../components/Status'
 import { Button, IconButton } from '../components/ui/Button'
 import { catalogCategories } from '../i18n/catalogCategories'
 import { t } from '../i18n/t'
 
 const whole = new Intl.NumberFormat('ru')
-const markdownPlugins = [remarkGfm]
-
-function Gallery({ images }: { images: CatalogDetails['gallery'] }) {
-  const [index, setIndex] = useState(0)
-  const image = images[index]
-  if (!image) return null
-  const label = t('catalog.screenshot', { index: index + 1, total: images.length })
-
-  return (
-    <figure className="catalog-gallery">
-      <img src={image.url} alt={image.title || label} referrerPolicy="no-referrer" />
-      {images.length > 1 && <figcaption className="catalog-gallery-nav">
-        <IconButton label={t('catalog.previousScreenshot')} tooltip="top" onClick={() => setIndex((index + images.length - 1) % images.length)}>
-          <ChevronLeft size={17} aria-hidden />
-        </IconButton>
-        <span aria-live="polite" aria-label={label}>{index + 1} / {images.length}</span>
-        <IconButton label={t('catalog.nextScreenshot')} tooltip="top" onClick={() => setIndex((index + 1) % images.length)}>
-          <ChevronRight size={17} aria-hidden />
-        </IconButton>
-      </figcaption>}
-    </figure>
-  )
-}
 
 function Readme({ body, id, bridge }: { body: string; id: string; bridge: LauncherBridge['mods'] }) {
   const [translation, setTranslation] = useState<string>()
@@ -56,14 +33,7 @@ function Readme({ body, id, bridge }: { body: string; id: string; bridge: Launch
           {t(original ? 'catalog.showTranslation' : 'catalog.showOriginal')}
         </Button>
       )}
-      <Markdown
-        skipHtml
-        remarkPlugins={markdownPlugins}
-        components={{
-          a: ({ children }) => children,
-          img: ({ alt }) => alt || null,
-        }}
-      >{localized ? translation : body}</Markdown>
+      <SafeMarkdown>{localized ? translation : body}</SafeMarkdown>
     </div>
   )
 }

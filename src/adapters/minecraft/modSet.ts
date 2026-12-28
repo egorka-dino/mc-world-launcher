@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { rename, rm, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { LauncherError } from '@shared/errors'
-import { catalogModSchema, modIdSchema } from '@shared/mods'
+import { configFileSchema } from '@shared/configs'
+import { catalogModSchema, modIdSchema, pluginId } from '@shared/mods'
 import type { SourceKind } from '@shared/mods'
+import type { Plugin, PluginFile, PluginKind, PluginVersion } from '@shared/plugins'
 import { compatibleMod, dependencySchema, jarFile, listsOtherLoaders, modHashSchema } from './modrinth'
 import type { ModDependency, ModVersion, Modrinth } from './modrinth'
 
@@ -14,6 +16,8 @@ export const installedSchema = catalogModSchema.extend({
   hash: modHashSchema,
   enabled: z.boolean(),
   dependencies: z.array(dependencySchema),
+  /** The settings files the author has described (MC World catalog). */
+  config: z.array(configFileSchema).optional(),
 })
 export type ModEntry = z.infer<typeof installedSchema>
 export type ModDownload = NonNullable<ReturnType<typeof jarFile>>
@@ -92,5 +96,44 @@ export async function addToSet(source: Modrinth, kind: SourceKind, gameVersion: 
       item.dependencies.some((dep) => dep.dependency_type === 'incompatible' && requires(dep, other)))
     if (incompatible) throw conflict(incompatible.title)
   }
+  return downloads
+}
+
+/** The MC World catalog. */
+export interface PluginSource {
+  /** The newest version for this place, asked now: the site may have taken the access or the plugin away. */
+  find(slug: string, kind: PluginKind, gameVersion: string): Promise<{ plugin: Plugin; version: PluginVersion }>
+  /** Checks the size and the SHA-256; returns the SHA-512. */
+  download(file: PluginFile, destination: string): Promise<string>
+}
+export interface Sources { modrinth: Modrinth; plugins?: PluginSource | undefined }
+/** `fetch` writes the checked file and returns its SHA-512. */
+export interface Download { entry: ModEntry; name: string; fetch(destination: string): Promise<string> }
+
+export async function addProject({ modrinth }: Sources, kind: SourceKind, gameVersion: string, id: string, mods: Map<string, ModEntry>): Promise<Download[]> {
+  return [...await addToSet(modrinth, kind, gameVersion, id, mods)].map(([entry, file]) => ({
+    entry, name: file.filename, fetch: async (destination) => { await modrinth.download(file, destination); return entry.hash },
+  }))
+}
+
+/** Adds or updates a plugin of MC World with what it requires from Modrinth. The `hash` of its entry is known only after `fetch`. */
+export async function addPlugin(sources: Sources, kind: PluginKind, gameVersion: string, slug: string, mods: Map<string, ModEntry>): Promise<Download[]> {
+  const { modrinth, plugins } = sources, id = pluginId(slug)
+  if (!plugins) throw unavailable()
+  const { plugin, version } = await plugins.find(slug, kind, gameVersion)
+  // Published versions never change, so the hash of the file says it all.
+  const versionId = `mcw${version.file.sha256.slice(0, 29)}`, current = mods.get(id)
+  if (current?.versionId === versionId) return addProject(sources, kind, gameVersion, id, mods)
+  if (!current && mods.size >= MAX_MODS) throw unavailable()
+  const needs = await Promise.all(version.dependencies.map(({ project }) => modrinth.resolve(project)))
+  const entry: ModEntry = {
+    id, title: plugin.name, description: plugin.summary, icon: null, downloads: 0, version: version.version, versionId, hash: '',
+    // An update leaves what is turned off so.
+    enabled: current?.enabled ?? true, config: version.config, ...(kind === 'server-mod' && plugin.side === 'both' ? { friends: true } : {}),
+    dependencies: needs.map((project) => ({ dependency_type: 'required', project_id: project })),
+  }
+  mods.set(id, entry)
+  const downloads: Download[] = [{ entry, name: version.file.name, fetch: (destination) => plugins.download(version.file, destination) }]
+  if (entry.enabled) for (const project of needs) downloads.push(...await addProject(sources, kind, gameVersion, project, mods))
   return downloads
 }

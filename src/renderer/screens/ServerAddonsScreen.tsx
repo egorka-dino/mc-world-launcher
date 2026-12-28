@@ -12,7 +12,10 @@ import { ErrorLine } from '../components/ErrorLine'
 import { typeLabel } from '../components/HostedServerDialog'
 import { StatusIcon } from '../components/Status'
 import { Button, IconButton } from '../components/ui/Button'
+import { PluginList, PluginUpdate, pluginPage } from '../components/PluginList'
 import { useCatalogSearch, useTranslations } from '../hooks/useCatalog'
+import { updateOf, usePlugins } from '../hooks/usePlugins'
+import logo from '../assets/logo.png'
 import { errorCopy, t } from '../i18n/t'
 
 const ConfigsScreen = lazy(() => import('./ConfigsScreen'))
@@ -30,7 +33,7 @@ function rowKeys(items: readonly ServerAddon[]): string[] {
 /** The plugins (Paper) or mods (Fabric) of one own server. */
 export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: LauncherBridge; server: HostedServerState; onBack(): void }) {
   const kind = addonKind(server) ?? 'plugin', { version } = server.config, { count, restart, busy, culprit } = server.addons!
-  const [view, setView] = useState<'installed' | 'browse'>('installed')
+  const [chosen, setView] = useState<'installed' | 'browse' | 'mcworld'>('installed')
   const [list, setList] = useState<ServerAddon[]>()
   const [listError, setListError] = useState<PublicError>()
   const [changeError, setChangeError] = useState<PublicError>()
@@ -41,6 +44,9 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
   const [configs, setConfigs] = useState<{ owner: { key: string; title: string } | null }>()
   const target = useMemo(() => ({ kind: 'server' as const, id: server.id }), [server.id])
   const installedTab = useRef<HTMLButtonElement>(null)
+  const plugins = usePlugins(bridge, kind, version), pluginOf = new Map(plugins?.map((plugin) => [plugin.id, plugin]))
+  // The catalog may go away while it is open.
+  const view = chosen === 'mcworld' && !plugins ? 'browse' : chosen
   const search = useCatalogSearch(bridge.mods, kind, version, view === 'browse')
 
   // The list is on the disk: a restart, the site or the owner may have changed it.
@@ -72,17 +78,17 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
   }
   const change = (key: string, request: AddonChange) => run(key, () => bridge.friends.addonChange(server.id, request))
 
-  function show(next: typeof view) {
+  function show(next: typeof chosen) {
     setView(next)
     setExpanded(undefined)
     setChangeError(undefined)
   }
 
-  const error = view === 'installed' ? listError : search.error
+  const error = view === 'installed' ? listError : view === 'browse' ? search.error : undefined
   const found = search.page?.items
-  const items = view === 'installed' ? list : found
+  const items = view === 'installed' ? list : view === 'browse' ? found : []
   const keys = rowKeys(list ?? [])
-  const installed = new Set(list?.map(({ id }) => id))
+  const installed = new Map(list?.map((addon) => [addon.id, addon]))
   const banner = restart && (
     <div className="addon-restart" role="status">
       <span>{t('addons.restart')}</span>
@@ -121,6 +127,7 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
       <div className="addon-tabs">
         <Button ref={installedTab} aria-pressed={view === 'installed'} onClick={() => show('installed')}>{t('addons.installed')}</Button>
         <Button aria-pressed={view === 'browse'} onClick={() => show('browse')}>{t('addons.browse')}</Button>
+        {plugins && <Button aria-pressed={view === 'mcworld'} onClick={() => show('mcworld')}><img src={logo} alt="" className="plugin-logo" />{t('plugins.title')}</Button>}
         <Button className="ml-auto" title={t('addons.fileHint')} disabled={working} onClick={() => void run('file', () => bridge.friends.addonFile(server.id)).then((added) => { if (added) show('installed') })}>
           {changing === 'file' ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Plus size={16} aria-hidden />}
           {t('addons.file')}
@@ -135,18 +142,26 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
         </div>
       )}
       {!items && !error && <div className="workspace-state" role="status"><StatusIcon icon={LoaderCircle} spin tone="busy" label={t('addons.loading')} /></div>}
-      {items?.length === 0 && !error && (
+      {view !== 'mcworld' && items?.length === 0 && !error && (
         <p className="workspace-state">{t(view === 'browse' ? 'addons.nothing' : kind === 'plugin' ? 'addons.noPlugins' : 'addons.noMods')}</p>
+      )}
+      {view === 'mcworld' && plugins && (
+        <PluginList
+          bridge={bridge.mods} plugins={plugins} kind={kind} version={version} installed={installed} changing={changing} busy={working || !list}
+          onInstall={({ id }) => void change(id, { action: 'install', project: id })}
+          onEnable={({ id }) => { const local = installed.get(id); if (local) void change(id, { action: 'enable', file: local.file }) }}
+        />
       )}
       {view === 'installed' && list && list.length > 0 && (
         <ul className="workspace-panel catalog-list" aria-label={t('addons.installed')}>
           {list.map((addon, index) => {
-            const key = keys[index]!, { title, file, source } = addon
+            const key = keys[index]!, { title, file, source } = addon, plugin = source === 'mcworld' ? pluginOf.get(addon.id!) : undefined, update = updateOf(plugin, addon)
             return (
               <CatalogRow
                 key={key}
                 bridge={bridge.mods}
-                mod={source === 'launcher' ? { id: null, title, icon: null } : { id: addon.id, title, icon: addon.icon }}
+                page={pluginPage(plugin)}
+                mod={source === 'launcher' || source === 'mcworld' ? { id: null, title, icon: plugin?.icon ?? null } : { id: addon.id, title, icon: addon.icon }}
                 kind={kind}
                 version={version}
                 installedVersion={addon.version}
@@ -155,7 +170,7 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
                 open={expanded === key}
                 onToggle={() => setExpanded(expanded === key ? undefined : key)}
                 badges={<>
-                  {addon.friends && <span className="catalog-tag">{t('addons.friends')}</span>}
+                  {addon.friends && <span className="catalog-tag">{t(source === 'mcworld' ? 'plugins.friends' : 'addons.friends')}</span>}
                   {culprit?.file === file && <StatusIcon icon={CircleAlert} tone="error" label={errorCopy(server.error!).title} />}
                   {addon.missing.length > 0 && <StatusIcon icon={TriangleAlert} tone="warn" label={t('addons.missing', { names: addon.missing.join(', ') })} />}
                 </>}
@@ -163,6 +178,7 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
                 {changing === key && <StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.working', { name: title })} />}
                 {source === 'launcher' ? <StatusIcon icon={Lock} tone="idle" size={17} className="addon-mark" label={t('addons.launcher')} /> : (
                   <>
+                    {update && <PluginUpdate name={title} version={update} disabled={working} onClick={() => void change(key, { action: 'install', project: addon.id! })} />}
                     <IconButton label={t('configs.open', { name: title })} onClick={() => setConfigs({ owner: { key: file, title } })}><SlidersHorizontal size={17} aria-hidden /></IconButton>
                     <input
                       type="checkbox"

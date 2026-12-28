@@ -9,6 +9,7 @@ const valid: Record<IpcPayloadChannel, unknown> = {
   'mods:translations': { field: 'summary', items: [{ id: 'AANobbMI', text: 'Performance mod' }] },
   'mods:list': { version: '1.21.1' },
   'mods:change': { kind: 'mod', version: '1.21.1', id: 'AANobbMI', action: 'install' },
+  'plugins:list': { kind: 'server-mod', version: '26.3' },
   'configs:list': { target: { kind: 'game', version: '26.3' } },
   'configs:read': { target: { kind: 'server', id: 'srv-1' }, path: 'plugins/Chunky/config.yml' },
   'configs:save': { target: { kind: 'server', id: 'srv-1' }, path: 'config/lithium.properties', revision: 'a'.repeat(64), text: 'a=1', force: false },

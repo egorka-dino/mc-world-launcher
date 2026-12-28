@@ -23,6 +23,7 @@ const E2E_ENV = {
   MCWL_SERVERS_URL: 'http://127.0.0.1:1/servers',
   MCWL_SITE_ORIGIN: 'http://127.0.0.1:2',
   MCWL_E2E_OPEN_VIA: 'http://127.0.0.1:3/__mock/open',
+  MCWL_E2E_RELEASES_VIA: 'http://127.0.0.1:4/__mock/release',
   MCWL_E2E_USER_DATA: '/tmp/mcwl-e2e',
   MCWL_E2E_DEBUG_PORT: '9229',
   MCWL_E2E_AUTO_APPLY: '1',
@@ -69,6 +70,10 @@ describe('production bundle', () => {
     const text = jsFiles(join(out, 'main')).map((f) => readFileSync(f, 'utf8')).join('\n')
     expect(text).toMatch(/MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=/) // ed25519 SubjectPublicKeyInfo, base64
     expect(text).not.toMatch(/MC4CAQAwBQYDK2VwBCIEI|MCWL_UPDATE_SIGNING_KEY/)
+  })
+
+  it('the window takes pictures only from the site and Modrinth', () => {
+    expect(readFileSync(join(out, 'renderer', 'index.html'), 'utf8')).toContain("img-src 'self' data: https://mc-world.egorka.fun https://cdn.modrinth.com;")
   })
 
   it('the renderer bundle contains no fake bridge', () => {

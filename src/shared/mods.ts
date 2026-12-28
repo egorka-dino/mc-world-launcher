@@ -2,6 +2,13 @@ import { z } from 'zod'
 import { versionIdSchema } from './versions'
 
 export const modIdSchema = z.string().regex(/^[A-Za-z0-9]{1,32}$/)
+export const pluginSlugSchema = z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+const PLUGIN = 'mcw:'
+/** A project of Modrinth, or `mcw:<slug>` of the MC World catalog. */
+export const projectIdSchema = z.union([modIdSchema, z.string().startsWith(PLUGIN).refine((id) => pluginSlugSchema.safeParse(id.slice(PLUGIN.length)).success)])
+export const pluginId = (slug: string): string => PLUGIN + slug
+/** null — a project of Modrinth. */
+export const pluginSlug = (id: string): string | null => (id.startsWith(PLUGIN) ? id.slice(PLUGIN.length) : null)
 export const MOD_PAGE_SIZE = 20
 export const catalogKindSchema = z.enum(['mod', 'shader', 'resourcepack'])
 /** What the owner of a server puts on it: a Paper plugin or a Fabric mod that works on the server side. */
@@ -31,7 +38,7 @@ export const catalogTranslationSchema = z.discriminatedUnion('field', [
 ])
 export const modChangeSchema = modListSchema.extend({
   kind: catalogKindSchema,
-  id: modIdSchema,
+  id: projectIdSchema,
   action: z.enum(['install', 'enable', 'disable', 'remove']),
 }).strict()
 
@@ -43,7 +50,7 @@ export interface CatalogTranslation { id: string; text: string }
 export type ModChange = z.infer<typeof modChangeSchema>
 
 export const catalogModSchema = z.object({
-  id: modIdSchema,
+  id: projectIdSchema,
   title: z.string(),
   description: z.string(),
   icon: z.string().nullable(),

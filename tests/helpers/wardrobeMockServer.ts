@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { paintCape, paintSkin } from './skinArt'
+import { PluginSite } from './pluginSite'
 
 /**
  * A local stand-in for the MC World site with the launcher contract (sign-in, `/api/launcher/me` and the wardrobe), for
@@ -93,6 +94,7 @@ export async function startWardrobeMock(options: { accounts?: MockAccount[]; por
   const access = new Map<string, Grant>()
   const refresh = new Map<string, Grant>()
   const log: string[] = []
+  const plugins = new PluginSite()
   let origin = ''
 
   const issue = (grant: Grant) => {
@@ -103,6 +105,8 @@ export async function startWardrobeMock(options: { accounts?: MockAccount[]; por
     refresh.set(refreshToken, grant)
     return { access_token: accessToken, refresh_token: refreshToken, expires_in: 900, token_type: 'bearer', scope: grant.scope.join(' ') }
   }
+
+  const tokenOf = (req: IncomingMessage) => access.get(req.headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? '')
 
   function bearer(req: IncomingMessage, res: ServerResponse, scope: string): Grant | null {
     const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
@@ -228,11 +232,14 @@ export async function startWardrobeMock(options: { accounts?: MockAccount[]; por
         const account = accounts.find((item) => item.subject === grant.subject)!
         return json(res, 200, { nickname: account.nickname, displayName: account.displayName, avatarUrl: null })
       }
+      if (req.method === 'GET' && await plugins.answer(url, origin, (scope) => bearer(req, res, scope)?.subject ?? null, () => tokenOf(req)?.subject ?? null, res)) return
       const wardrobeMatch = url.pathname.match(/^\/api\/launcher\/wardrobe\/([a-z]+)$/)
       if (wardrobeMatch && (req.method === 'GET' || req.method === 'PUT')) return wardrobe(req, res, url, wardrobeMatch[1]!)
       if (req.method === 'POST' && url.pathname === '/__mock/config') {
         // Test control: switch the approving account, deny the next consent or make the wardrobe unavailable.
-        Object.assign(config, JSON.parse(await body(req)) as Partial<MockConfig>)
+        const change = JSON.parse(await body(req)) as Partial<MockConfig> & { plugins?: boolean }
+        if (change.plugins !== undefined) plugins.enable(config.subject, change.plugins)
+        Object.assign(config, change)
         return json(res, 200, config)
       }
       if (req.method === 'POST' && url.pathname === '/__mock/active') {
@@ -265,7 +272,7 @@ export async function startWardrobeMock(options: { accounts?: MockAccount[]; por
   await new Promise<void>((resolve) => server.listen(options.port ?? 0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return {
-    origin, config, wardrobes, profiles, log, accounts,
+    origin, config, plugins, wardrobes, profiles, log, accounts,
     /** Revoke every access token (forces the launcher to refresh). */
     expireAccess: () => access.clear(),
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),

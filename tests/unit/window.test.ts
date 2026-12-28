@@ -46,6 +46,8 @@ describe('isAllowedExternalUrl', () => {
     expect(isAllowedExternalUrl('https://modrinth.com/shader/Complementary-Reimagined')).toBe(true)
     expect(isAllowedExternalUrl('https://modrinth.com:8443/mod/sodium')).toBe(false)
     expect(isAllowedExternalUrl('https://modrinth.com/account')).toBe(false)
+    expect(isAllowedExternalUrl('https://github.com/egorka-dino/iskorka')).toBe(true)
+    expect(isAllowedExternalUrl('https://github.com/somebody/iskorka')).toBe(false)
     expect(isAllowedExternalUrl('file:///etc/passwd')).toBe(false)
     expect(isAllowedExternalUrl('not a url')).toBe(false)
   })
