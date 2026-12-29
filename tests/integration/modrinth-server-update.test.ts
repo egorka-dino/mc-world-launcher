@@ -16,10 +16,10 @@ import { LauncherError } from '../../src/shared/errors'
 import { DEFAULT_HOSTED_CONFIG } from '../../src/shared/friends'
 import type { AddonKind } from '../../src/shared/mods'
 import { modJar } from '../helpers/jars'
-import { ModrinthSite } from '../helpers/modrinthSite'
+import { LONG, ModrinthSite } from '../helpers/modrinthSite'
 import { storedZip } from '../helpers/storedZip'
 
-const GAME = '26.3', LIMITS = { catalogMs: 200, needsMs: 400, quietMs: 200 }, ID = '11111111-2222-4333-8444-555555555555'
+const GAME = '26.3', ID = '11111111-2222-4333-8444-555555555555'
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined }
 const ends: (() => Promise<unknown>)[] = []
 let root: string
@@ -29,7 +29,7 @@ afterEach(async () => { await Promise.all(ends.splice(0).map((end) => end())); a
 const mod = (id: string, version: string, more: Record<string, unknown> = {}) => modJar(id, { version, ...more })
 const plugin = (name: string, version: string) => storedZip({ 'plugin.yml': `name: ${name}\nversion: '${version}'\nmain: a.B\n` })
 
-async function setup(kind: AddonKind = 'server-mod', o: { data?: Record<string, unknown>; copy?: Partial<ServerCopy> } = {}) {
+async function setup(kind: AddonKind = 'server-mod', o: { data?: Record<string, unknown>; copy?: Partial<ServerCopy>; limits?: typeof LONG } = {}) {
   const site = new ModrinthSite(GAME, kind === 'plugin' ? 'paper' : 'fabric'), dir = join(root, ID), type = kind === 'plugin' ? 'paper' as const : 'fabric' as const
   const data = new Map<string, unknown>([['friends.servers', [{ id: ID, name: 'Мир', code: 'ABCDEFGH', hostToken: 't', config: { ...DEFAULT_HOSTED_CONFIG, type, version: GAME }, ...o.data }]]])
   await mkdir(join(dir, 'world', 'region'), { recursive: true })
@@ -44,7 +44,7 @@ async function setup(kind: AddonKind = 'server-mod', o: { data?: Record<string, 
     })
     const friends = new FriendsService({
       store: { get: (k: string) => structuredClone(data.get(k)), set: (k: string, v: unknown) => void data.set(k, structuredClone(v)) }, server, serversDir: root, logger,
-      addons: new ServerAddons(site.client(), 50, undefined, LIMITS), copy: { ...serverCopy, ...o.copy },
+      addons: new ServerAddons(site.client(), 50, undefined, o.limits ?? LONG), copy: { ...serverCopy, ...o.copy },
       net: { send: async () => undefined, onEvent: () => () => undefined }, coordinator: { info: async () => ({}) },
       nickname: () => 'Steve', account: () => null, withAccountToken: () => null, onGameStopped: () => () => undefined, play: async (...args: unknown[]) => void plays.push(args), record: () => undefined,
     } as unknown as FriendsDeps)
@@ -129,7 +129,7 @@ describe('«Обновить всё» on a server that does not work', () => {
 
   it('does not touch the plugins for mobs that the launcher puts', async () => {
     const m = await setup('plugin'), pinned = MOB_PLUGINS.find(({ project }) => project)!
-    const at: AddonServer = { dir: m.dir, version: GAME, kind: 'plugin', mobs: true }, addons = new ServerAddons(m.site.client(), 50, undefined, LIMITS)
+    const at: AddonServer = { dir: m.dir, version: GAME, kind: 'plugin', mobs: true }, addons = new ServerAddons(m.site.client(), 50, undefined, LONG)
     m.site.publish(pinned.project!, '99.0', plugin('BetterModel', '99.0'))
     m.site.publish('Aa', '1.0', plugin('aa', '1.0'))
     await m.install('Aa')
@@ -145,7 +145,7 @@ describe('«Обновить всё» on a server that does not work', () => {
     ['a file that does not come', null, (m: Setup) => { m.site.cdn = 'hangs' }],
     ['no space for the copy', 'DISK_FULL', () => { vi.spyOn(serverCopy, 'save') }],
   ])('everything stays as it was: %s', async (_name, code, spoil) => {
-    const m = await setup('server-mod', _name === 'no space for the copy' ? { copy: { save: async () => { throw new LauncherError('DISK_FULL') } } } : {})
+    const m = await setup('server-mod', _name === 'no space for the copy' ? { copy: { save: async () => { throw new LauncherError('DISK_FULL') } } } : _name === 'a file that does not come' ? { limits: { ...LONG, quietMs: 200 } } : {})
     m.site.publish('Aa', '1.0', mod('aa', '1.0'))
     await m.install('Aa')
     m.site.publish('Aa', '2.0', mod('aa', '2.0'))
@@ -294,7 +294,7 @@ it('the own server gets its version of a mod in the game too, right from its fol
   const m = await setup()
   m.site.publish('Aa', '1.0', mod('aa', '1.0'))
   await m.install('Aa')
-  const at: AddonServer = { dir: m.dir, version: GAME, kind: 'server-mod', mobs: false }, addons = new ServerAddons(m.site.client(), 50, undefined, LIMITS)
+  const at: AddonServer = { dir: m.dir, version: GAME, kind: 'server-mod', mobs: false }, addons = new ServerAddons(m.site.client(), 50, undefined, LONG)
   const manifest = join(m.dir, 'mc-world-addons.json')
   await writeFile(manifest, (await readFile(manifest, 'utf8')).replace('"downloads":1', '"downloads":1,"friends":true'))
   const own = await addons.fromCatalog(at)

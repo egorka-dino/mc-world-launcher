@@ -321,7 +321,7 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 
 ### 5.9 Launcher update (v0.2)
 
-The update banner uses the banner slot above the play bar (§4) with tone `info` (`accent-3` border, icon `ArrowUpCircle`). Only one banner shows at a time, in priority order: error → offline → update. It is `role="status"` (never `alert`) and never blocks Play.
+The update banner uses the banner slot above the play bar (§4) with tone `info` (`accent-3` border, icon `ArrowUpCircle`). Only one banner shows at a time, in priority order: error → mods a server asked for → offline → mods of another version (`MoveModsBanner`) → update. It is `role="status"` (never `alert`) and never blocks Play.
 
 | `UpdateState` | Banner | Action |
 | --- | --- | --- |

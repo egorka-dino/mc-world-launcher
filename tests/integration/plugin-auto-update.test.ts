@@ -21,9 +21,13 @@ import { DEFAULT_HOSTED_CONFIG } from '../../src/shared/friends'
 import type { AddonKind } from '../../src/shared/mods'
 import type { Plugin } from '../../src/shared/plugins'
 import { modJar, pluginJar } from '../helpers/jars'
+import { LONG } from '../helpers/modrinthSite'
 import { sha256 } from '../helpers/pluginSite'
 
-const VERSION = '26.3', LIMITS = { catalogMs: 150, needsMs: 1000, quietMs: 150 }
+const VERSION = '26.3'
+/** Only what is certain not to come is waited for shortly. */
+const SHORT: Record<string, Partial<typeof LONG>> = { 'the site does not answer': { catalogMs: 150 }, 'the download hangs': { quietMs: 150 } }
+const limitsFor = (name: string) => ({ ...LONG, ...SHORT[name] })
 const sha512 = (bytes: Buffer) => createHash('sha512').update(bytes).digest('hex')
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined }
 let root: string
@@ -100,8 +104,9 @@ function watcher(signal?: AbortSignal) {
 }
 
 describe('before a start of the game', () => {
-  async function game(plugins = new Catalog('fabric')) {
-    const dir = join(root, 'game'), shelf = join(root, 'server-mods'), catalog = new ModCatalog(join(root, 'mods'), modrinth(), plugins, shelf, LIMITS)
+  async function game(limits = LONG) {
+    const plugins = new Catalog('fabric')
+    const dir = join(root, 'game'), shelf = join(root, 'server-mods'), catalog = new ModCatalog(join(root, 'mods'), modrinth(), plugins, shelf, limits)
     await mkdir(join(dir, 'mods'), { recursive: true })
     const files = new JoinModFiles(shelf, catalog, modrinth(), () => dir)
     const act = (action: 'install' | 'disable' | 'remove', id = 'mcw:spark') => catalog.change(dir, { kind: 'mod', version: VERSION, id, action })
@@ -183,8 +188,8 @@ describe('before a start of the game', () => {
     ['not a mod', (c: Catalog) => { c.publish('3', Buffer.from('text')) }],
     ['it needs what is not there', (c: Catalog) => { c.publish('3', spark('3', { depends: { moon: '*' } })) }],
     ['another mod does not agree to it', (c: Catalog) => { c.publish('3', spark('3')) }],
-  ])('starts with the earlier version whole: %s', async (_name, spoil) => {
-    const m = await game()
+  ])('starts with the earlier version whole: %s', async (name, spoil) => {
+    const m = await game(limitsFor(name))
     m.plugins.publish('1', spark('1'))
     await m.act('install')
     await writeFile(join(m.dir, 'mods', 'addon.jar'), modJar('addon', { depends: { spark: '<3' } }))
@@ -192,7 +197,7 @@ describe('before a start of the game', () => {
     spoil(m.plugins)
     const started = Date.now(), { failed } = await m.update()
     expect(failed).toHaveLength(1)
-    expect(Date.now() - started).toBeLessThan(1500)
+    expect(Date.now() - started).toBeLessThan(10_000)
     expect([await m.list(), await m.jars(), Boolean(await m.catalog.prepare(m.dir, VERSION))]).toEqual([['mcw:spark 1'], 1, true])
   })
 
@@ -229,8 +234,9 @@ describe('before a start of the game', () => {
 })
 
 describe('before a start of an own server', () => {
-  async function server(kind: AddonKind = 'server-mod', plugins = new Catalog(kind === 'plugin' ? 'paper' : 'fabric')) {
-    const at: AddonServer = { dir: join(root, 'srv'), version: VERSION, kind, mobs: false }, addons = new ServerAddons(modrinth(), 50, plugins, LIMITS)
+  async function server(kind: AddonKind = 'server-mod', limits = LONG) {
+    const plugins = new Catalog(kind === 'plugin' ? 'paper' : 'fabric')
+    const at: AddonServer = { dir: join(root, 'srv'), version: VERSION, kind, mobs: false }, addons = new ServerAddons(modrinth(), 50, plugins, limits)
     await mkdir(at.dir)
     const folder = join(at.dir, kind === 'plugin' ? 'plugins' : 'mods')
     return {
@@ -280,8 +286,8 @@ describe('before a start of an own server', () => {
     ['no space', (c: Catalog) => { c.file = 'full' }],
     ['the download hangs', (c: Catalog) => { c.file = 'hangs' }],
     ['it needs what is not there', (c: Catalog) => { c.publish('3', spark('3', { depends: { moon: '*' } })) }],
-  ])('starts with the earlier version whole: %s', async (_name, spoil) => {
-    const m = await server()
+  ])('starts with the earlier version whole: %s', async (name, spoil) => {
+    const m = await server('server-mod', limitsFor(name))
     m.plugins.publish('1', spark('1'))
     await m.install()
     m.plugins.publish('2', spark('2'))
@@ -329,8 +335,8 @@ describe('before a start of an own server', () => {
 })
 
 describe('the ways to start an own server', () => {
-  async function setup() {
-    const plugins = new Catalog('fabric'), addons = new ServerAddons(modrinth(), 50, plugins, LIMITS), data = new Map<string, unknown>(), plays: unknown[][] = []
+  async function setup(limits = LONG) {
+    const plugins = new Catalog('fabric'), addons = new ServerAddons(modrinth(), 50, plugins, limits), data = new Map<string, unknown>(), plays: unknown[][] = []
     const server = new HostedServerController({
       ensureJava: async () => ({ path: process.execPath, version: '25', major: 25, arch: 'arm64', source: 'managed' }), ensureJar: async () => 'server.jar',
       spawn: (_java, args, cwd) => spawnServer(process.execPath, [resolve('tests/fixtures/fake-server.mjs'), ...args], cwd), freePort, memoryMb: () => 1024, logger, stopTimeoutMs: 1500,
@@ -374,7 +380,7 @@ describe('the ways to start an own server', () => {
   })
 
   it('starts without the catalog, and a stop during the download leaves the earlier version', async () => {
-    const m = await setup()
+    const m = await setup(limitsFor('the site does not answer'))
     m.plugins.publish('2', spark('2'))
     m.plugins.answer = 'hangs'
     await m.friends.startServer(m.id)

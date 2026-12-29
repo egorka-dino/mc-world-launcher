@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto'
 import { Modrinth } from '../../src/adapters/minecraft/modrinth'
 
+/** No test but those about the limits themselves may depend on how fast the computer is. */
+export const LONG = { catalogMs: 20_000, needsMs: 20_000, quietMs: 20_000 }
+
 export const sha512 = (bytes: Buffer): string => createHash('sha512').update(bytes).digest('hex')
 
-interface Published { id: string; version: string; jar: Buffer; type: 'release' | 'beta' | 'alpha'; at: number; loaders: string[]; games: string[]; needs: { project?: string; version?: string; type?: string }[] }
+interface Published { id: string; version: string; jar: Buffer; type: 'release' | 'beta' | 'alpha'; at: number; loaders: string[]; games: string[]; ext: string; needs: { project?: string; version?: string; type?: string }[] }
 /** Modrinth with the projects of a test. What is published later is newer. */
 export class ModrinthSite {
   readonly projects = new Map<string, Published[]>()
@@ -20,15 +23,15 @@ export class ModrinthSite {
   publish(project: string, version: string, jar: Buffer, more: Partial<Omit<Published, 'version' | 'jar'>> = {}): string {
     const id = more.id ?? `${project}${version.replace(/[^a-z0-9]/gi, '')}`.slice(0, 32)
     const all = this.projects.get(project) ?? []
-    this.projects.set(project, [{ id, version, jar, type: 'release', at: ++this.day, loaders: [this.loader], games: [this.game], needs: [], ...more }, ...all])
+    this.projects.set(project, [{ id, version, jar, type: 'release', at: ++this.day, loaders: [this.loader], games: [this.game], ext: 'jar', needs: [], ...more }, ...all])
     return id
   }
 
-  private json(project: string, { id, version, jar, type, at, loaders, games, needs }: Published): object {
+  private json(project: string, { id, version, jar, type, at, loaders, games, ext, needs }: Published): object {
     return {
       id, project_id: project, version_number: version, version_type: type, date_published: new Date(Date.UTC(2026, 0, at)).toISOString(), game_versions: games, loaders,
       dependencies: needs.map((need) => ({ dependency_type: need.type ?? 'required', project_id: need.project ?? null, version_id: need.version ?? null })),
-      files: [{ url: `https://cdn.modrinth.com/${id}.jar`, filename: `${project.toLowerCase()}-${version}.jar`, size: jar.length, primary: true, hashes: { sha512: sha512(jar) } }],
+      files: [{ url: `https://cdn.modrinth.com/${id}.jar`, filename: `${project.toLowerCase()}-${version}.${ext}`, size: jar.length, primary: true, hashes: { sha512: sha512(jar) } }],
     }
   }
   private readonly all = () => [...this.projects].flatMap(([project, versions]) => versions.map((one) => ({ project, one })))

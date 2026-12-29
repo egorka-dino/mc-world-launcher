@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
-import { Box, Check, FileCog, HardDrive, LoaderCircle, Palette, Plus, Power, Puzzle, RotateCw, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowRightLeft, Box, Check, FileCog, HardDrive, LoaderCircle, Palette, Plus, Power, Puzzle, RotateCw, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
 import { pluginSlug } from '@shared/mods'
@@ -21,7 +21,17 @@ const EMPTY = {
   installed: { mod: 'catalog.noInstalled', shader: 'catalog.noInstalledShaders', resourcepack: 'catalog.noInstalledResourcepacks' },
 } as const
 
-export function CatalogScreen({ bridge: launcher, version, locked }: { bridge: LauncherBridge; version: string; locked: boolean }) {
+export function CatalogScreen({ bridge: launcher, version, locked, moveFrom, moved, onMove, onChanged }: {
+  bridge: LauncherBridge
+  version: string
+  locked: boolean
+  /** Another version has mods that are not here. */
+  moveFrom?: string | undefined
+  /** Changes when mods have been moved here. */
+  moved?: number
+  onMove?(from: string): void
+  onChanged?(): void
+}) {
   const bridge = launcher.mods
   const [chosen, setView] = useState<'browse' | 'mcworld' | 'installed'>('browse')
   const [kind, setKind] = useState<CatalogKind>('mod')
@@ -44,7 +54,7 @@ export function CatalogScreen({ bridge: launcher, version, locked }: { bridge: L
       else setListError(result.error)
     })
     return () => { active = false }
-  }, [bridge, version, locked, revision])
+  }, [bridge, version, locked, revision, moved])
 
   // Mods and shaders need Fabric; resource packs work on any version.
   const supported = kind === 'resourcepack' ? list !== undefined : list?.supported
@@ -62,6 +72,7 @@ export function CatalogScreen({ bridge: launcher, version, locked }: { bridge: L
     if (result.ok) setList(result.value)
     else setChangeError(result.error)
     setChanging(undefined)
+    onChanged?.()
   }
 
   function switchKind(next: CatalogKind) {
@@ -202,7 +213,10 @@ export function CatalogScreen({ bridge: launcher, version, locked }: { bridge: L
         </ul>
       )}
       {view === 'installed' && kind === 'mod' && list && (
-        <Button variant="ghost" className="mt-2" onClick={() => setConfigs({ owner: null })}><FileCog size={16} aria-hidden />{t('configs.others')}</Button>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {moveFrom && onMove && <Button disabled={busy} onClick={() => onMove(moveFrom)}><ArrowRightLeft size={16} aria-hidden />{t('move.open', { from: moveFrom })}</Button>}
+          <Button variant="ghost" onClick={() => setConfigs({ owner: null })}><FileCog size={16} aria-hidden />{t('configs.others')}</Button>
+        </div>
       )}
       {view === 'browse' && page?.next != null && !error && <CatalogMore busy={search.loadingMore} onClick={() => void search.more()} />}
     </section>

@@ -37,8 +37,23 @@ export async function newerVersions(source: Modrinth, kind: SourceKind, gameVers
   })
 }
 
+/** Something to put in, before anybody has looked at what it requires. */
+export interface Wanted {
+  current: ModEntry
+  next: Download
+  /** What the player has worked with until now, so its requirements are not new. */
+  before?: ModEntry
+  /** The file is for other loaders too and lists the needs of them all. */
+  others: boolean
+}
+
+const withNeeds = (source: Modrinth, kind: SourceKind, gameVersion: string, found: readonly Newer[], installed: ReadonlyMap<string, ModEntry>, failed: UpdateWatch['failed']): Promise<Unit[]> =>
+  unitsOf(source, kind, gameVersion, found.map(({ current, version }) => ({
+    current, before: current, others: listsOtherLoaders(version, kind), next: fromModrinth(source, { ...current, ...facts(version) }, jarFile(version)!),
+  })), installed, failed)
+
 /** Finds what the new versions have begun to require. One that cannot have it stays as it is. */
-export async function withNeeds(source: Modrinth, kind: SourceKind, gameVersion: string, found: readonly Newer[], installed: ReadonlyMap<string, ModEntry>, failed: UpdateWatch['failed']): Promise<Unit[]> {
+export async function unitsOf(source: Modrinth, kind: SourceKind, gameVersion: string, wanted: readonly Wanted[], installed: ReadonlyMap<string, ModEntry>, failed: UpdateWatch['failed']): Promise<Unit[]> {
   const known = new Map<string, Promise<Download | null>>(), units: Unit[] = []
   const project = async (dep: ModDependency): Promise<string> => {
     const id = dep.project_id ?? [...installed.values()].find(({ versionId }) => versionId === dep.version_id)?.id
@@ -53,7 +68,7 @@ export async function withNeeds(source: Modrinth, kind: SourceKind, gameVersion:
     return version && file ? fromModrinth(source, { ...await source.project(id, kind), ...facts(version), enabled: true }, file) : null
   }
   /** The dependencies as they are kept, and what has to come with them. */
-  const follow = async (version: ModVersion, dependencies: ModDependency[], before: ModEntry | undefined, seen: Map<string, Download>): Promise<ModDependency[]> => {
+  const follow = async (others: boolean, dependencies: ModDependency[], before: ModEntry | undefined, seen: Map<string, Download>): Promise<ModDependency[]> => {
     const kept: ModDependency[] = []
     for (const dep of dependencies) {
       if (dep.dependency_type !== 'required') { kept.push(dep); continue }
@@ -64,19 +79,20 @@ export async function withNeeds(source: Modrinth, kind: SourceKind, gameVersion:
       if (!known.has(id)) known.set(id, load(id, dep.version_id))
       const need = await known.get(id)!
       if (!need) {
-        if (listsOtherLoaders(version, kind)) continue
+        if (others) continue
         throw unavailable()
       }
       seen.set(id, need)
-      need.entry.dependencies = await follow(version, need.entry.dependencies, undefined, seen)
+      need.entry.dependencies = await follow(others, need.entry.dependencies, undefined, seen)
       kept.push(full)
     }
     return kept
   }
-  for (const { current, version } of found) {
+  for (const { current, next, before, others } of wanted) {
     try {
-      const seen = new Map<string, Download>(), dependencies = await follow(version, version.dependencies, current, seen)
-      units.push({ current, next: fromModrinth(source, { ...current, ...facts(version), dependencies }, jarFile(version)!), needs: [...seen.values()] })
+      const seen = new Map<string, Download>()
+      next.entry.dependencies = await follow(others, next.entry.dependencies, before, seen)
+      units.push({ current, next, needs: [...seen.values()] })
     } catch (e) {
       // Without the network there is nothing to go on with; what is no longer on Modrinth is about this one alone.
       if (!(e instanceof LauncherError && (e.code === 'MOD_UNAVAILABLE' || e.details === NOT_THERE))) throw e
@@ -85,7 +101,7 @@ export async function withNeeds(source: Modrinth, kind: SourceKind, gameVersion:
   }
   return units
 }
-const facts = (version: ModVersion): Pick<ModEntry, 'version' | 'versionId' | 'hash' | 'dependencies'> =>
+export const facts = (version: ModVersion): Pick<ModEntry, 'version' | 'versionId' | 'hash' | 'dependencies'> =>
   ({ version: version.version_number, versionId: version.id, hash: jarFile(version)!.hashes.sha512, dependencies: version.dependencies })
 
 /** What there is to change, asked within the time a start has for it. */
@@ -165,13 +181,16 @@ export interface Fitting {
   /** The same of what is turned off. */
   off: readonly JarInfo[]
   load: Transfer
+  /** What is turned off comes too, whatever it gets on with: nothing loads it, and turning it on checks it again. */
+  parked?: boolean
 }
 
 /** Downloads everything and picks what fits. A file that cannot be got is a failure of the whole: half of a set is not a set. */
-export async function tryOn(units: readonly Unit[], kind: AddonKind, game: string, { path, now, fixed, off, load, suits = () => true }: Fitting): Promise<{ taken: Unit[]; files: Download[] }> {
+export async function tryOn(units: readonly Unit[], kind: AddonKind, game: string, { path, now, fixed, off, load, parked = false, suits = () => true }: Fitting): Promise<{ taken: Unit[]; files: Download[] }> {
   const read = new Map<Download, JarInfo | null>()
   for (const file of filesOf(units)) {
-    await file.fetch(path(file), load)
+    // The hash of a file of MC World is known only now.
+    file.entry.hash = await file.fetch(path(file), load)
     const info = readJar(await readFile(path(file)), kind)
     read.set(file, info && suits(info) ? info : null)
   }
@@ -185,7 +204,7 @@ export async function tryOn(units: readonly Unit[], kind: AddonKind, game: strin
   const rest = async (of: boolean) => (await Promise.all(stays(of))).filter((jar) => jar !== null)
   const works = choose([...fixed, ...await rest(true)], choices.filter(({ unit }) => unit.current.enabled), game)
   // What is turned off changes when all of it could be turned on again. It is no reason to bring anything new.
-  const idle = choose([...works.jars, ...off, ...await rest(false)], choices.filter(({ unit, needs }) => !unit.current.enabled && !needs.length), game)
+  const idle = parked ? { taken: choices.filter(({ unit, next }) => !unit.current.enabled && !wrongGame(next, game)) } : choose([...works.jars, ...off, ...await rest(false)], choices.filter(({ unit, needs }) => !unit.current.enabled && !needs.length), game)
   const taken = [...works.taken, ...idle.taken].map(({ unit }) => unit)
   return { taken, files: [...taken.map(({ next }) => next), ...[...read].filter(([, info]) => info && works.needs.includes(info)).map(([file]) => file)] }
 }

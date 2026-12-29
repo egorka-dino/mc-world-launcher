@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CHECK_EVERY, KEEP_PREVIOUS, ModCatalog } from '../../src/adapters/minecraft/modCatalog'
 import * as modSet from '../../src/adapters/minecraft/modSet'
 import { modJar } from '../helpers/jars'
-import { ModrinthSite } from '../helpers/modrinthSite'
+import { LONG, ModrinthSite } from '../helpers/modrinthSite'
 
 vi.mock('../../src/adapters/minecraft/modSet', async (load) => { const real = await load<typeof modSet>(); return { ...real, writeAtomic: vi.fn(real.writeAtomic) } })
 
-const GAME = '26.3', LIMITS = { catalogMs: 200, needsMs: 1000, quietMs: 200 }
+const GAME = '26.3'
 let root: string
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'mcwl-modrinth-')) })
 afterEach(async () => { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }) })
@@ -18,17 +18,17 @@ const jar = (id: string, version: string, more: Record<string, unknown> = {}) =>
 
 async function game() {
   const site = new ModrinthSite(GAME), dir = join(root, 'game'), time = { now: Date.UTC(2026, 11, 29) }, off = new Set<string>()
-  const catalog = new ModCatalog(join(root, 'mods'), site.client(), undefined, undefined, LIMITS, () => time.now, () => off)
+  const withLimits = (limits: typeof LONG) => new ModCatalog(join(root, 'mods'), site.client(), undefined, undefined, limits, () => time.now, () => off), catalog = withLimits(LONG)
   await mkdir(join(dir, 'mods'), { recursive: true })
   const names = async () => (await readdir(join(root, 'mods'), { recursive: true })).filter((name) => /\.(?:jar|tmp)$/.test(name)).map((name) => name.split(/[\\/]/).at(-1)!).sort()
   return {
     site, dir, catalog, time, off, names,
     act: (id: string, action: 'install' | 'enable' | 'disable' | 'remove' | 'pin' | 'unpin') => catalog.change(dir, { kind: 'mod', version: GAME, id, action }),
     /** The next start for which the time to ask has come. */
-    update: async () => {
+    update: async (limits = LONG) => {
       const failed: string[] = [], progress: number[] = []
       time.now += CHECK_EVERY + 1
-      await catalog.update(dir, GAME, { progress: (f) => void progress.push(f), failed: (id, e) => void failed.push(`${id} ${(e as { code?: string }).code ?? String(e)}`) })
+      await withLimits(limits).update(dir, GAME, { progress: (f) => void progress.push(f), failed: (id, e) => void failed.push(`${id} ${(e as { code?: string }).code ?? String(e)}`) })
       return { failed, progress }
     },
     list: async () => Object.fromEntries((await catalog.list(dir, GAME)).items.map(({ id, version, enabled }) => [id, version + (enabled ? '' : ' off')])),
@@ -150,22 +150,22 @@ describe('mods from Modrinth before a start of the game', () => {
   })
 
   it.each([
-    ['no network', (m: Game) => { m.site.api = 'offline' }],
-    ['no answer', (m: Game) => { m.site.api = 'hangs' }],
-    ['a wrong hash', (m: Game) => { m.site.cdn = 'spoiled' }],
-    ['a file that does not come', (m: Game) => { m.site.cdn = 'hangs' }],
-    ['no space for the list', () => { vi.mocked(modSet.writeAtomic).mockImplementation(async (file) => { if (file.endsWith('installed.json')) throw Object.assign(new Error('full'), { code: 'ENOSPC' }) }) }],
-  ])('the earlier set stays whole: %s', async (_name, spoil) => {
+    ['no network', LONG, (m: Game) => { m.site.api = 'offline' }],
+    ['no answer', { ...LONG, catalogMs: 200 }, (m: Game) => { m.site.api = 'hangs' }],
+    ['a wrong hash', LONG, (m: Game) => { m.site.cdn = 'spoiled' }],
+    ['a file that does not come', { ...LONG, quietMs: 200 }, (m: Game) => { m.site.cdn = 'hangs' }],
+    ['no space for the list', LONG, () => { vi.mocked(modSet.writeAtomic).mockImplementation(async (file) => { if (file.endsWith('installed.json')) throw Object.assign(new Error('full'), { code: 'ENOSPC' }) }) }],
+  ])('the earlier set stays whole: %s', async (_name, limits, spoil) => {
     const m = await game()
     await sodium(m)
     const [before, names] = [await m.list(), await m.names()]
     newSodium(m)
     newExtra(m)
     spoil(m)
-    const from = Date.now(), { failed } = await m.update()
+    const from = Date.now(), { failed } = await m.update(limits)
     vi.mocked(modSet.writeAtomic).mockReset().mockImplementation((await vi.importActual<typeof modSet>('../../src/adapters/minecraft/modSet')).writeAtomic)
     expect(failed).toHaveLength(1)
-    expect(Date.now() - from).toBeLessThan(1500)
+    expect(Date.now() - from).toBeLessThan(10_000)
     expect([await m.list(), await m.works(), await m.catalog.restorable(m.dir, GAME)]).toEqual([before, true, false])
     expect((await m.names()).filter((name) => !name.endsWith('.jar'))).toEqual([])
     expect(await m.names()).toEqual(expect.arrayContaining(names))

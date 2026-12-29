@@ -138,23 +138,28 @@ export const fromModrinth = (modrinth: Modrinth, entry: ModEntry, file: ModDownl
   fetch: async (destination, { signal, onBytes } = {}) => { await modrinth.download(file, destination, signal, onBytes); return entry.hash },
 })
 
+/** `needs` — the projects of Modrinth it requires. The `hash` of its entry is known only after `fetch`. */
+export const fromPlugins = (plugins: PluginSource, kind: PluginKind, { plugin, version }: { plugin: Plugin; version: PluginVersion }, needs: readonly string[], enabled: boolean): Download => ({
+  entry: {
+    id: pluginId(plugin.slug), title: plugin.name, description: plugin.summary, icon: null, downloads: 0, version: version.version, versionId: pluginVersionId(version), hash: '',
+    enabled, config: version.config, ...(kind !== 'plugin' && plugin.side === 'both' ? { friends: true } : {}),
+    dependencies: needs.map((project) => ({ dependency_type: 'required', project_id: project })),
+  },
+  name: version.file.name, size: version.file.size, fetch: (destination, transfer) => plugins.download(version.file, destination, transfer),
+})
+
 /** Adds or updates a plugin of MC World with what it requires from Modrinth. The `hash` of its entry is known only after `fetch`. */
 export async function addPlugin(sources: Sources, kind: PluginKind, gameVersion: string, slug: string, mods: Map<string, ModEntry>, loose?: Loose[]): Promise<Download[]> {
   const { modrinth, plugins } = sources, id = pluginId(slug)
   if (!plugins) throw unavailable()
   const { plugin, version } = await plugins.find(slug, kind, gameVersion)
-  const versionId = pluginVersionId(version), current = mods.get(id)
-  if (current?.versionId === versionId) return addProject(sources, kind, gameVersion, id, mods, loose)
+  const current = mods.get(id)
+  if (current?.versionId === pluginVersionId(version)) return addProject(sources, kind, gameVersion, id, mods, loose)
   if (!current && mods.size >= MAX_MODS) throw unavailable()
   const needs = await Promise.all(version.dependencies.map(({ project }) => modrinth.resolve(project)))
-  const entry: ModEntry = {
-    id, title: plugin.name, description: plugin.summary, icon: null, downloads: 0, version: version.version, versionId, hash: '',
-    // An update leaves what is turned off so.
-    enabled: current?.enabled ?? true, config: version.config, ...(kind !== 'plugin' && plugin.side === 'both' ? { friends: true } : {}),
-    dependencies: needs.map((project) => ({ dependency_type: 'required', project_id: project })),
-  }
+  // An update leaves what is turned off so.
+  const download = fromPlugins(plugins, kind, { plugin, version }, needs, current?.enabled ?? true), { entry } = download, downloads = [download]
   mods.set(id, entry)
-  const downloads: Download[] = [{ entry, name: version.file.name, size: version.file.size, fetch: (destination, transfer) => plugins.download(version.file, destination, transfer) }]
   if (entry.enabled) for (const project of needs) downloads.push(...await addProject(sources, kind, gameVersion, project, mods, loose))
   return downloads
 }
