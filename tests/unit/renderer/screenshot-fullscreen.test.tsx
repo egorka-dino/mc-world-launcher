@@ -91,6 +91,7 @@ describe('screenshot fullscreen', () => {
       list: async () => ({ ok: true, value: list }),
       image: vi.fn(async () => ({ ok: true as const, value: 'data:image/png;base64,abc' })),
       copy: vi.fn(),
+      shareTelegram: vi.fn(async () => ({ ok: true as const, value: 'copied' as const })),
       reveal: vi.fn(),
       trash: vi.fn(),
       openFolder: vi.fn(),
@@ -99,6 +100,11 @@ describe('screenshot fullscreen', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: /Открыть скриншот/ }))[0]!)
     const dialog = screen.getByRole('dialog', { name: 'Просмотр скриншота' })
     const image = await within(dialog).findByRole('img', { name: /22:00/ })
+    const share = within(dialog).getByRole('button', { name: 'Поделиться в Telegram' })
+    expect(share.closest('.screenshots-viewer-actions')?.querySelector('button')).toBe(share)
+    fireEvent.click(share)
+    expect(await within(dialog).findByText('Картинка скопирована, вставь её в чат')).toBeTruthy()
+    expect(gallery.shareTelegram).toHaveBeenCalledExactlyOnceWith('one')
     const fullscreenButton = within(dialog).getByRole('button', { name: 'Во весь экран' })
     fireEvent.click(fullscreenButton)
     expect(fullscreen).not.toBeNull()

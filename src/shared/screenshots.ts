@@ -4,3 +4,4 @@ export interface Screenshot {
 }
 
 export type ScreenshotSize = 'thumbnail' | 'full'
+export type TelegramShareResult = 'shared' | 'copied' | 'unavailable'

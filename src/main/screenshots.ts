@@ -4,7 +4,7 @@ import type { Stats } from 'node:fs'
 import { lstat, mkdir, open, opendir } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
 import { LauncherError } from '@shared/errors'
-import type { Screenshot, ScreenshotSize } from '@shared/screenshots'
+import type { Screenshot, ScreenshotSize, TelegramShareResult } from '@shared/screenshots'
 
 const MAX_FILE_BYTES = 48 * 1024 * 1024
 const MAX_PIXELS = 40_000_000
@@ -16,6 +16,7 @@ export interface ScreenshotPlatform {
   thumbnail(bytes: Buffer): string
   validate(bytes: Buffer): void
   copy(bytes: Buffer): Promise<void>
+  shareTelegram(checkedPath: () => string, copy: () => Promise<void>): Promise<TelegramShareResult>
   openFolder(path: string): Promise<void>
   reveal(path: string): void
   trash(path: string): Promise<void>
@@ -236,6 +237,11 @@ export class Screenshots {
 
   async copy(id: string): Promise<void> {
     await this.read(id, bytes => this.platform.copy(bytes))
+  }
+
+  async shareTelegram(id: string): Promise<TelegramShareResult> {
+    this.checked(id)
+    return this.platform.shareTelegram(() => this.checked(id).path, () => this.copy(id))
   }
 
   reveal(id: string): void {

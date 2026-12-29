@@ -21,6 +21,7 @@ async function fixture() {
     thumbnail: vi.fn(() => 'data:image/png;base64,thumbnail'),
     validate: vi.fn(),
     copy: vi.fn<(_bytes: Buffer) => Promise<void>>(async () => undefined),
+    shareTelegram: vi.fn(async () => 'shared' as const),
     openFolder: vi.fn<(_path: string) => Promise<void>>(async () => undefined),
     reveal: vi.fn(),
     trash: vi.fn(async (path: string) => rename(path, join(root, 'trashed.png'))),
@@ -113,14 +114,18 @@ describe('screenshots', () => {
     const [item, extra] = await screenshots.list()
     expect(extra).toBeUndefined()
     await expect(screenshots.copy(randomUUID())).rejects.toMatchObject({ code: 'SCREENSHOT_MISSING' })
+    await expect(screenshots.shareTelegram(randomUUID())).rejects.toMatchObject({ code: 'SCREENSHOT_MISSING' })
+    expect(f.shareTelegram).not.toHaveBeenCalled()
     await expect(screenshots.trash('../outside.png')).rejects.toMatchObject({ code: 'SCREENSHOT_MISSING' })
     await screenshots.image(item!.id, 'thumbnail')
     await rm(path)
     await link(outside, path)
     await expect(screenshots.image(item!.id, 'thumbnail')).rejects.toMatchObject({ code: 'SCREENSHOT_MISSING' })
     await expect(screenshots.trash(item!.id)).rejects.toMatchObject({ code: 'SCREENSHOT_MISSING' })
+    await expect(screenshots.shareTelegram(item!.id)).rejects.toMatchObject({ code: 'SCREENSHOT_MISSING' })
     expect(f.copy).not.toHaveBeenCalled()
     expect(f.trash).not.toHaveBeenCalled()
+    expect(f.shareTelegram).not.toHaveBeenCalled()
     expect(await readFile(outside)).toEqual(png)
   })
 

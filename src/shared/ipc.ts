@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { PublicError } from './errors'
-import type { Screenshot, ScreenshotSize } from './screenshots'
+import type { Screenshot, ScreenshotSize, TelegramShareResult } from './screenshots'
 import type { JavaProbe } from './java'
 import type { GameState } from './lifecycle'
 import { catalogTranslationSchema, modChangeSchema, modDetailsSchema, modListSchema, modSearchSchema } from './mods'
@@ -95,6 +95,7 @@ export const INVOKE_CHANNELS = [
   'screenshots:list',
   'screenshots:image',
   'screenshots:copy',
+  'screenshots:shareTelegram',
   'screenshots:reveal',
   'screenshots:trash',
   'screenshots:openFolder',
@@ -175,6 +176,7 @@ export const ipcPayloadSchemas = {
   'wardrobe:select': wardrobeSelectPayloadSchema,
   'screenshots:image': screenshotPayload.extend({ size: z.enum(['thumbnail', 'full']) }),
   'screenshots:copy': screenshotPayload,
+  'screenshots:shareTelegram': screenshotPayload,
   'screenshots:reveal': screenshotPayload,
   'screenshots:trash': screenshotPayload,
   'java:validate': z.object({ path: absolutePathSchema }).strict(),
@@ -313,6 +315,7 @@ export interface LauncherBridge {
     list(): Promise<IpcResult<Screenshot[]>>
     image(id: string, size: ScreenshotSize): Promise<IpcResult<string>>
     copy(id: string): Promise<IpcResult<void>>
+    shareTelegram(id: string): Promise<IpcResult<TelegramShareResult>>
     reveal(id: string): Promise<IpcResult<void>>
     trash(id: string): Promise<IpcResult<void>>
     openFolder(): Promise<IpcResult<void>>

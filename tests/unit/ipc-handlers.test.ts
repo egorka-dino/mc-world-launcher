@@ -75,6 +75,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
       list: async () => [],
       image: vi.fn(),
       copy: vi.fn(),
+      shareTelegram: vi.fn(),
       reveal: vi.fn(),
       trash: vi.fn(),
       openFolder: vi.fn(),
@@ -387,10 +388,12 @@ describe('screenshot IPC', () => {
     const id = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
     for (const payload of [{ id: '../secret.png' }, { id, path: '../secret.png' }]) {
       expect(await handlers['screenshots:trash'](payload)).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
+      expect(await handlers['screenshots:shareTelegram'](payload)).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
     }
     expect(await handlers['screenshots:image']({ id, size: 'full', path: '../secret.png' }))
       .toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
     expect(d.screenshots.trash).not.toHaveBeenCalled()
+    expect(d.screenshots.shareTelegram).not.toHaveBeenCalled()
     expect(d.screenshots.image).not.toHaveBeenCalled()
   })
 })
@@ -435,6 +438,7 @@ describe('preload bridge', () => {
     await b.wardrobe.select(account, 'capes', null, item)
     await b.screenshots.list(); await b.screenshots.image(item, 'thumbnail'); await b.screenshots.openFolder()
     await b.screenshots.copy(item); await b.screenshots.reveal(item); await b.screenshots.trash(item)
+    await b.screenshots.shareTelegram(item)
     const cfg = { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 } as const
     await b.friends.state(); await b.friends.create('Мир', cfg, true); await b.friends.update('srv', cfg)
     await b.friends.restart('srv-1')

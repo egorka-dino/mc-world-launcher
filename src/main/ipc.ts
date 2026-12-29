@@ -50,7 +50,7 @@ export interface IpcDeps {
   diagnostics: DiagnosticsService
   update: UpdateController
   platform: PlatformApi
-  screenshots: Pick<Screenshots, 'list' | 'image' | 'copy' | 'reveal' | 'trash' | 'openFolder'>
+  screenshots: Pick<Screenshots, 'list' | 'image' | 'copy' | 'shareTelegram' | 'reveal' | 'trash' | 'openFolder'>
   redact: (text: string) => string
   /** Remember a Java the player chose in the native dialog (the only way a custom Java becomes runnable). */
   approveJava: (path: string) => void
@@ -216,6 +216,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'screenshots:list': plain(() => d.screenshots.list()),
     'screenshots:image': guarded('screenshots:image', ({ id, size }: IpcPayload<'screenshots:image'>) => d.screenshots.image(id, size)),
     'screenshots:copy': guarded('screenshots:copy', ({ id }: IpcPayload<'screenshots:copy'>) => d.screenshots.copy(id)),
+    'screenshots:shareTelegram': guarded('screenshots:shareTelegram', ({ id }: IpcPayload<'screenshots:shareTelegram'>) => d.screenshots.shareTelegram(id)),
     'screenshots:reveal': guarded('screenshots:reveal', ({ id }: IpcPayload<'screenshots:reveal'>) => d.screenshots.reveal(id)),
     'screenshots:trash': guarded('screenshots:trash', ({ id }: IpcPayload<'screenshots:trash'>) => d.screenshots.trash(id)),
     'screenshots:openFolder': plain(() => d.screenshots.openFolder()),

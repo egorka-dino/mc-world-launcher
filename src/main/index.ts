@@ -18,6 +18,7 @@ import { createContainer } from './container'
 import type { Container } from './container'
 import { createIpcHandlers, isTrustedSender } from './ipc'
 import { Screenshots } from './screenshots'
+import { shareToTelegram, TELEGRAM_PROTOCOL, telegramProcess } from './telegramShare'
 import { UpdateService } from './update/UpdateService'
 import { e2eOverrides, resolveFeedUrl, resolveServersUrl, resolveSiteOrigin } from './update/feedUrl'
 import { MacZipUpdater } from './update/macZipUpdater'
@@ -198,6 +199,14 @@ function registerIpc(c: Container, update: UpdateService): void {
         const png = new Blob([new Uint8Array(bytes)], { type: 'image/png' })
         await clipboard.write([new ClipboardItem({ 'image/png': png })])
       },
+      shareTelegram: (checkedPath, copy) => shareToTelegram({
+        ...telegramProcess,
+        platform: process.platform,
+        appData: app.getPath('appData'),
+        protocolPath: async () => (await app.getApplicationInfoForProtocol(TELEGRAM_PROTOCOL).catch(() => undefined))?.path,
+        protocolName: () => app.getApplicationNameForProtocol(TELEGRAM_PROTOCOL),
+        openProtocol: () => shell.openExternal(TELEGRAM_PROTOCOL),
+      }, checkedPath, copy),
       openFolder: openPath,
       reveal: (path) => shell.showItemInFolder(path),
       trash: (path) => shell.trashItem(path),

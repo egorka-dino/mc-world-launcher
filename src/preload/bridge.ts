@@ -84,6 +84,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       list: () => call('screenshots:list'),
       image: (id, size) => call('screenshots:image', { id, size }),
       copy: (id) => call('screenshots:copy', { id }),
+      shareTelegram: (id) => call('screenshots:shareTelegram', { id }),
       reveal: (id) => call('screenshots:reveal', { id }),
       trash: (id) => call('screenshots:trash', { id }),
       openFolder: () => call('screenshots:openFolder'),

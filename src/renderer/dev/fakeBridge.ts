@@ -427,6 +427,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
       list: async () => ok([]),
       image: async () => fail('SCREENSHOT_MISSING'),
       copy: async () => fail('SCREENSHOT_MISSING'),
+      shareTelegram: async () => ok('unavailable'),
       reveal: async () => fail('SCREENSHOT_MISSING'),
       trash: async () => fail('SCREENSHOT_MISSING'),
       openFolder: async () => ok(undefined),

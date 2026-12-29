@@ -30,6 +30,7 @@ const valid: Record<IpcPayloadChannel, unknown> = {
   'wardrobe:select': { accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: null, previousId: '7c9e6679-7425-40de-944b-e07fc1f90ae7' },
   'screenshots:image': { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', size: 'full' },
   'screenshots:copy': { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7' },
+  'screenshots:shareTelegram': { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7' },
   'screenshots:reveal': { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7' },
   'screenshots:trash': { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7' },
   'friends:create': { name: 'Мир', config: { version: '26.3', type: 'fabric', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 }, acceptEula: true },

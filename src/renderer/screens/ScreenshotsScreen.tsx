@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Copy, FolderOpen, FolderSymlink, Image, Maximize, Minimize, Trash2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Copy, FolderOpen, FolderSymlink, Image, Maximize, Minimize, Send, Trash2, X } from 'lucide-react'
 import type { PublicError } from '@shared/errors'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
-import type { Screenshot, ScreenshotSize } from '@shared/screenshots'
+import type { Screenshot, ScreenshotSize, TelegramShareResult } from '@shared/screenshots'
 import { toast } from 'sonner'
 import { invoke } from '../bridge'
 import { Button, IconButton } from '../components/ui/Button'
@@ -120,10 +120,10 @@ function ScreenshotViewer({ gallery, selection, select, onDismiss, onTrashed }: 
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
   useEffect(() => () => clearTimeout(noticeTimer.current), [])
 
-  function showNotice(text: string, error = false) {
+  function showNotice(text: string, error = false, persistent = false) {
     clearTimeout(noticeTimer.current)
     setNotice({ text, error })
-    if (!error) noticeTimer.current = setTimeout(() => setNotice(undefined), 2500)
+    if (!error && !persistent) noticeTimer.current = setTimeout(() => setNotice(undefined), 2500)
   }
 
   function move(delta: number) {
@@ -144,12 +144,12 @@ function ScreenshotViewer({ gallery, selection, select, onDismiss, onTrashed }: 
     else onDismiss()
   }
 
-  async function act(action: 'copy' | 'reveal' | 'trash') {
+  async function act(action: 'copy' | 'shareTelegram' | 'reveal' | 'trash') {
     if (busy.current) return
     busy.current = true
     setPending(true)
     setNotice(undefined)
-    const result = await invoke(() => gallery[action](item.id))
+    const result = await invoke<void | TelegramShareResult>(() => gallery[action](item.id))
     busy.current = false
     setPending(false)
     if (action === 'trash') setConfirm(false)
@@ -161,6 +161,8 @@ function ScreenshotViewer({ gallery, selection, select, onDismiss, onTrashed }: 
       return
     }
     if (action === 'copy') showNotice(t('screenshots.copied'))
+    if (action === 'shareTelegram' && result.value === 'copied') showNotice(t('screenshots.telegramCopied'), false, true)
+    if (action === 'shareTelegram' && result.value === 'unavailable') showNotice(t('screenshots.telegramUnavailable'), true)
     if (action === 'trash') {
       if (items.length > 1) showNotice(t('screenshots.trashed'))
       else toast.success(t('screenshots.trashed'))
@@ -230,6 +232,7 @@ function ScreenshotViewer({ gallery, selection, select, onDismiss, onTrashed }: 
             </IconButton>
           </div>
           <div className="screenshots-viewer-actions">
+            <IconButton label={t('screenshots.shareTelegram')} tooltip="top" aria-disabled={pending} onClick={() => void act('shareTelegram')}><Send size={18} aria-hidden /></IconButton>
             <IconButton label={t('screenshots.copy')} tooltip="top" aria-disabled={pending} onClick={() => void act('copy')}><Copy size={18} aria-hidden /></IconButton>
             <IconButton label={t('screenshots.reveal')} tooltip="top" aria-disabled={pending} onClick={() => void act('reveal')}><FolderSymlink size={18} aria-hidden /></IconButton>
             <IconButton className="screenshots-trash" label={t('screenshots.trash')} tooltip="top" aria-disabled={pending} onClick={() => { if (!busy.current) setConfirm(true) }}>
