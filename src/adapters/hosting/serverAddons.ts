@@ -28,9 +28,9 @@ const MANIFEST = ADDONS_MANIFEST
 const STAGE = '.mc-world-addons'
 const FOLDER: Record<AddonKind, string> = { plugin: PLUGINS, 'server-mod': 'mods' }
 const MAX_FILE = 256 * 1024 * 1024
-/** Fabric and Paper load only `.jar`; the others are turned off. `.2.disabled` — the name was taken (see `putAside`). */
 /** How long the answer of Modrinth about newer versions is good. */
 const ASK_EVERY = 3_600_000
+/** Fabric and Paper load only `.jar`; the others are turned off. `.2.disabled` — the name was taken (see `putAside`). */
 const ON = /\.jar$/, OFF = /\.jar(?:\.\d+)?\.disabled$/
 const DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i
 
