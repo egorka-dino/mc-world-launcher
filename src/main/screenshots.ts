@@ -31,6 +31,7 @@ interface Item extends Screenshot {
   name: string
   version: string
   size: number
+  sequence: number
 }
 
 const fileKey = (stat: Stats) => [stat.dev, stat.ino, stat.birthtimeMs].join(':')
@@ -44,14 +45,16 @@ function isScreenshotName(name: string): boolean {
   return name === basename(name) && !/[\\/:]/.test(name) && /\.png$/i.test(name)
 }
 
-/** Java Edition records local capture time in its PNG name. Imported PNGs use modification time. */
-function takenAt(name: string, fallback: number): number {
-  const parts = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})\.(\d{2})\.(\d{2})(?:_\d+)?\.png$/i.exec(name)
+/** Java Edition puts capture time and an optional collision suffix in its PNG name. */
+function captureOrder(name: string, mtime: number) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})\.(\d{2})\.(\d{2})(?:_(\d+))?\.png$/i.exec(name)
+  const fallback = { takenAt: mtime, sequence: 0 }
   if (!parts) return fallback
-  const [year, month, day, hour, minute, second] = parts.slice(1).map(Number) as [number, number, number, number, number, number]
+  const [year, month, day, hour, minute, second] = parts.slice(1, 7).map(Number) as [number, number, number, number, number, number]
   const date = new Date(year, month - 1, day, hour, minute, second)
-  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day &&
-    date.getHours() === hour && date.getMinutes() === minute && date.getSeconds() === second ? date.getTime() : fallback
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day ||
+    date.getHours() !== hour || date.getMinutes() !== minute || date.getSeconds() !== second) return fallback
+  return { takenAt: date.getTime(), sequence: Math.min(Number(parts[7] ?? 0), Number.MAX_SAFE_INTEGER) }
 }
 
 function checkPng(bytes: Buffer): void {
@@ -120,7 +123,7 @@ export class Screenshots {
             items.push({
               id: prev?.version === stamp ? prev.id : randomUUID(),
               name, version: stamp, size: stat.size,
-              takenAt: takenAt(name, stat.mtimeMs),
+              ...captureOrder(name, stat.mtimeMs),
             })
           } catch (e) {
             if (!missing(e)) throw e
@@ -137,7 +140,7 @@ export class Screenshots {
       }
       if (!this.isCurrent(folder)) throw new LauncherError('CANCELLED')
     }
-    items.sort((a, b) => b.takenAt - a.takenAt || b.name.localeCompare(a.name, 'en', { numeric: true }))
+    items.sort((a, b) => b.takenAt - a.takenAt || b.sequence - a.sequence || b.name.localeCompare(a.name, 'en', { numeric: true }))
     this.folder = folder
     this.items = new Map(items.map(item => [item.id, item]))
     for (const [id, value] of this.cached) {

@@ -76,6 +76,16 @@ describe('screenshots', () => {
     expect(after?.id).not.toBe(before?.id)
   })
 
+  it('orders multiple captures from the same second by their Minecraft suffix', async () => {
+    const { folder, f, screenshots } = await fixture()
+    await screenshots.openFolder()
+    const stem = '2026-10-19_22.25.01'
+    const paths = ['', '_2', '_10'].map(suffix => join(folder, stem + suffix + '.png'))
+    for (const path of paths) await writeFile(path, png)
+    for (const item of await screenshots.list()) screenshots.reveal(item.id)
+    expect(f.reveal.mock.calls.map(([path]) => path)).toEqual(paths.toReversed())
+  })
+
   it('evicts the least recently used thumbnail when the cache reaches its byte limit', async () => {
     const { folder, f, screenshots } = await fixture()
     await screenshots.openFolder()
