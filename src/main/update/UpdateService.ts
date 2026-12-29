@@ -43,6 +43,7 @@ export interface UpdateServiceDeps {
   feedUrl: string
   downloadPageUrl: string
   fetch?: typeof fetch
+  reportCheck?: (version: string, signal: AbortSignal) => Promise<void>
   /** Override of the embedded signing key (tests only). */
   publicKey?: string
   updater: PlatformUpdater
@@ -68,6 +69,7 @@ export class UpdateService implements UpdateController {
   private first: ReturnType<typeof setTimeout> | undefined
   private every: ReturnType<typeof setInterval> | undefined
   private running = false
+  private reportedThisCycle = false
   private readyVersion: string | undefined
   private applying = false
   private failed: { version: string; attempts: number } | undefined
@@ -111,7 +113,10 @@ export class UpdateService implements UpdateController {
       this.d.logger.warn('could not save the launcher release history', { error: String(e) })
     }
     this.first = setTimeout(() => void this.run(false), this.d.firstCheckDelayMs ?? FIRST_CHECK_DELAY_MS)
-    this.every = setInterval(() => void this.run(false), this.d.intervalMs ?? CHECK_INTERVAL_MS)
+    this.every = setInterval(() => {
+      this.reportedThisCycle = false
+      void this.run(false)
+    }, this.d.intervalMs ?? CHECK_INTERVAL_MS)
   }
 
   dispose(): void {
@@ -223,6 +228,10 @@ export class UpdateService implements UpdateController {
     if (this.running || this.applying || this.current.kind === 'ready') return
     this.running = true
     this.set({ kind: 'checking' })
+    if (this.d.reportCheck && !this.reportedThisCycle) {
+      this.reportedThisCycle = true
+      void this.reportCheck()
+    }
     let feed: Feed
     try {
       feed = await fetchFeed(this.d.feedUrl, this.d.fetch, this.d.updater.platform)
@@ -236,6 +245,14 @@ export class UpdateService implements UpdateController {
       await this.handle(feed, forced)
     } finally {
       this.running = false
+    }
+  }
+
+  private async reportCheck(): Promise<void> {
+    try {
+      await this.d.reportCheck?.(this.d.currentVersion, this.abort.signal)
+    } catch {
+      // Best effort: neither a failed report nor a pending one affects the update.
     }
   }
 

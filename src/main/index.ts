@@ -24,6 +24,7 @@ import { e2eOverrides, resolveFeedUrl, resolveServersUrl, resolveSiteOrigin } fr
 import { MacZipUpdater } from './update/macZipUpdater'
 import { manualUpdater } from './update/manualUpdater'
 import { ReleaseNotesHistory } from './update/releaseNotes'
+import { reportUpdateCheck } from './update/reportCheck'
 import { WindowsNsisUpdater } from './update/windowsNsisUpdater'
 import { createLogBatcher, createStatePusher } from './throttle'
 import { attachCloseGuard } from './closeGuard'
@@ -413,6 +414,9 @@ if (!app.requestSingleInstanceLock()) {
     updateService = new UpdateService({
       enabled: app.isPackaged,
       currentVersion: app.getVersion(),
+      ...(import.meta.env.MODE !== 'e2e' && {
+        reportCheck: (version: string, signal: AbortSignal) => reportUpdateCheck(store, process.platform, version, signal),
+      }),
       feedUrl: resolveFeedUrl(process.env),
       ...(e2e.updatePublicKey ? { publicKey: e2e.updatePublicKey } : {}),
       downloadPageUrl: DOWNLOAD_PAGE_URL,
