@@ -392,6 +392,7 @@ All paths derive from `app.getPath('userData')`, so a later Windows port gets `%
 | `ALREADY_RUNNING` | duplicate launch | |
 | `LAUNCH_FAILED` | process failed to start | |
 | `GAME_CRASHED` | non-zero exit | |
+| `MOD_FAILED` | non-zero exit before the game was up, and its log names exactly one mod of the player | `params.name`, §20 |
 | `SETTINGS_INVALID` | Zod failure | |
 | `UNKNOWN` | anything else | always shows "Скопировать диагностику" |
 
@@ -554,6 +555,16 @@ A second source next to Modrinth in the game mods and in the mods and plugins of
 - **A server that still works with an earlier version.** The replaced JAR of a two-sided mod goes to `server-mods/<sha512>.jar`. A friend's launcher updates before it compares the mods with the server, and then the version of the server wins in that game as usual. For the own server the launcher remembers what it was started with (`JoinMods.own`).
 - **Older launchers** cannot read a list with `mcw:` ids.
 - **Microphone (macOS).** macOS asks in the name of the launcher, because the game is its child. `NSMicrophoneUsageDescription` is set in `electron-builder.yml`. The `audio-input` entitlement matters only with the hardened runtime; today's ad-hoc signature has none.
+
+## 20. Mods for another version of Minecraft
+
+A file for another version must not stop the game or an own server. The launcher acts only on a sure answer: every check gives yes, no or `null`, and `null` (no metadata, a range that cannot be read) never leaves a mod out and never warns.
+
+- **Ranges.** `src/adapters/hosting/gameVersions.ts` follows the rules of Fabric Loader, not those of npm: `26.3.x`, `~26.3-`, `>=26.4-rc.2 <26.5`, an array means "any of these". `wrongGame` also reads `breaks`. For Paper only an `api-version` newer than the server counts (`tooNew`).
+- **Every start of the game.** `JoinMods.prepare` works with and without a server. It leaves out the mods that do not fit and then, step by step, the mods whose requirement went away with them. A mod whose requirement was never there is not touched. Fabric then gets another `-Dfabric.modsFolder` and the list in `-Dfabric.addMods`. Nothing in `mods/` is deleted, renamed or written. When every mod fits and no server asks for more, the start is the same as before.
+- **Before the start.** `mods:skipped` runs the same decision for the selected version, so the number beside «Играть» and the start cannot disagree.
+- **A JAR for an own server.** `ServerAddons.add` answers with an `AddonMismatch` instead of adding the file. A better build is offered only when Modrinth knows the SHA-512 of the file and has a build for this server. «Всё равно добавить» takes the same file: main keeps the path and the hash, the window never sends a path.
+- **A crash at the start.** `BrokenMod` keeps the log of the game until it is up. `gameBlames` (`src/adapters/hosting/startFailure.ts`) reads the lines in which Fabric names a mod. Exactly one mod of the player must be named, otherwise the error stays `GAME_CRASHED`. A catalog mod is turned off as usual. A file of `mods/` is remembered by its SHA-512 for this folder and version (`modsOff` in the store) and can be turned on again in the list beside «Играть».
 
 ## Сведения о входах на серверы MC World
 
