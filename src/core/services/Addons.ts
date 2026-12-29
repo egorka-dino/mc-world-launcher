@@ -1,7 +1,7 @@
 import type { AddonChange, AddonMismatch, ServerAddon } from '@shared/addons'
 import type { ConfigFile } from '@shared/configs'
 import type { AddonKind } from '@shared/mods'
-import type { FriendMod } from '@shared/friendMods'
+import type { FriendMod, OwnServerMod } from '@shared/friendMods'
 
 /** What the plugins and mods of a server depend on. */
 export interface AddonServer {
@@ -48,8 +48,8 @@ export interface AddonsPort {
   owners(server: AddonServer): Promise<ConfigOwner[]>
   /** The mods a friend's game needs to get in; null — such a server asks nothing of the game. */
   forFriends(server: AddonServer): Promise<FriendMod[] | null>
-  /** Those of them that came from the MC World catalog. Asks nobody. */
-  fromCatalog(server: AddonServer): Promise<FriendMod[]>
+  /** Those of them that came from a catalog, with the files. The game of the owner may have them in another version. Asks nobody. */
+  fromCatalog(server: AddonServer): Promise<OwnServerMod[]>
   /** `idle` — whether the files may be touched at this moment. */
   change(server: AddonServer, change: AddonChange, idle: () => boolean): Promise<void>
   /**
@@ -62,6 +62,13 @@ export interface AddonsPort {
    * or not at all. Never for a server that works.
    */
   update(server: AddonServer, watch: UpdateWatch): Promise<void>
+  /** The names of what has a newer release on Modrinth, except what is known not to fit. */
+  newer(server: AddonServer): Promise<string[]>
+  /**
+   * Everything from Modrinth gets its newest release, as far as the new files work together. Only for a server that does not work and has no
+   * unfinished changes. `copy` is called when it is certain that something changes, before anything does. Either all of it is done, or nothing.
+   */
+  renew(server: AddonServer, copy: () => Promise<void>, watch: UpdateWatch): Promise<{ kept: string[] }>
   /** Before a start and after an end: does with the files what is still only written down. */
   settle(server: AddonServer): Promise<AddonMove[]>
   /** There are changes a working server does not know about. */

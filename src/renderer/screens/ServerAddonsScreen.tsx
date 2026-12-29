@@ -1,13 +1,13 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Check, CircleAlert, FileCog, FolderOpen, LoaderCircle, Lock, Plus, RotateCw, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react'
+import { ArrowLeft, ArrowUpToLine, Check, CircleAlert, FileCog, FolderOpen, History, LoaderCircle, Lock, Plus, RotateCw, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react'
 import { addonKind } from '@shared/addons'
-import type { AddonChange, AddonFileResult, AddonMismatch, ServerAddon } from '@shared/addons'
+import type { AddonChange, AddonFileResult, AddonMismatch, AddonUpdates, ServerAddon } from '@shared/addons'
 import type { PublicError } from '@shared/errors'
 import { softwareOf } from '@shared/friends'
 import type { HostedServerState } from '@shared/friends'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import { invoke } from '../bridge'
-import { CatalogMore, CatalogRow, CatalogSearch } from '../components/CatalogParts'
+import { CatalogMore, CatalogRow, CatalogSearch, PinButton } from '../components/CatalogParts'
 import { ErrorLine } from '../components/ErrorLine'
 import { typeLabel } from '../components/HostedServerDialog'
 import { StatusIcon } from '../components/Status'
@@ -22,6 +22,8 @@ import { errorCopy, t } from '../i18n/t'
 
 const ConfigsScreen = lazy(() => import('./ConfigsScreen'))
 
+const when = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
+
 /** The same row before and after it is turned off, so the switch keeps the focus. */
 function rowKeys(items: readonly ServerAddon[]): string[] {
   const seen = new Set<string>()
@@ -34,7 +36,7 @@ function rowKeys(items: readonly ServerAddon[]): string[] {
 
 /** The plugins (Paper) or mods (Fabric) of one own server. */
 export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: LauncherBridge; server: HostedServerState; onBack(): void }) {
-  const kind = addonKind(server) ?? 'plugin', { version } = server.config, { count, restart, busy, culprit } = server.addons!
+  const kind = addonKind(server) ?? 'plugin', { version } = server.config, { count, restart, busy, culprit, updateWaits, updateError } = server.addons!
   const [chosen, setView] = useState<'installed' | 'browse' | 'mcworld'>('installed')
   const [list, setList] = useState<ServerAddon[]>()
   const [listError, setListError] = useState<PublicError>()
@@ -42,6 +44,10 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
   const [changing, setChanging] = useState<string>()
   /** The chosen file is for another Minecraft. */
   const [ask, setAsk] = useState<AddonMismatch>()
+  const [updates, setUpdates] = useState<AddonUpdates>()
+  /** What could not be updated together with the rest. */
+  const [kept, setKept] = useState<string[]>([])
+  const [goingBack, setGoingBack] = useState(false)
   const [expanded, setExpanded] = useState<string>()
   const [revision, setRevision] = useState(0)
   /** Whose settings are open; `owner` null — those that nobody knows the owner of. */
@@ -66,6 +72,13 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
     return () => { active = false }
   }, [bridge, server.id, server.status, count, restart, busy, revision])
 
+  useEffect(() => {
+    if (busy) return
+    let active = true
+    void invoke(() => bridge.friends.addonUpdates(server.id)).then((result) => { if (active && result.ok) setUpdates(result.value) })
+    return () => { active = false }
+  }, [bridge, server.id, server.status, count, busy, updateWaits])
+
   const aboutInstalled = useTranslations(bridge.mods, useProjects(list))
   const aboutFound = useTranslations(bridge.mods, search.page?.items)
   const working = busy || changing !== undefined
@@ -74,6 +87,7 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
     if (working) return
     setChanging(key)
     setChangeError(undefined)
+    setKept([])
     const result = await invoke(action)
     if (!result.ok) setChangeError(result.error)
     else if (result.value) setList(result.value)
@@ -81,6 +95,13 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
     return result.ok
   }
   const change = (key: string, request: AddonChange) => run(key, () => bridge.friends.addonChange(server.id, request))
+
+  const updateAll = () => run('all', async () => {
+    const result = await bridge.friends.renewAddons(server.id)
+    if (!result.ok) return result
+    setKept(result.value.kept)
+    return { ok: true, value: result.value.list }
+  })
 
   /** A file of the owner: it is added, or there is a question about it. */
   async function addFile(action: () => Promise<IpcResult<AddonFileResult | null>>) {
@@ -112,9 +133,10 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
   const items = view === 'installed' ? list : view === 'browse' ? found : []
   const keys = rowKeys(list ?? [])
   const installed = new Map(list?.map((addon) => [addon.id, addon]))
-  const banner = restart && (
+  const stopped = server.status === 'stopped' || server.status === 'error', copyDate = updates?.copy ? when.format(new Date(updates.copy)) : null
+  const banner = (restart || updateWaits) && (
     <div className="addon-restart" role="status">
-      <span>{t('addons.restart')}</span>
+      <span>{t(updateWaits ? 'addons.updateWaits' : 'addons.restart')}</span>
       <Button variant="primary" disabled={working} onClick={async () => {
         setChangeError(undefined)
         const result = await invoke(() => bridge.friends.restart(server.id))
@@ -145,20 +167,46 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
           <h1 id="server-addons">{t(kind === 'plugin' ? 'addons.plugins' : 'addons.mods')}</h1>
           <p className="truncate text-[13px] text-text-soft">{server.name} · {version} {typeLabel[softwareOf(server)]}</p>
         </div>
+        {copyDate && (changing === 'back' ? <StatusIcon icon={LoaderCircle} spin tone="busy" label={t('addons.working')} /> : (
+          <IconButton label={t(stopped ? 'addons.copy' : 'addons.copyStop', { date: copyDate })} disabled={working || !stopped} onClick={() => setGoingBack(true)}><History size={18} aria-hidden /></IconButton>
+        ))}
       </header>
       {banner}
+      {goingBack && copyDate && (
+        <Overlay aria-label={t('addons.copyConfirm', { date: copyDate })} className="w-[420px]" onDismiss={() => setGoingBack(false)}>
+          <div className="space-y-4 p-5">
+            <div className="space-y-1">
+              <h2 className="text-lg font-semibold">{t('addons.copyConfirm', { date: copyDate })}</h2>
+              <p className="text-sm text-text-soft">{t('addons.copyNow')}</p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setGoingBack(false)}>{t('friends.cancel')}</Button>
+              <Button variant="primary" onClick={() => { setGoingBack(false); void run('back', () => bridge.friends.restoreCopy(server.id)) }}>{t('addons.copyAction')}</Button>
+            </div>
+          </div>
+        </Overlay>
+      )}
       {ask && <WrongGameDialog ask={ask} onBetter={(project) => void installBetter(project)} onAnyway={() => void addFile(() => bridge.friends.addonFileAnyway(server.id))} onCancel={() => setAsk(undefined)} />}
       <div className="addon-tabs">
         <Button ref={installedTab} aria-pressed={view === 'installed'} onClick={() => show('installed')}>{t('addons.installed')}</Button>
         <Button aria-pressed={view === 'browse'} onClick={() => show('browse')}>{t('addons.browse')}</Button>
         {plugins && <Button aria-pressed={view === 'mcworld'} onClick={() => show('mcworld')}><img src={logo} alt="" className="plugin-logo" />{t('plugins.title')}</Button>}
-        <Button className="ml-auto" title={t('addons.fileHint')} disabled={working} onClick={() => void addFile(() => bridge.friends.addonFile(server.id))}>
-          {changing === 'file' ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Plus size={16} aria-hidden />}
-          {t('addons.file')}
-        </Button>
+        <div className="ml-auto flex gap-2">
+          {view === 'installed' && !updateWaits && (changing === 'all' || (updates && updates.titles.length > 0)) && (
+            <Button variant="primary" title={updates?.titles.join(', ')} disabled={working} onClick={() => void updateAll()}>
+              {changing === 'all' ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <ArrowUpToLine size={16} aria-hidden />}
+              {t('addons.updateAll')}
+            </Button>
+          )}
+          <Button title={t('addons.fileHint')} disabled={working} onClick={() => void addFile(() => bridge.friends.addonFile(server.id))}>
+            {changing === 'file' ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Plus size={16} aria-hidden />}
+            {t('addons.file')}
+          </Button>
+        </div>
       </div>
       {view === 'browse' && <CatalogSearch label={t('addons.search')} value={search.query} onChange={(query) => { setExpanded(undefined); search.setQuery(query) }} />}
-      <ErrorLine error={changeError} />
+      <ErrorLine error={changeError ?? updateError} />
+      {kept.length > 0 && <p className="mb-2 text-sm text-text-soft" role="status">{t('addons.kept', { names: kept.join(', ') })}</p>}
       {error && (
         <div className="catalog-error" role="alert">
           {errorCopy(error).title}
@@ -203,6 +251,7 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
                 {source === 'launcher' ? <StatusIcon icon={Lock} tone="idle" size={17} className="addon-mark" label={t('addons.launcher')} /> : (
                   <>
                     {update && <PluginUpdate name={title} version={update} disabled={working} onClick={() => void change(key, { action: 'install', project: addon.id! })} />}
+                    {addon.pinned !== undefined && <PinButton name={title} pinned={addon.pinned} disabled={working} onClick={() => void change(key, { action: addon.pinned ? 'unpin' : 'pin', file })} />}
                     <IconButton label={t('configs.open', { name: title })} onClick={() => setConfigs({ owner: { key: file, title } })}><SlidersHorizontal size={17} aria-hidden /></IconButton>
                     <input
                       type="checkbox"

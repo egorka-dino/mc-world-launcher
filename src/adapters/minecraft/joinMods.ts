@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { z } from 'zod'
 import { LauncherError } from '@shared/errors'
-import type { FriendMod, JoinMods } from '@shared/friendMods'
+import type { FriendMod, JoinMods, OwnServerMod } from '@shared/friendMods'
 import type { SkippedMod } from '@shared/mods'
 import type { FoundMod, JoinModsPort } from '@core/services/JoinMods'
 import type { KeyValueStore } from '@core/ports'
@@ -162,6 +162,9 @@ export class JoinModFiles implements JoinModsPort {
     return skip((await this.own(version)).own.filter((one) => !isOurs(one)), version, this.off(this.gameDir(), version))
   }
 
+  /** The hashes of the files in `mods/` that the player has turned off. */
+  turnedOff(gameDir: string, version: string): ReadonlySet<string> { return this.off(gameDir, version) }
+
   turnOn(version: string, hash: string): void {
     const gameDir = this.gameDir(), off = this.off(gameDir, version)
     if (off.delete(hash)) this.setOff(gameDir, version, off)
@@ -196,15 +199,33 @@ export class JoinModFiles implements JoinModsPort {
     return bytes !== null && createHash('sha512').update(bytes).digest('hex') === sha512
   }
 
-  /** Of the mods an own server works with: those the player has in another version while this one is still here. Asks nobody. */
-  async atHand(version: string, mods: readonly FriendMod[]): Promise<FriendMod[]> {
+  /**
+   * Of the mods an own server works with: those the player has in another version while this one is still here or on
+   * the server itself. Asks nobody.
+   */
+  async atHand(version: string, mods: readonly OwnServerMod[]): Promise<FriendMod[]> {
     if (!mods.length) return []
     const { own } = await this.own(version), found: FriendMod[] = []
-    for (const mod of mods) {
+    for (const { path, ...mod } of mods) {
       const copies = own.filter((one) => one.info.ids.includes(mod.id))
-      if (copies.length && !copies.some((one) => one.info.version === mod.version) && await this.has(mod.sha512)) found.push(mod)
+      if (!copies.length || copies.some((one) => one.info.version === mod.version)) continue
+      if (path !== undefined && !(await this.has(mod.sha512))) await this.take(path, mod.sha512).catch(() => undefined)
+      if (await this.has(mod.sha512)) found.push(mod)
     }
     return found
+  }
+
+  private async take(path: string, sha512: string): Promise<void> {
+    const bytes = await readFile(path), temp = join(this.root, `${randomUUID()}.tmp`)
+    // The server may have been changed since.
+    if (createHash('sha512').update(bytes).digest('hex') !== sha512) return
+    await mkdir(this.root, { recursive: true })
+    try {
+      await writeFile(temp, bytes)
+      await rename(temp, this.jar(sha512))
+    } finally {
+      await rm(temp, { force: true }).catch(() => undefined)
+    }
   }
 
   async compare(version: string, mods: readonly FriendMod[]): Promise<{ add: FriendMod[]; replaced: string[]; unknown: FriendMod[] }> {

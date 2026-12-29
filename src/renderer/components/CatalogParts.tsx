@@ -1,6 +1,6 @@
 import { lazy, Suspense, useId, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ChevronDown, Download, LoaderCircle, Package, Search } from 'lucide-react'
+import { ChevronDown, Download, LoaderCircle, Package, Pin, Search } from 'lucide-react'
 import type { LauncherBridge } from '@shared/ipc'
 import type { SourceKind } from '@shared/mods'
 import { t } from '../i18n/t'
@@ -28,6 +28,15 @@ export function CatalogSearch({ label, value, onChange }: { label: string; value
       <Search size={17} aria-hidden />
       <input type="search" aria-label={label} placeholder={label} maxLength={120} value={value} onChange={(event) => onChange(event.target.value)} />
     </label>
+  )
+}
+
+/** Keeps the version of one mod or plugin. */
+export function PinButton({ name, pinned, disabled, onClick }: { name: string; pinned: boolean; disabled: boolean; onClick(): void }) {
+  return (
+    <IconButton label={t(pinned ? 'mods.unpin' : 'mods.pin', { name })} aria-pressed={pinned} disabled={disabled} onClick={onClick}>
+      <Pin size={17} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
+    </IconButton>
   )
 }
 

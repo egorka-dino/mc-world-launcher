@@ -119,6 +119,7 @@ export interface Container {
     skipped(version: string): Promise<SkippedMod[]>
     turnOn(version: string, key: string): Promise<SkippedMod[]>
     turnOffBroken(): Promise<void>
+    restorePrevious(): Promise<void>
   }
   /** The MC World catalog; null — it is not for this player. */
   plugins: { list(place: { kind: PluginKind; version: string }): Promise<McWorldPlugin[] | null> }
@@ -271,7 +272,9 @@ export function createContainer(input: ContainerInput): Container {
   const modrinth = new Modrinth()
   const plugins = new PluginService({ accounts, api: siteApi, download: (file, destination, transfer) => downloadRelease(input.releaseFetch ?? fetch, file, destination, transfer), logger })
   const serverMods = join(paths.userData, 'server-mods')
-  const mods = new ModCatalog(join(paths.userData, 'catalog-mods'), modrinth, plugins, serverMods)
+  const mods: ModCatalog = new ModCatalog(join(paths.userData, 'catalog-mods'), modrinth, plugins, serverMods, undefined, undefined, (gameDir, version) => joinMods.turnedOff(gameDir, version))
+  /** The mods of the latest start; `updated` — nothing has started with them since an update that can be taken back. */
+  let latest: { gameDir: string; version: string; updated: boolean } | null = null
   const updateMods = async (version: string, watch: Omit<UpdateWatch, 'failed'>): Promise<void> => {
     const failed = (mod: string, e: unknown) => {
       if (!watch.signal?.aborted) logger.warn('a mod was not updated', { mod, error: toPublicError(e).code, details: toPublicError(e).details })
@@ -282,10 +285,14 @@ export function createContainer(input: ContainerInput): Container {
       failed('all', e)
     }
   }
-  const joinMods = new JoinModFiles(serverMods, mods, modrinth, () => guardedSettings.get().gameDir, input.store)
+  const joinMods: JoinModFiles = new JoinModFiles(serverMods, mods, modrinth, () => guardedSettings.get().gameDir, input.store)
   const brokenMod = new BrokenMod({
     culprit: (log) => joinMods.culprit(log),
     turnOff: (log) => joinMods.turnOffCulprit(log, (gameDir, version, path) => mods.disableFile(gameDir, version, path)),
+    updated: () => latest?.updated === true,
+    works: () => {
+      if (latest?.updated) void mods.approve(latest.gameDir, latest.version).catch((e: unknown) => logger.warn('could not note that the updated mods work', { error: String(e) }))
+    },
   })
   const translations = new CatalogTranslations(input.store, new McWorldCatalogTranslator(input.siteOrigin))
   const resourcePacks = new ResourcePacks(logger, input.siteOrigin)
@@ -333,6 +340,7 @@ export function createContainer(input: ContainerInput): Container {
       prepare: async (versionId, server) => {
         const { gameDir } = guardedSettings.get()
         const catalog = await mods.prepare(gameDir, versionId)
+        latest = { gameDir, version: versionId, updated: await mods.restorable(gameDir, versionId).catch(() => false) }
         const profile = await skins.prepare(versionId, gameDir)
         // After the skin mod: it is one of the files in `mods/`.
         const other = server?.own ? await joinMods.atHand(versionId, server.own).catch(() => []) : []
@@ -510,6 +518,12 @@ export function createContainer(input: ContainerInput): Container {
         const state = controller.state()
         if (state.kind !== 'error' || state.error.code !== 'MOD_FAILED') throw new LauncherError('INVALID_INPUT', { details: 'the game has not failed because of a mod' })
         await brokenMod.turnOff()
+        await controller.refresh()
+      },
+      restorePrevious: async () => {
+        const state = controller.state(), { gameDir } = guardedSettings.get()
+        if (state.kind !== 'error' || state.error.code !== 'UPDATE_FAILED' || latest?.gameDir !== gameDir) throw new LauncherError('INVALID_INPUT', { details: 'the game has not failed after an update' })
+        await mods.restore(gameDir, latest.version)
         await controller.refresh()
       },
     },

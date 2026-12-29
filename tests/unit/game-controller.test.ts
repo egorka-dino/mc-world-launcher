@@ -534,8 +534,9 @@ describe('GameController: the mods are updated before the start', () => {
 })
 
 describe('a mod that does not let the game start', () => {
-  async function crashed(code: number, culprit: string | null, lines: string[] = ['x']) {
-    const seenLogs: string[][] = [], mod = new BrokenMod({ culprit: (log) => { seenLogs.push([...log]); return log.length ? culprit : null }, turnOff: async () => undefined })
+  async function crashed(code: number, culprit: string | null, lines: string[] = ['x'], updated = false) {
+    let works = 0
+    const seenLogs: string[][] = [], mod = new BrokenMod({ culprit: (log) => { seenLogs.push([...log]); return log.length ? culprit : null }, turnOff: async () => undefined, updated: () => updated, works: () => void works++ })
     make()
     const c = new GameControllerImpl({ settings, installation, java, launch, session, diagnostics, logger: spyLogger(), clock: { now: () => 1 }, brokenMod: mod })
     installation.state = 'installed'; java.installed = true
@@ -544,7 +545,7 @@ describe('a mod that does not let the game start', () => {
     await c.primary(); await c.settled()
     for (const line of lines) mod.gameLine(line)
     launch.handle.exit(code)
-    return { c, seenLogs }
+    return { c, seenLogs, works }
   }
 
   it('is named in place of the common error, and Play is still there', async () => {
@@ -559,5 +560,13 @@ describe('a mod that does not let the game start', () => {
       expect((await crashed(1, 'Castle Blocks', ['x', up, 'y'])).c.state()).toMatchObject({ error: { code: 'GAME_CRASHED' } })
     }
     expect((await crashed(0, 'Castle Blocks')).c.state()).toMatchObject({ kind: 'idle' })
+  })
+
+  it('after an update the way back comes first, only until the game has started once', async () => {
+    const first = await crashed(1, 'Castle Blocks', ['x'], true)
+    expect([first.c.state(), first.works]).toMatchObject([{ kind: 'error', error: { code: 'UPDATE_FAILED' }, retry: 'play' }, 0])
+    const later = await crashed(1, null, ['x', '[INFO] net.minecraft: Sound engine started', 'y'], true)
+    expect([later.c.state(), later.works]).toMatchObject([{ error: { code: 'GAME_CRASHED' } }, 1])
+    expect((await crashed(0, null, ['x'], true)).c.state()).toMatchObject({ kind: 'idle' })
   })
 })

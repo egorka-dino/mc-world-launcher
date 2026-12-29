@@ -50,10 +50,10 @@ export interface GameControllerDeps {
   servers?: ServerJoin | undefined
   /** MC-World skins (ARCHITECTURE §16): Fabric + skin mod for the version; returns the version id to start. Setup failures fall back to vanilla (they do not reject). */
   skins?: { prepare(versionId: string, join?: JoinMods): Promise<{ versionId: string; modsFile?: string; modsFolder?: string }> } | undefined
-  /** The mods from the MC World catalog get the version that is first there now. Never rejects: the game starts with what is there. */
+  /** The mods from the catalogs get newer versions. Never rejects: the game starts with what is there. */
   updateMods?: ((versionId: string, onProgress: (fraction: number) => void) => Promise<void>) | undefined
-  /** Whose fault it is when the game does not start; null — not certain. */
-  brokenMod?: { starting(): void; culprit(): string | null } | undefined
+  /** Why the game has not started: `mod` — null when it is not certain whose fault it is; `updated` — the latest update of the mods can be taken back. */
+  brokenMod?: { starting(modded: boolean): void; failure(): { mod: string | null; updated: boolean } } | undefined
   resourcePacks?: { prepare(versionId: string): Promise<void> } | undefined
   /** Whether a version can be started or installed (a release in the manifest, or already installed). Server play uses it. */
   versionAvailable?: ((id: string) => Promise<boolean>) | undefined
@@ -437,7 +437,7 @@ export class GameControllerImpl implements GameController {
         this.d.logger.warn('could not apply MC World resource pack', { error: error instanceof Error ? error.message : String(error) }))
       this.d.diagnostics.startGameLog(id)
       this.launched = id
-      this.d.brokenMod?.starting()
+      this.d.brokenMod?.starting(!world)
       const server = this.join
       const handle = await this.d.launch.start({
         versionId: profile.versionId, java, session, server,
@@ -451,8 +451,8 @@ export class GameControllerImpl implements GameController {
       handle.onOutput((stream, line) => this.d.diagnostics.appendGameLine(stream, line))
       handle.onExit((code, signal) => {
         this.d.logger.info('game process ended', { code, signal })
-        const mod = world || code === 0 ? null : this.d.brokenMod?.culprit()
-        this.dispatch(world ? { type: 'EXITED', code, retryable: false } : { type: 'EXITED', code, ...(mod ? { mod } : {}) })
+        const { mod = null, updated = false } = world || code === 0 ? {} : this.d.brokenMod?.failure() ?? {}
+        this.dispatch(world ? { type: 'EXITED', code, retryable: false } : { type: 'EXITED', code, ...(mod ? { mod } : {}), ...(updated ? { updated: true as const } : {}) })
         this.seedWorld = undefined
         // A server's own version ran: back to the selected version's real install status.
         if (own && this.playVersion === own && this.current.kind === 'idle') this.playVersion = undefined

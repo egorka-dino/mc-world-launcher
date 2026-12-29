@@ -288,7 +288,8 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
       change: async ({ kind, version, id, action }) => {
         const plugin = samplePlugins.find((one) => one.id === id), sample = plugin ? { id, title: plugin.name, description: plugin.summary, icon: null, downloads: 0 } : sampleMods[kind]
         if (action === 'remove') installedMods.delete(`${kind}:${version}`)
-        else installedMods.set(`${kind}:${version}`, { ...sample, version: plugin?.versions[0]!.version ?? '0.8.15', enabled: action !== 'disable' })
+        else if (action === 'pin' || action === 'unpin') installedMods.set(`${kind}:${version}`, { ...installedMods.get(`${kind}:${version}`)!, pinned: action === 'pin' })
+        else installedMods.set(`${kind}:${version}`, { ...(plugin || kind !== 'mod' ? {} : { pinned: false }), ...sample, version: plugin?.versions[0]!.version ?? '0.8.15', enabled: action !== 'disable' })
         return ok(modList(version))
       },
       skipped: async () => ok(skippedMods),
@@ -296,6 +297,11 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
       turnOffBroken: async () => {
         if (game.kind !== 'error' || game.error.code !== 'MOD_FAILED') return fail('INVALID_INPUT')
         skippedMods = [...skippedMods, { key: 'e'.repeat(128), name: String(game.error.params?.['name']), reason: 'off', games: [] }]
+        install = 'installed'
+        return dispatch({ type: 'CHECK' })
+      },
+      restorePrevious: async () => {
+        if (game.kind !== 'error' || game.error.code !== 'UPDATE_FAILED') return fail('INVALID_INPUT')
         install = 'installed'
         return dispatch({ type: 'CHECK' })
       },
@@ -556,7 +562,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
               field: 'Память',
               reason: 'Слишком большой объём',
             }),
-            retry: name === 'GAME_CRASHED' || name === 'MOD_FAILED' ? 'play' : 'install',
+            retry: name === 'GAME_CRASHED' || name === 'MOD_FAILED' || name === 'UPDATE_FAILED' ? 'play' : 'install',
           })
         } else {
           setGame({ kind: 'idle', install: 'missing' })

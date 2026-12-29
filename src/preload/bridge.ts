@@ -46,6 +46,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       skipped: (version) => call('mods:skipped', { version }),
       turnOn: (version, key) => call('mods:turnOn', { version, key }),
       turnOffBroken: () => call('mods:turnOffBroken'),
+      restorePrevious: () => call('mods:restorePrevious'),
     },
     plugins: { list: (kind, version) => call('plugins:list', { kind, version }) },
     configs: {
@@ -117,6 +118,9 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       addonChange: (id, change) => call('friends:addonChange', { id, change }),
       addonFile: (id) => call('friends:addonFile', { id }),
       addonFileAnyway: (id) => call('friends:addonFileAnyway', { id }),
+      addonUpdates: (id) => call('friends:addonUpdates', { id }),
+      renewAddons: (id) => call('friends:renewAddons', { id }),
+      restoreCopy: (id) => call('friends:restoreCopy', { id }),
       playOwn: (id) => call('friends:playOwn', { id }),
       serverLog: (id) => call('friends:serverLog', { id }),
       openServerDir: (id) => call('friends:openServerDir', { id }),

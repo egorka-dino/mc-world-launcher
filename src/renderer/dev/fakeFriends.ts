@@ -33,12 +33,12 @@ export const sampleAddons: Record<AddonKind, CatalogMod[]> = {
 const wrongMod: AddonMismatch = { title: 'Lithium', kind: 'server-mod', version: '26.3', games: [{ from: '26.4', to: '26.4' }], hash: 'a'.repeat(128), better: { project: 'uXXizFIs', version: 'mc26.3-0.26.6-fabric' } }
 const wrongPlugin: AddonMismatch = { title: 'Chunky', kind: 'plugin', version: '26.3', games: [{ from: '26.4', to: null }], hash: 'b'.repeat(128), better: null }
 const addon = (mod: CatalogMod, patch: Partial<ServerAddon> = {}): ServerAddon => ({
-  file: `${mod.title}.jar`, id: mod.id, title: mod.title, description: mod.description, icon: null, version: '1.4.2', enabled: true, source: 'modrinth', friends: mod.friends === true, missing: [], ...patch,
+  file: `${mod.title}.jar`, id: mod.id, title: mod.title, description: mod.description, icon: null, version: '1.4.2', enabled: true, source: 'modrinth', friends: mod.friends === true, missing: [], ...(patch.source ? {} : { pinned: false }), ...patch,
 })
 const fromLauncher = (title: string, version: string): ServerAddon => ({ file: `${title}.jar`, id: null, title, description: '', icon: null, version, enabled: true, source: 'launcher', friends: false, missing: [] })
 
 /**
- * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed|crashed|rows|wrong|wrong-plugin|mods|mods-failed|mods-unknown|mods-replaced` picks a start state;
+ * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed|crashed|rows|updates|updates-running|wrong|wrong-plugin|mods|mods-failed|mods-unknown|mods-replaced` picks a start state;
  * buttons then walk through the real sequence (create → prepare → start → friends connect).
  */
 export function createFakeFriends(scenario: string | null): { friends: LauncherBridge['friends']; subscribe: LauncherBridge['on']['friendsState'] } {
@@ -71,7 +71,8 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
     }[scenario]
     state = { ...state, friends: state.friends.map((f, i) => (i === 0 ? { ...f, connection: { state: 'connected' as const, port: 51234 }, mods } : f)) }
   }
-  if (scenario === 'host' || scenario === 'crashed' || scenario?.startsWith('wrong')) state = { ...state, servers: [hosted({}), mobs, old] }
+  if (scenario === 'updates-running') state = { ...state, servers: [hosted({ status: 'running', online: true, players: ['Steve'], operators: ['Steve'] })] }
+  if (scenario === 'updates' || scenario === 'host' || scenario === 'crashed' || scenario?.startsWith('wrong')) state = { ...state, servers: [hosted({}), mobs, old] }
   if (scenario === 'running' || scenario === 'failed') {
     state = {
       ...state,
@@ -106,6 +107,9 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
     state.servers[0] = { ...fabric!, status: 'error', error: publicError('ADDON_FAILED', { name: 'Lithium' }), addons: { ...fabric!.addons!, culprit: { file: 'Lithium.jar', title: 'Lithium' } } }
     state.servers[1] = { ...paper!, status: 'error', error: publicError('SERVER_FAILED') }
   }
+  // `updates…`: the first two have newer versions, one of them does not fit, and there is a copy.
+  const newer = scenario?.startsWith('updates') ? ['Fabric API', 'Lithium'] : []
+  let copy = newer.length ? '2026-12-28T15:40:00Z' : null, waits = false
   const change = async (id: string, edit: (list: ServerAddon[], kind: AddonKind) => ServerAddon[] | Parameters<typeof publicError>[0]): Promise<IpcResult<ServerAddon[]>> => {
     const server = state.servers.find((s) => s.id === id), kind = server && addonKind(server)
     if (!server?.addons || !kind) return fail('INVALID_INPUT')
@@ -165,7 +169,9 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
     restart: async (id) => {
       const server = state.servers.find((s) => s.id === id)
       await friends.stop(id)
-      if (server?.addons) setHosted(id, { addons: { ...server.addons, restart: false } })
+      if (server?.addons) setHosted(id, { addons: { ...server.addons, restart: false, updateWaits: false } })
+      if (waits) addons.set(id, (addons.get(id) ?? []).map((a) => (newer.includes(a.title) ? { ...a, version: '1.5.0' } : a)))
+      waits = false
       return friends.start(id)
     },
     addons: async (id) => ok(addons.get(id) ?? []),
@@ -173,6 +179,7 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
       const plugin = request.action === 'install' && samplePlugins.find(({ id }) => id === request.project)
       if (plugin) return [...list.filter(({ id }) => id !== plugin.id), addon({ id: plugin.id, title: plugin.name, description: plugin.summary, icon: null, downloads: 0, friends: true }, { source: 'mcworld', version: plugin.versions[0]!.version })]
       if (request.action === 'install') return [...list, addon(sampleAddons[kind].find((mod) => mod.id === request.project)!)]
+      if (request.action === 'pin' || request.action === 'unpin') return list.map((a) => (a.file === request.file ? { ...a, pinned: request.action === 'pin' } : a))
       if (request.action === 'remove') return list.filter((a) => a.file !== request.file)
       return list.map((a) => (a.file === request.file ? { ...a, enabled: request.action === 'enable', file: request.action === 'enable' ? a.file.replace('.disabled', '') : `${a.file}.disabled` } : a))
     }),
@@ -185,6 +192,22 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
     addonFileAnyway: async (id) => {
       const { title } = scenario === 'wrong' ? wrongMod : wrongPlugin, result = await change(id, (list) => [...list, addon({ id: '', title, description: '', icon: null, downloads: 0 }, { id: null, source: 'file' })])
       return result.ok ? ok({ list: result.value }) : result
+    },
+    addonUpdates: async (id) => ok({ titles: (addons.get(id) ?? []).some(({ version, pinned }) => version === '1.5.0' || pinned) ? [] : newer, copy }),
+    renewAddons: async (id) => {
+      const server = state.servers.find((s) => s.id === id)!
+      if (server.status === 'running') {
+        waits = true
+        setHosted(id, { addons: { ...server.addons!, updateWaits: true } })
+        return ok({ list: addons.get(id) ?? [], kept: [], waiting: true })
+      }
+      const result = await change(id, (list) => list.map((a) => (a.title === newer[0] ? { ...a, version: '1.5.0' } : a)))
+      copy = '2026-12-29T14:05:00Z'
+      return result.ok ? ok({ list: result.value, kept: newer.slice(1), waiting: false }) : result
+    },
+    restoreCopy: async (id) => {
+      copy = '2026-12-29T14:10:00Z'
+      return change(id, (list) => list.map((a) => ({ ...a, version: '1.4.2' })))
     },
     playOwn: async () => ok(undefined),
     serverLog: async () => ok(['[Server thread/INFO]: Starting minecraft server version 26.3', '[Server thread/INFO]: Preparing level "world"', '[Server thread/INFO]: Done (3.412s)! For help, type "help"']),

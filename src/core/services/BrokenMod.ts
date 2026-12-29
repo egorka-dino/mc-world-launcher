@@ -2,6 +2,10 @@
 export interface ModBlame {
   culprit(log: readonly string[]): string | null
   turnOff(log: readonly string[]): Promise<void>
+  /** Whether the latest start was the first one after an update that can be taken back. */
+  updated?(): boolean
+  /** The latest start has been a success. */
+  works?(): void
 }
 
 /** The game is on the screen: whatever happens later is not a failed start. */
@@ -15,22 +19,26 @@ export class BrokenMod {
 
   constructor(private readonly mods: ModBlame) {}
 
-  starting(): void {
+  /** `modded` — with the mods of the player. */
+  starting(modded = true): void {
     this.log = []
-    this.over = false
+    this.over = !modded
   }
 
   gameLine(line: string): void {
     if (this.over) return
-    this.over = STARTED.test(line) || this.log.length >= MAX_LINES
+    const works = STARTED.test(line)
+    if (works) this.mods.works?.()
+    this.over = works || this.log.length >= MAX_LINES
     if (this.over) this.log = []
     else this.log.push(line)
   }
 
   /** After the game has ended with an error. */
-  culprit(): string | null {
+  failure(): { mod: string | null; updated: boolean } {
+    const updated = !this.over && this.mods.updated?.() === true
     this.over = true
-    return this.mods.culprit(this.log)
+    return { mod: this.mods.culprit(this.log), updated }
   }
 
   turnOff(): Promise<void> {

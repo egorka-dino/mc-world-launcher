@@ -101,6 +101,13 @@ describe('the game did not start because of a mod', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Выключить' }))
     expect(off).toHaveBeenCalledOnce()
   })
+  it('after an update goes back to the versions before it, with one button', async () => {
+    const { bridge } = await play([], failed(publicError('UPDATE_FAILED', { code: 1 }))), back = vi.spyOn(bridge.mods, 'restorePrevious')
+    expect(screen.getByText('Игра не запустилась после обновления модов')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Выключить' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Вернуть прежние версии' }))
+    expect(back).toHaveBeenCalledOnce()
+  })
   it('has nothing to turn off when the mod is not known', async () => {
     await play([], failed(publicError('GAME_CRASHED', { code: 1 })))
     expect(screen.getByText('Игра закрылась с ошибкой (код 1)')).toBeTruthy()

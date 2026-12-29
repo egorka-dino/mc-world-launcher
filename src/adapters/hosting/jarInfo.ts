@@ -8,6 +8,8 @@ export interface JarInfo {
   ids: string[]
   /** The mods packed inside it. */
   inside: string[]
+  /** Their versions, by every name they answer to. */
+  carried: Record<string, string[]>
   name: string
   version: string
   description: string
@@ -90,7 +92,7 @@ function plugin(read: (name: string, limit: number) => Buffer | null): JarInfo |
   const server = isData(data['dependencies']) && isData(data['dependencies']['server']) ? data['dependencies']['server'] : {}
   const needs = own ? Object.entries(server).filter(([, how]) => !isData(how) || how['required'] !== false).map(([id]) => id) : words(data['depend'])
   return {
-    ids: [name, ...words(data['provides'])].map((id) => id.toLowerCase()), inside: [], name, version: line(data['version'], 40),
+    ids: [name, ...words(data['provides'])].map((id) => id.toLowerCase()), inside: [], carried: {}, name, version: line(data['version'], 40),
     description: line(data['description'], 300), needs, ranges: {}, breaks: {}, api: line(data['api-version'], 20) || null, client: false, server: false,
   }
 }
@@ -114,7 +116,7 @@ function mod(read: (name: string, limit: number) => Buffer | null): JarInfo | nu
   const data = json(read('fabric.mod.json', MAX_META))
   const id = text(data?.['id'])
   if (!data || !/^[a-z][a-z0-9_-]{1,63}$/i.test(id)) return null
-  const inside: string[] = [], depends = isData(data['depends']) ? data['depends'] : {}
+  const inside: string[] = [], carried: Record<string, string[]> = {}, depends = isData(data['depends']) ? data['depends'] : {}
   const queue = [{ data, read }]
   let bytes = 0
   while (queue.length && inside.length < MAX_INSIDE) {
@@ -124,12 +126,14 @@ function mod(read: (name: string, limit: number) => Buffer | null): JarInfo | nu
       if (!content || (bytes += content.length) > MAX_INSIDE_BYTES) continue
       const zip = openZip(content), found = zip && json(zip('fabric.mod.json', MAX_META))
       if (!zip || !found) continue
-      inside.push(...[text(found['id']), ...words(found['provides'])].filter(Boolean).map((name) => name.toLowerCase()))
+      const names = [text(found['id']), ...words(found['provides'])].filter(Boolean).map((name) => name.toLowerCase())
+      inside.push(...names)
+      for (const name of names) carried[name] = [...(Object.hasOwn(carried, name) ? carried[name]! : []), line(found['version'], 40)]
       queue.push({ data: found, read: zip })
     }
   }
   return {
-    ids: [id, ...words(data['provides'])].map((name) => name.toLowerCase()), inside, name: line(data['name'], 80) || id, version: line(data['version'], 40),
+    ids: [id, ...words(data['provides'])].map((name) => name.toLowerCase()), inside, carried, name: line(data['name'], 80) || id, version: line(data['version'], 40),
     description: line(data['description'], 300), needs: Object.keys(depends), ranges: ranges(depends), breaks: ranges(data['breaks']), api: null,
     client: data['environment'] === 'client', server: data['environment'] === 'server',
   }
