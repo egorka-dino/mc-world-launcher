@@ -11,6 +11,9 @@ it('renders translated Markdown and lets players return to the original without 
     search: vi.fn(),
     list: vi.fn(),
     change: vi.fn(),
+    skipped: vi.fn(),
+    turnOn: vi.fn(),
+    turnOffBroken: vi.fn(),
     details: async () => ({ ok: true, value: {
       body: '# Original\n\n<script>unsafe()</script>\n\n[Install](javascript:unsafe())',
       categories: ['optimization', 'fabric'],

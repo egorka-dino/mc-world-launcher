@@ -68,6 +68,21 @@ export interface CatalogDetails {
   compatible: boolean | null
   url: string
 }
+/** Versions of Minecraft: `from` and `to` included, `before` not. */
+export interface GameRange { from: string | null; to: string | null; before?: string }
+/** A mod the game of a certain version starts without. The player's file stays where it is. */
+export interface SkippedMod {
+  /** SHA-512 of the file. */
+  key: string
+  name: string
+  /** `version` — it is for another Minecraft; `needs` — it cannot work without another mod that is skipped; `off` — the player has turned it off. */
+  reason: 'version' | 'needs' | 'off'
+  /** For `version`: what it is for. Empty when its author says it in a way that has no short name. */
+  games: GameRange[]
+  /** For `needs`: the name of that mod. */
+  needs?: string
+}
+export const skippedOnSchema = modListSchema.extend({ key: z.string().regex(/^[a-f0-9]{128}$/) }).strict()
 export interface ModPage { items: CatalogMod[]; next: number | null }
 export interface InstalledMod extends CatalogMod { version: string; enabled: boolean }
 /** `supported` is about Fabric (mods, shaders); resource packs do not depend on a loader and work on any version. */

@@ -63,6 +63,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
       translations: async () => [],
       list: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
       change: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
+      skipped: async () => [], turnOn: async () => [], turnOffBroken: async () => undefined,
     },
     plugins: { list: async () => null },
     missingMods: { state: () => null, install: vi.fn(), dismiss: vi.fn() } as never,
@@ -444,7 +445,8 @@ describe('preload bridge', () => {
     await b.friends.restart('srv-1')
     await b.friends.addons('srv-1')
     await b.friends.addonChange('srv-1', { action: 'install', project: 'fALzjamp' })
-    await b.friends.addonFile('srv-1')
+    await b.friends.addonFile('srv-1'); await b.friends.addonFileAnyway('srv-1')
+    await b.mods.skipped('26.4'); await b.mods.turnOn('26.4', 'a'.repeat(128)); await b.mods.turnOffBroken()
     await b.friends.start('srv'); await b.friends.stop('srv'); await b.friends.remove('srv'); await b.friends.site('srv', true); await b.friends.operator('srv', 'Alex', true); await b.friends.playOwn('srv'); await b.friends.serverLog('srv')
     await b.friends.openServerDir('srv'); await b.friends.add('P9MXR4TA'); await b.friends.forget('P9MXR4TA'); await b.friends.refresh()
     await b.friends.connect('P9MXR4TA'); await b.friends.play('P9MXR4TA'); await b.friends.disconnect('P9MXR4TA')

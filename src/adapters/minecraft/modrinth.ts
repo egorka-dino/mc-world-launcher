@@ -161,15 +161,15 @@ export class Modrinth {
     return this.json(`/version/${id}`, versionSchema)
   }
 
-  /** The Fabric files with exactly these SHA-512; a file Modrinth does not know is not there. */
-  async byHash(hashes: readonly string[]): Promise<Map<string, { version: ModVersion; file: ModFile }>> {
+  /** The files of this kind with exactly these SHA-512; a file Modrinth does not know is not there. */
+  async byHash(hashes: readonly string[], kind: SourceKind = 'mod'): Promise<Map<string, { version: ModVersion; file: ModFile }>> {
     const found = new Map<string, { version: ModVersion; file: ModFile }>()
     if (!hashes.length) return found
     const answer = await this.json('/version_files', z.record(z.string(), z.unknown()), { hashes, algorithm: 'sha512' })
     for (const hash of hashes) {
       const version = versionSchema.safeParse(answer[hash]).data
       const file = version?.files.find((one) => one.hashes.sha512 === hash && cdnUrl(one.url) && one.size <= MAX_FILE)
-      if (version?.loaders.includes('fabric') && file) found.set(hash, { version, file })
+      if (version && file && LOADERS[kind].some((loader) => version.loaders.includes(loader))) found.set(hash, { version, file })
     }
     return found
   }

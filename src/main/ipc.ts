@@ -168,6 +168,9 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'mods:translations': guarded('mods:translations', (p: CatalogTranslationRequest) => d.mods.translations(p)),
     'mods:list': guarded('mods:list', (p: { version: string }) => d.mods.list(p.version)),
     'mods:change': guarded('mods:change', (p: ModChange) => notWhileUpdating(() => d.mods.change(p))),
+    'mods:skipped': guarded('mods:skipped', (p: { version: string }) => d.mods.skipped(p.version)),
+    'mods:turnOn': guarded('mods:turnOn', (p: { version: string; key: string }) => d.mods.turnOn(p.version, p.key)),
+    'mods:turnOffBroken': plain(() => notWhileUpdating(() => d.mods.turnOffBroken())),
     'plugins:list': guarded('plugins:list', (p: { kind: PluginKind; version: string }) => d.plugins.list(p)),
     'configs:list': guarded('configs:list', (p: { target: ConfigTarget }) => d.configs.list(p.target)),
     'configs:read': guarded('configs:read', (p: { target: ConfigTarget; path: string }) => d.configs.read(p.target, p.path)),
@@ -241,6 +244,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       const picked = await d.platform.pickAddon()
       return picked === null ? null : notWhileUpdating(() => d.friends.addAddon(p.id, picked))
     }),
+    'friends:addonFileAnyway': guarded('friends:addonFileAnyway', (p: { id: string }) => notWhileUpdating(() => d.friends.addAskedAddon(p.id))),
     'friends:playOwn': guarded('friends:playOwn', (p: { id: string }) => notWhileUpdating(() => d.friends.playOwn(p.id))),
     'friends:serverLog': guarded('friends:serverLog', (p: { id: string }) => d.friends.serverLog(p.id)),
     'friends:openServerDir': guarded('friends:openServerDir', async (p: { id: string }) => {

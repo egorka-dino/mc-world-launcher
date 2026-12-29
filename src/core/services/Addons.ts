@@ -1,4 +1,4 @@
-import type { AddonChange, ServerAddon } from '@shared/addons'
+import type { AddonChange, AddonMismatch, ServerAddon } from '@shared/addons'
 import type { ConfigFile } from '@shared/configs'
 import type { AddonKind } from '@shared/mods'
 import type { FriendMod } from '@shared/friendMods'
@@ -52,8 +52,11 @@ export interface AddonsPort {
   fromCatalog(server: AddonServer): Promise<FriendMod[]>
   /** `idle` — whether the files may be touched at this moment. */
   change(server: AddonServer, change: AddonChange, idle: () => boolean): Promise<void>
-  /** A JAR the owner has chosen on this computer. */
-  add(server: AddonServer, path: string, idle: () => boolean): Promise<void>
+  /**
+   * A JAR the owner has chosen on this computer. One that is certainly for another Minecraft is not put anywhere, and the answer says why;
+   * `agreed` — the SHA-512 of the file the owner wants all the same.
+   */
+  add(server: AddonServer, path: string, idle: () => boolean, agreed?: string): Promise<AddonMismatch | null>
   /**
    * Before a start: the plugins and mods from the MC World catalog get the version that is first there now. Each of them changes as a whole
    * or not at all. Never for a server that works.

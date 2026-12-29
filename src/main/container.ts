@@ -45,6 +45,7 @@ import { createRedactor } from '@shared/redact'
 import type { ResourcePackChoice, ResourcePackSetId } from '@shared/resourcePacks'
 import type { UpdateState } from '@shared/update'
 import { JoinModFiles } from '@adapters/minecraft/joinMods'
+import { BrokenMod } from '@core/services/BrokenMod'
 import { MissingMods } from '@core/services/MissingMods'
 import { ModCatalog } from '@adapters/minecraft/modCatalog'
 import { appendFileSync } from 'node:fs'
@@ -69,7 +70,7 @@ import { MC_WORLD_ORIGIN } from '@adapters/accounts/mcWorld'
 import { COORDINATOR_URL } from '@shared/friends'
 import { Modrinth } from '@adapters/minecraft/modrinth'
 import { CatalogTranslations, McWorldCatalogTranslator } from '@adapters/minecraft/catalogTranslations'
-import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch } from '@shared/mods'
+import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch, SkippedMod } from '@shared/mods'
 
 export interface ContainerInput {
   /** `app.getPath('userData')` after `app.setName('MC World Launcher')`. */
@@ -115,6 +116,9 @@ export interface Container {
     translations(request: CatalogTranslationRequest): Promise<CatalogTranslation[]>
     list(version: string): Promise<ModList>
     change(request: ModChange): Promise<ModList>
+    skipped(version: string): Promise<SkippedMod[]>
+    turnOn(version: string, key: string): Promise<SkippedMod[]>
+    turnOffBroken(): Promise<void>
   }
   /** The MC World catalog; null — it is not for this player. */
   plugins: { list(place: { kind: PluginKind; version: string }): Promise<McWorldPlugin[] | null> }
@@ -278,7 +282,11 @@ export function createContainer(input: ContainerInput): Container {
       failed('all', e)
     }
   }
-  const joinMods = new JoinModFiles(serverMods, mods, modrinth, () => guardedSettings.get().gameDir)
+  const joinMods = new JoinModFiles(serverMods, mods, modrinth, () => guardedSettings.get().gameDir, input.store)
+  const brokenMod = new BrokenMod({
+    culprit: (log) => joinMods.culprit(log),
+    turnOff: (log) => joinMods.turnOffCulprit(log, (gameDir, version, path) => mods.disableFile(gameDir, version, path)),
+  })
   const translations = new CatalogTranslations(input.store, new McWorldCatalogTranslator(input.siteOrigin))
   const resourcePacks = new ResourcePacks(logger, input.siteOrigin)
   const loadResourcePacks = async (selected?: ResourcePackSetId) => {
@@ -328,12 +336,15 @@ export function createContainer(input: ContainerInput): Container {
         const profile = await skins.prepare(versionId, gameDir)
         // After the skin mod: it is one of the files in `mods/`.
         const other = server?.own ? await joinMods.atHand(versionId, server.own).catch(() => []) : []
-        const needed = (server && await joinMods.prepare(versionId, { ...server, mods: [...server.mods, ...other] }, missingMods.modsFor(server.key, versionId))) ?? catalog
-        if (!needed) return profile
+        const all = [...(server?.mods ?? []), ...other], extra = server ? missingMods.modsFor(server.key, versionId) : []
+        const needed = await joinMods.prepare(versionId, { mods: all }, extra) ?? catalog
+        // Without Fabric nobody reads `mods/`, so there is nothing to leave out either.
+        if (!needed || (profile.versionId === versionId && !catalog && !all.length && !extra.length)) return profile
         if (profile.versionId !== needed.fabricId) throw new LauncherError('MOD_UNAVAILABLE')
         return { ...needed, versionId: profile.versionId }
       },
     },
+    brokenMod,
     updateMods: (versionId, progress) => updateMods(versionId, { progress }),
     resourcePacks: {
       prepare: (versionId) => {
@@ -344,6 +355,7 @@ export function createContainer(input: ContainerInput): Container {
   })
   const missingMods: MissingMods = new MissingMods({ store: input.store, files: joinMods, joined: () => controller.joined(), logger })
   diagnostics.onGameLine((_stream, line) => missingMods.gameLine(line))
+  diagnostics.onGameLine((_stream, line) => brokenMod.gameLine(line))
   const gameActive = () => ['launching', 'running', 'stopping'].includes(controller.state().kind)
   const external: ExternalServers = new ExternalServers({
     store: input.store,
@@ -488,6 +500,17 @@ export function createContainer(input: ContainerInput): Container {
         const { kind } = controller.state()
         if (kind !== 'idle' && kind !== 'error') throw new LauncherError('ALREADY_RUNNING')
         return mods.change(gameDir, request)
+      },
+      skipped: (version) => joinMods.skipped(version),
+      turnOn: async (version, key) => {
+        joinMods.turnOn(version, key)
+        return joinMods.skipped(version)
+      },
+      turnOffBroken: async () => {
+        const state = controller.state()
+        if (state.kind !== 'error' || state.error.code !== 'MOD_FAILED') throw new LauncherError('INVALID_INPUT', { details: 'the game has not failed because of a mod' })
+        await brokenMod.turnOff()
+        await controller.refresh()
       },
     },
     plugins: { list: (place) => plugins.list(place) },

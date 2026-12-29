@@ -3,12 +3,12 @@ import type { PublicError } from './errors'
 import type { Screenshot, ScreenshotSize, TelegramShareResult } from './screenshots'
 import type { JavaProbe } from './java'
 import type { GameState } from './lifecycle'
-import { catalogTranslationSchema, modChangeSchema, modDetailsSchema, modListSchema, modSearchSchema } from './mods'
-import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch } from './mods'
+import { catalogTranslationSchema, modChangeSchema, modDetailsSchema, modListSchema, modSearchSchema, skippedOnSchema } from './mods'
+import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch, SkippedMod } from './mods'
 import type { ServerListState } from './servers'
 import { PLAYER_RE } from './linkActions'
 import { addonChangeSchema } from './addons'
-import type { AddonChange, ServerAddon } from './addons'
+import type { AddonChange, AddonFileResult, ServerAddon } from './addons'
 import { configListSchema, configReadSchema, configRestoreSchema, configSaveSchema } from './configs'
 import type { ConfigDocument, ConfigEntry, ConfigTarget } from './configs'
 import { pluginListSchema } from './plugins'
@@ -63,6 +63,9 @@ export const INVOKE_CHANNELS = [
   'mods:translations',
   'mods:list',
   'mods:change',
+  'mods:skipped',
+  'mods:turnOn',
+  'mods:turnOffBroken',
   'plugins:list',
   'configs:list',
   'configs:read',
@@ -118,6 +121,7 @@ export const INVOKE_CHANNELS = [
   'friends:addons',
   'friends:addonChange',
   'friends:addonFile',
+  'friends:addonFileAnyway',
   'friends:playOwn',
   'friends:serverLog',
   'friends:openServerDir',
@@ -164,6 +168,8 @@ export const ipcPayloadSchemas = {
   'mods:translations': catalogTranslationSchema,
   'mods:list': modListSchema,
   'mods:change': modChangeSchema,
+  'mods:skipped': modListSchema,
+  'mods:turnOn': skippedOnSchema,
   'plugins:list': pluginListSchema,
   'configs:list': configListSchema,
   'configs:read': configReadSchema,
@@ -192,6 +198,7 @@ export const ipcPayloadSchemas = {
   'friends:addonChange': ownServerPayload.extend({ change: addonChangeSchema }).strict(),
   // No path: the file comes out of the native dialog and nothing else.
   'friends:addonFile': ownServerPayload,
+  'friends:addonFileAnyway': ownServerPayload,
   'friends:playOwn': ownServerPayload,
   'friends:serverLog': ownServerPayload,
   'friends:openServerDir': ownServerPayload,
@@ -251,6 +258,12 @@ export interface LauncherBridge {
     translations(request: CatalogTranslationRequest): Promise<IpcResult<CatalogTranslation[]>>
     list(version: string): Promise<IpcResult<ModList>>
     change(request: ModChange): Promise<IpcResult<ModList>>
+    /** The player's mods a game of this version starts without. */
+    skipped(version: string): Promise<IpcResult<SkippedMod[]>>
+    /** Takes back what `turnOffBroken` did to a file in `mods/`; the new list. */
+    turnOn(version: string, key: string): Promise<IpcResult<SkippedMod[]>>
+    /** After MOD_FAILED: turns the named mod off. The main process knows which one it is. */
+    turnOffBroken(): Promise<IpcResult<void>>
   }
   /** The MC World catalog; null — it is not for this player, and nothing says so. Installed through `mods.change` and `friends.addonChange`. */
   plugins: { list(kind: PluginKind, version: string): Promise<IpcResult<McWorldPlugin[] | null>> }
@@ -353,8 +366,10 @@ export interface LauncherBridge {
     /** The plugins or mods of the server, and what they are after a change. A working server learns about it at its next start. */
     addons(id: string): Promise<IpcResult<ServerAddon[]>>
     addonChange(id: string, change: AddonChange): Promise<IpcResult<ServerAddon[]>>
-    /** Asks for a JAR on this computer; null — nothing was chosen. */
-    addonFile(id: string): Promise<IpcResult<ServerAddon[] | null>>
+    /** Asks for a JAR on this computer; null — nothing was chosen. One for another Minecraft is only asked about. */
+    addonFile(id: string): Promise<IpcResult<AddonFileResult | null>>
+    /** Adds the file of the latest question all the same. */
+    addonFileAnyway(id: string): Promise<IpcResult<AddonFileResult>>
     /** Joins the own server; one that does not work yet is started first and joined when it is ready. */
     playOwn(id: string): Promise<IpcResult<void>>
     serverLog(id: string): Promise<IpcResult<string[]>>
