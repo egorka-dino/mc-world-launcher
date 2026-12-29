@@ -1,13 +1,14 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { totalmem, homedir } from 'node:os'
-import { app, dialog, ipcMain, powerMonitor, safeStorage, screen, shell } from 'electron'
+import { app, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, powerMonitor, safeStorage, screen, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createElectronStore } from '@adapters/store/electronStore'
+import { assertAllowedGameDir } from '@adapters/paths'
 import changelog from '../../CHANGELOG.md?raw'
 import { parseReleaseNotes } from '@shared/releaseNotes.mjs'
-import { errorCodeSchema } from '@shared/errors'
+import { errorCodeSchema, LauncherError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { INVOKE_CHANNELS } from '@shared/ipc'
 import { DOWNLOAD_PAGE_URL } from '@shared/release'
@@ -16,6 +17,8 @@ import { createDeepLinkHandler, parseDeepLink } from './deepLink'
 import { createContainer } from './container'
 import type { Container } from './container'
 import { createIpcHandlers, isTrustedSender } from './ipc'
+import { Screenshots } from './screenshots'
+import { shareToTelegram, TELEGRAM_PROTOCOL, telegramProcess } from './telegramShare'
 import { UpdateService } from './update/UpdateService'
 import { e2eOverrides, resolveFeedUrl, resolveServersUrl, resolveSiteOrigin } from './update/feedUrl'
 import { MacZipUpdater } from './update/macZipUpdater'
@@ -168,9 +171,51 @@ function wireE2e(service: UpdateService): void {
 function registerIpc(c: Container, update: UpdateService): void {
   if (ipcRegistered) return
   ipcRegistered = true
+  const openPath = async (path: string) => {
+    const error = await shell.openPath(path)
+    if (error) throw new Error(error)
+  }
+  const decodeScreenshot = (bytes: Buffer) => {
+    const image = nativeImage.createFromBuffer(bytes)
+    if (image.isEmpty()) throw new LauncherError('SCREENSHOT_UNREADABLE')
+    return image
+  }
+  const screenshots = new Screenshots(
+    () => assertAllowedGameDir(c.settings.get().gameDir, homedir(), process.env['APPDATA']),
+    {
+      thumbnail(bytes) {
+        const image = decodeScreenshot(bytes)
+        const { width, height } = image.getSize()
+        const scale = Math.min(1, 520 / width, 310 / height)
+        if (scale === 1) return image.toDataURL()
+        return image.resize({
+          width: Math.max(1, Math.round(width * scale)),
+          height: Math.max(1, Math.round(height * scale)),
+        }).toDataURL()
+      },
+      validate: decodeScreenshot,
+      async copy(bytes) {
+        decodeScreenshot(bytes)
+        const png = new Blob([new Uint8Array(bytes)], { type: 'image/png' })
+        await clipboard.write([new ClipboardItem({ 'image/png': png })])
+      },
+      shareTelegram: (checkedPath, copy) => shareToTelegram({
+        ...telegramProcess,
+        platform: process.platform,
+        appData: app.getPath('appData'),
+        protocolPath: async () => (await app.getApplicationInfoForProtocol(TELEGRAM_PROTOCOL).catch(() => undefined))?.path,
+        protocolName: () => app.getApplicationNameForProtocol(TELEGRAM_PROTOCOL),
+        openProtocol: () => shell.openExternal(TELEGRAM_PROTOCOL),
+      }, checkedPath, copy),
+      openFolder: openPath,
+      reveal: (path) => shell.showItemInFolder(path),
+      trash: (path) => shell.trashItem(path),
+    },
+  )
   const handlers = createIpcHandlers({
     appInfo: c.appInfo,
     settings: c.settings,
+    screenshots,
     listResourcePacks: c.listResourcePacks,
     mods: c.mods,
     plugins: c.plugins,
@@ -220,10 +265,7 @@ function registerIpc(c: Container, update: UpdateService): void {
         const r = await (mainWindow ? dialog.showOpenDialog(mainWindow, opts) : dialog.showOpenDialog(opts))
         return r.canceled ? null : (r.filePaths[0] ?? null)
       },
-      async openPath(path) {
-        const error = await shell.openPath(path)
-        if (error) throw new Error(error)
-      },
+      openPath,
     },
   })
   for (const channel of INVOKE_CHANNELS) {

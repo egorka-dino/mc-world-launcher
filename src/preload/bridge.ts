@@ -80,6 +80,15 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
     java: { detect: () => call('java:detect'), validate: (path) => call('java:validate', { path }) },
     dialog: { pickJava: () => call('dialog:pickJava'), pickGameDir: () => call('dialog:pickGameDir') },
     shell: { openGameDir: () => call('shell:openGameDir'), openLogsDir: () => call('shell:openLogsDir') },
+    screenshots: {
+      list: () => call('screenshots:list'),
+      image: (id, size) => call('screenshots:image', { id, size }),
+      copy: (id) => call('screenshots:copy', { id }),
+      shareTelegram: (id) => call('screenshots:shareTelegram', { id }),
+      reveal: (id) => call('screenshots:reveal', { id }),
+      trash: (id) => call('screenshots:trash', { id }),
+      openFolder: () => call('screenshots:openFolder'),
+    },
     diag: {
       collect: () => call('diag:collect'),
       recentLog: (req) => call('diag:recentLog', req.source === undefined ? { lines: req.lines } : { lines: req.lines, source: req.source }),

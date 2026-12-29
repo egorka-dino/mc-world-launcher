@@ -25,6 +25,7 @@ import { BuildsScreen } from './BuildsScreen'
 import { CatalogScreen } from './CatalogScreen'
 import { WardrobeScreen } from './WardrobeScreen'
 import { FriendsScreen } from './FriendsScreen'
+import { ScreenshotsScreen } from './ScreenshotsScreen'
 import type { FriendsState } from '@shared/friends'
 import type { ExternalServersState } from '@shared/externalServers'
 import { ExternalServers } from '../components/ExternalServers'
@@ -258,15 +259,16 @@ export default function PlayScreen({
   const launchLocked = pending || waking || !(state?.kind === 'idle' || state?.kind === 'error')
   const noVersions = Boolean(versions && versions.items.length === 0)
   const showLog = Boolean(logScreen)
+  const fullStage = showLog || destination === 'screenshots'
   const banner = updateBannerState(update)
   const missingMods = useMissingMods(bridge)
   const undecided = friends?.friends.find((friend) => friend.mods?.state === 'unknown')
   const releaseIds = releases?.items.map((item) => item.id)
-  useFriendsPolling(bridge, !showLog && (destination === 'friends' || tab === 'local'))
+  useFriendsPolling(bridge, !fullStage && (destination === 'friends' || tab === 'local'))
 
   return (
     <>
-      <div className={showLog ? 'launcher-workspace log-mode' : 'launcher-workspace'}>
+      <div className={fullStage ? 'launcher-workspace full-stage' : 'launcher-workspace'}>
         <Navigation
           selected={showLog ? undefined : destination}
           waking={waking}
@@ -290,6 +292,8 @@ export default function PlayScreen({
             />
           ) : destination === 'friends' && friends ? (
             <FriendsScreen bridge={bridge} friends={friends} gameLocked={launchLocked || accountBlocked} onNeedNickname={(start) => onNeedNickname(draft, start)} />
+          ) : destination === 'screenshots' ? (
+            <ScreenshotsScreen key={settings?.gameDir} gallery={bridge.screenshots} />
           ) : destination === 'catalog' ? (
             <CatalogScreen key={JSON.stringify([settings?.gameDir, selected])} bridge={bridge} version={selected} locked={launchLocked} />
           ) : (
@@ -304,7 +308,7 @@ export default function PlayScreen({
             />
           )}
         </main>
-        {!showLog && (
+        {!fullStage && (
           <ServersPanel
             state={servers}
             playerNames={playerNames.names}
