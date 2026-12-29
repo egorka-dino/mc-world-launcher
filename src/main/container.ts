@@ -56,6 +56,9 @@ import type { LinkSocketLike, LinkTicket } from '@core/services/LauncherLink'
 import { OwnServerActions } from '@core/services/OwnServerActions'
 import { ownServerFiles } from '@adapters/hosting/ownServerFiles'
 import { ServerAddons } from '@adapters/hosting/serverAddons'
+import { ConfigFiles } from '@adapters/config/configFiles'
+import type { ConfigPlace } from '@core/services/Addons'
+import type { ConfigDocument, ConfigEntry, ConfigTarget } from '@shared/configs'
 import { serverCopy } from '@adapters/hosting/serverCopy'
 import { MC_WORLD_ORIGIN } from '@adapters/accounts/mcWorld'
 import { COORDINATOR_URL } from '@shared/friends'
@@ -105,6 +108,13 @@ export interface Container {
     translations(request: CatalogTranslationRequest): Promise<CatalogTranslation[]>
     list(version: string): Promise<ModList>
     change(request: ModChange): Promise<ModList>
+  }
+  /** Settings files of mods and plugins. */
+  configs: {
+    list(target: ConfigTarget): Promise<ConfigEntry[]>
+    read(target: ConfigTarget, path: string): Promise<ConfigDocument>
+    save(target: ConfigTarget, path: string, revision: string, text: string, force: boolean): Promise<ConfigDocument>
+    restore(target: ConfigTarget, path: string, revision: string): Promise<ConfigDocument>
   }
   versions: VersionService
   java: JavaService
@@ -412,6 +422,15 @@ export function createContainer(input: ContainerInput): Container {
     onState: (state) => friends.setLink(state),
     logger,
   })
+  const configs = new ConfigFiles(join(paths.userData, 'config-previous'))
+  // The game folder is re-checked (guardedSettings) on every use.
+  const gameConfigs = async (version: string): Promise<ConfigPlace> => {
+    const { gameDir } = guardedSettings.get()
+    return { dir: gameDir, base: 'config', owners: await mods.owners(gameDir, version) }
+  }
+  const configPlace = (target: ConfigTarget) => (target.kind === 'server' ? friends.configs(target.id) : gameConfigs(target.version))
+  const editConfig = async (target: ConfigTarget, revision: string, work: (place: ConfigPlace) => Promise<ConfigDocument>) =>
+    target.kind === 'server' ? friends.editConfigs(target.id, revision, work) : work(await gameConfigs(target.version))
   session.onChange(friends.accountChanged)
   session.onChange(link.sync)
   friends.onChange(link.publish)
@@ -437,6 +456,12 @@ export function createContainer(input: ContainerInput): Container {
         if (kind !== 'idle' && kind !== 'error') throw new LauncherError('ALREADY_RUNNING')
         return mods.change(gameDir, request)
       },
+    },
+    configs: {
+      list: async (target) => configs.list(await configPlace(target)),
+      read: async (target, path) => configs.read(await configPlace(target), path),
+      save: (target, path, revision, text, force) => editConfig(target, revision, (place) => configs.save(place, path, text, revision, force)),
+      restore: (target, path, revision) => editConfig(target, revision, (place) => configs.restore(place, path, revision)),
     },
     versions,
     java,

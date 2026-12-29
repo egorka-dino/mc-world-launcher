@@ -1,22 +1,23 @@
-import { useEffect, useState } from 'react'
-import { Box, Check, HardDrive, LoaderCircle, Palette, Plus, Power, Puzzle, RotateCw, Sparkles, Trash2 } from 'lucide-react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import { Box, Check, FileCog, HardDrive, LoaderCircle, Palette, Plus, Power, Puzzle, RotateCw, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
 import type { CatalogKind, CatalogMod, ModChange, ModList } from '@shared/mods'
 import { invoke } from '../bridge'
 import { CatalogMore, CatalogRow, CatalogSearch } from '../components/CatalogParts'
 import { StatusIcon } from '../components/Status'
-import { IconButton } from '../components/ui/Button'
+import { Button, IconButton } from '../components/ui/Button'
 import { useCatalogSearch, useTranslations } from '../hooks/useCatalog'
 import { errorCopy, t } from '../i18n/t'
 
+const ConfigsScreen = lazy(() => import('./ConfigsScreen'))
 const SEARCH = { mod: 'catalog.search', shader: 'catalog.searchShaders', resourcepack: 'catalog.searchResourcepacks' } as const
 const EMPTY = {
   browse: { mod: 'catalog.noResults', shader: 'catalog.noShaders', resourcepack: 'catalog.noResourcepacks' },
   installed: { mod: 'catalog.noInstalled', shader: 'catalog.noInstalledShaders', resourcepack: 'catalog.noInstalledResourcepacks' },
 } as const
 
-export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBridge['mods']; version: string; locked: boolean }) {
+export function CatalogScreen({ bridge, configsBridge, version, locked }: { bridge: LauncherBridge['mods']; configsBridge: LauncherBridge['configs']; version: string; locked: boolean }) {
   const [view, setView] = useState<'browse' | 'installed'>('browse')
   const [kind, setKind] = useState<CatalogKind>('mod')
   const [list, setList] = useState<ModList>()
@@ -25,6 +26,9 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
   const [revision, setRevision] = useState(0)
   const [changing, setChanging] = useState<string>()
   const [expanded, setExpanded] = useState<string>()
+  /** Whose settings are open; `owner` null — those that nobody knows the owner of. */
+  const [configs, setConfigs] = useState<{ owner: { key: string; title: string } | null }>()
+  const target = useMemo(() => ({ kind: 'game' as const, version }), [version])
 
   useEffect(() => {
     let active = true
@@ -72,6 +76,20 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
   const about = useTranslations(bridge, items)
   const unavailable = view === 'browse' && supported === false
   const busy = locked || Boolean(changing)
+  if (configs) return (
+    <Suspense fallback={<div className="workspace-page"><StatusIcon icon={LoaderCircle} spin tone="busy" label={t('configs.loading')} /></div>}>
+      <ConfigsScreen
+        key={configs.owner?.key ?? ''}
+        bridge={configsBridge}
+        target={target}
+        owner={configs.owner}
+        empty={t('configs.emptyMod')}
+        saved={t(locked ? 'configs.savedLater' : 'configs.saved')}
+        onOthers={() => setConfigs({ owner: null })}
+        onBack={() => setConfigs(undefined)}
+      />
+    </Suspense>
+  )
   return (
     <section className="workspace-page catalog" aria-label={t('nav.catalog')}>
       <header className="catalog-toolbar">
@@ -132,6 +150,11 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
                 ) : view === 'installed' && local ? (
                   <>
                     {kind === 'mod' && (
+                      <IconButton label={t('configs.open', { name: mod.title })} onClick={() => setConfigs({ owner: { key: mod.id, title: mod.title } })}>
+                        <SlidersHorizontal size={17} aria-hidden />
+                      </IconButton>
+                    )}
+                    {kind === 'mod' && (
                       <IconButton label={t(local.enabled ? 'catalog.disable' : 'catalog.enable', { name: mod.title })} disabled={busy} onClick={() => void change(mod, local.enabled ? 'disable' : 'enable')}>
                         <Power size={17} aria-hidden data-enabled={local.enabled} />
                       </IconButton>
@@ -153,6 +176,9 @@ export function CatalogScreen({ bridge, version, locked }: { bridge: LauncherBri
             )
           })}
         </ul>
+      )}
+      {view === 'installed' && kind === 'mod' && list && (
+        <Button variant="ghost" className="mt-2" onClick={() => setConfigs({ owner: null })}><FileCog size={16} aria-hidden />{t('configs.others')}</Button>
       )}
       {view === 'browse' && page?.next != null && !error && <CatalogMore busy={search.loadingMore} onClick={() => void search.more()} />}
     </section>

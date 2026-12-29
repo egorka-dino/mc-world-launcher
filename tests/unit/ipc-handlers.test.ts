@@ -64,6 +64,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
       list: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
       change: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
     },
+    configs: { list: async () => [], read: vi.fn(), save: vi.fn(), restore: vi.fn() },
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
     servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, refreshStatuses: spies.serversRefreshStatuses, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined, reservedAddresses: () => [] } as ServerService,
@@ -394,6 +395,8 @@ describe('preload bridge', () => {
     await b.mods.translations({ field: 'summary', items: [{ id: 'AANobbMI', text: 'Performance mod' }] })
     await b.mods.list('26.3')
     await b.mods.change({ kind: 'mod', version: '26.3', id: 'AANobbMI', action: 'install' })
+    const settings = { kind: 'server', id: 'srv-1' } as const
+    await b.configs.list(settings); await b.configs.read(settings, 'config/a.yml'); await b.configs.save(settings, 'config/a.yml', 'r', 'a: 1', false); await b.configs.restore(settings, 'config/a.yml', 'r')
     await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
     await b.update.state(); await b.update.check(); await b.update.apply()
@@ -424,6 +427,7 @@ describe('preload bridge', () => {
     expect(calls.map(([c]) => c).sort()).toEqual([...INVOKE_CHANNELS].sort())
     const payload = Object.fromEntries(calls.map(([c, a]) => [c, a[0]]))
     expect(payload['session:setNickname']).toEqual({ nickname: 'Steve' })
+    expect(payload['configs:save']).toEqual({ target: { kind: 'server', id: 'srv-1' }, path: 'config/a.yml', revision: 'r', text: 'a: 1', force: false })
     expect(payload['java:validate']).toEqual({ path: '/x' })
     expect(payload['versions:list']).toEqual({ includeUnverified: false })
     expect(payload['diag:recentLog']).toEqual({ lines: 5 })
@@ -438,7 +442,7 @@ describe('preload bridge', () => {
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'mods', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'configs', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'mods', 'on', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 

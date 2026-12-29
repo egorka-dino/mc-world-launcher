@@ -18,6 +18,7 @@ import previewSkin from './assets/preview-skin.png'
 import previewCape from './assets/preview-cape.png'
 import changelog from '../../../CHANGELOG.md?raw'
 import { parseReleaseNotes } from '@shared/releaseNotes.mjs'
+import { createFakeConfigs } from './fakeConfigs'
 import { createFakeExternal } from './fakeExternal'
 import { createFakeFriends, sampleAddons } from './fakeFriends'
 
@@ -273,6 +274,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         return ok(modList(version))
       },
     },
+    configs: createFakeConfigs(),
     settings: {
       get: async () => ok(settings),
       resourcePacks: async () => ok([

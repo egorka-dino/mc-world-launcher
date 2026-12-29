@@ -4,6 +4,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeF
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ConfigFiles } from '../../src/adapters/config/configFiles'
 import { MCW_MOB_PACK } from '../../src/adapters/hosting/mcwMobPack'
 import { MOB_PLUGINS } from '../../src/adapters/hosting/paperServer'
 import { ServerAddons } from '../../src/adapters/hosting/serverAddons'
@@ -217,6 +218,30 @@ describe('a JAR from this computer', () => {
 })
 
 describe('changes while the server works', () => {
+  it('new settings of a working server wait for the restart, which only the owner makes', async () => {
+    const m = await setup(), configs = new ConfigFiles(join(m.root, 'previous')), path = 'plugins/Mine/config.yml'
+    await m.put('mine.jar', pluginJar('Mine'))
+    await mkdir(m.at('Mine'))
+    await writeFile(m.at('Mine', 'config.yml'), 'a: 1\n')
+    const save = async (text: string) => {
+      const { revision } = await configs.read(await m.friends.configs('srv0'), path)
+      return m.friends.editConfigs('srv0', revision, (place) => configs.save(place, path, text, revision, false))
+    }
+    expect((await configs.list(await m.friends.configs('srv0')))[0]).toMatchObject({ path, owner: 'mine.jar' })
+    await save('a: 2\n')
+    expect(m.state().addons?.restart).toBe(false)
+    await m.start()
+    await save('a: 2\n')
+    expect(m.state().addons?.restart).toBe(false)
+    await save('a: 3\n')
+    expect([m.state().addons?.restart, m.state().status]).toEqual([true, 'running'])
+    await m.friends.restartServer('srv0')
+    await m.until(() => m.state().status === 'running')
+    expect(m.state().addons?.restart).toBe(false)
+    // The site hears nothing about settings.
+    expect(JSON.stringify(m.friends.linkServers())).not.toMatch(/config\.yml|plugins/)
+  })
+
   it('wait for the restart, all of them, and may be taken back', async () => {
     const m = await setup({ ...WITH_BASE, Old: { jar: pluginJar('Old') } })
     await m.install('Old')

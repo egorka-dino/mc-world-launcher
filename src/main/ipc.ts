@@ -17,6 +17,7 @@ import type { FriendsService } from '@core/services/FriendsService'
 import type { ExternalServers } from '@core/services/ExternalServers'
 import type { HostedConfig } from '@shared/friends'
 import type { AddonChange } from '@shared/addons'
+import type { ConfigTarget } from '@shared/configs'
 import type { CatalogTranslationRequest, ModChange, ModDetailsRequest, ModSearch } from '@shared/mods'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
@@ -33,6 +34,7 @@ export interface IpcDeps {
   settings: SettingsService
   listResourcePacks(): Promise<ResourcePackChoice[]>
   mods: Container['mods']
+  configs: Container['configs']
   session: SessionService
   accounts?: McWorldAccounts | undefined
   wardrobe?: WardrobeService | undefined
@@ -160,6 +162,11 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'mods:translations': guarded('mods:translations', (p: CatalogTranslationRequest) => d.mods.translations(p)),
     'mods:list': guarded('mods:list', (p: { version: string }) => d.mods.list(p.version)),
     'mods:change': guarded('mods:change', (p: ModChange) => notWhileUpdating(() => d.mods.change(p))),
+    'configs:list': guarded('configs:list', (p: { target: ConfigTarget }) => d.configs.list(p.target)),
+    'configs:read': guarded('configs:read', (p: { target: ConfigTarget; path: string }) => d.configs.read(p.target, p.path)),
+    'configs:save': guarded('configs:save', (p: { target: ConfigTarget; path: string; revision: string; text: string; force: boolean }) =>
+      notWhileUpdating(() => d.configs.save(p.target, p.path, p.revision, p.text, p.force))),
+    'configs:restore': guarded('configs:restore', (p: { target: ConfigTarget; path: string; revision: string }) => notWhileUpdating(() => d.configs.restore(p.target, p.path, p.revision))),
     'game:primary': plain(() => notWhileUpdating(() => d.controller.primary())),
     'game:install': plain(() => notWhileUpdating(() => d.controller.install())),
     'game:cancel': plain(() => d.controller.cancel()),

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, CircleAlert, FolderOpen, LoaderCircle, Lock, Plus, RotateCw, Trash2, TriangleAlert } from 'lucide-react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, Check, CircleAlert, FileCog, FolderOpen, LoaderCircle, Lock, Plus, RotateCw, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react'
 import { addonKind } from '@shared/addons'
 import type { AddonChange, ServerAddon } from '@shared/addons'
 import type { PublicError } from '@shared/errors'
@@ -14,6 +14,8 @@ import { StatusIcon } from '../components/Status'
 import { Button, IconButton } from '../components/ui/Button'
 import { useCatalogSearch, useTranslations } from '../hooks/useCatalog'
 import { errorCopy, t } from '../i18n/t'
+
+const ConfigsScreen = lazy(() => import('./ConfigsScreen'))
 
 /** The same row before and after it is turned off, so the switch keeps the focus. */
 function rowKeys(items: readonly ServerAddon[]): string[] {
@@ -35,6 +37,9 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
   const [changing, setChanging] = useState<string>()
   const [expanded, setExpanded] = useState<string>()
   const [revision, setRevision] = useState(0)
+  /** Whose settings are open; `owner` null — those that nobody knows the owner of. */
+  const [configs, setConfigs] = useState<{ owner: { key: string; title: string } | null }>()
+  const target = useMemo(() => ({ kind: 'server' as const, id: server.id }), [server.id])
   const installedTab = useRef<HTMLButtonElement>(null)
   const search = useCatalogSearch(bridge.mods, kind, version, view === 'browse')
 
@@ -78,6 +83,31 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
   const items = view === 'installed' ? list : found
   const keys = rowKeys(list ?? [])
   const installed = new Set(list?.map(({ id }) => id))
+  const banner = restart && (
+    <div className="addon-restart" role="status">
+      <span>{t('addons.restart')}</span>
+      <Button variant="primary" disabled={working} onClick={async () => {
+        setChangeError(undefined)
+        const result = await invoke(() => bridge.friends.restart(server.id))
+        if (!result.ok) setChangeError(result.error)
+      }}>{t('addons.restartNow')}</Button>
+    </div>
+  )
+  if (configs) return (
+    <Suspense fallback={<div className="workspace-page"><StatusIcon icon={LoaderCircle} spin tone="busy" label={t('configs.loading')} /></div>}>
+      <ConfigsScreen
+        key={configs.owner?.key ?? ''}
+        bridge={bridge.configs}
+        target={target}
+        owner={configs.owner}
+        empty={t(kind === 'plugin' ? 'configs.emptyPlugin' : 'configs.emptyServerMod')}
+        saved={t('configs.saved')}
+        banner={<>{banner}<ErrorLine error={changeError} /></>}
+        onOthers={() => setConfigs({ owner: null })}
+        onBack={() => setConfigs(undefined)}
+      />
+    </Suspense>
+  )
   return (
     <section className="workspace-page catalog" aria-labelledby="server-addons">
       <header className="catalog-toolbar">
@@ -87,16 +117,7 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
           <p className="truncate text-[13px] text-text-soft">{server.name} · {version} {typeLabel[softwareOf(server)]}</p>
         </div>
       </header>
-      {restart && (
-        <div className="addon-restart" role="status">
-          <span>{t('addons.restart')}</span>
-          <Button variant="primary" disabled={working} onClick={async () => {
-            setChangeError(undefined)
-            const result = await invoke(() => bridge.friends.restart(server.id))
-            if (!result.ok) setChangeError(result.error)
-          }}>{t('addons.restartNow')}</Button>
-        </div>
-      )}
+      {banner}
       <div className="addon-tabs">
         <Button ref={installedTab} aria-pressed={view === 'installed'} onClick={() => show('installed')}>{t('addons.installed')}</Button>
         <Button aria-pressed={view === 'browse'} onClick={() => show('browse')}>{t('addons.browse')}</Button>
@@ -142,6 +163,7 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
                 {changing === key && <StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.working', { name: title })} />}
                 {source === 'launcher' ? <StatusIcon icon={Lock} tone="idle" size={17} className="addon-mark" label={t('addons.launcher')} /> : (
                   <>
+                    <IconButton label={t('configs.open', { name: title })} onClick={() => setConfigs({ owner: { key: file, title } })}><SlidersHorizontal size={17} aria-hidden /></IconButton>
                     <input
                       type="checkbox"
                       role="switch"
@@ -163,6 +185,9 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
             )
           })}
         </ul>
+      )}
+      {view === 'installed' && list && (
+        <Button variant="ghost" className="mt-2" onClick={() => setConfigs({ owner: null })}><FileCog size={16} aria-hidden />{t('configs.others')}</Button>
       )}
       {view === 'browse' && found && found.length > 0 && (
         <ul className="workspace-panel catalog-list" aria-label={t('addons.browse')}>

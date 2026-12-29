@@ -8,6 +8,8 @@ import type { ServerListState } from './servers'
 import { PLAYER_RE } from './linkActions'
 import { addonChangeSchema } from './addons'
 import type { AddonChange, ServerAddon } from './addons'
+import { configListSchema, configReadSchema, configRestoreSchema, configSaveSchema } from './configs'
+import type { ConfigDocument, ConfigEntry, ConfigTarget } from './configs'
 import { createServerSchema, hostedConfigSchema } from './friends'
 import type { FriendsState, HostedConfig } from './friends'
 import { externalAddSchema, externalRefreshSchema, externalTargetSchema, externalUpdateSchema } from './externalServers'
@@ -56,6 +58,10 @@ export const INVOKE_CHANNELS = [
   'mods:translations',
   'mods:list',
   'mods:change',
+  'configs:list',
+  'configs:read',
+  'configs:save',
+  'configs:restore',
   'game:state',
   'game:primary',
   'game:install',
@@ -141,6 +147,10 @@ export const ipcPayloadSchemas = {
   'mods:translations': catalogTranslationSchema,
   'mods:list': modListSchema,
   'mods:change': modChangeSchema,
+  'configs:list': configListSchema,
+  'configs:read': configReadSchema,
+  'configs:save': configSaveSchema,
+  'configs:restore': configRestoreSchema,
   'game:playServer': z.object({ serverId: z.string().min(1).max(128) }).strict(),
   'world:play': seedWorldSchema,
   'wardrobe:list': wardrobeListPayloadSchema,
@@ -218,6 +228,15 @@ export interface LauncherBridge {
     translations(request: CatalogTranslationRequest): Promise<IpcResult<CatalogTranslation[]>>
     list(version: string): Promise<IpcResult<ModList>>
     change(request: ModChange): Promise<IpcResult<ModList>>
+  }
+  /** Settings files of mods and plugins. The folder is chosen by the main process; a path is only a name inside `plugins/` or `config/`. */
+  configs: {
+    list(target: ConfigTarget): Promise<IpcResult<ConfigEntry[]>>
+    read(target: ConfigTarget, path: string): Promise<IpcResult<ConfigDocument>>
+    /** CONFIG_CHANGED when the file is not what `revision` says; CONFIG_BROKEN with the line, unless `force`. */
+    save(target: ConfigTarget, path: string, revision: string, text: string, force: boolean): Promise<IpcResult<ConfigDocument>>
+    /** The version before the last save and the one of now change places. */
+    restore(target: ConfigTarget, path: string, revision: string): Promise<IpcResult<ConfigDocument>>
   }
   world: {
     takeLink(): Promise<IpcResult<SeedWorldLink | null>>

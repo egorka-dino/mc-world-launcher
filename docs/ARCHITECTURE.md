@@ -531,6 +531,16 @@ The wardrobe lists the skins and capes the player made on MC World, previews the
 - **Avatar.** After a skin change the wardrobe bumps a revision in `PlayScreen`; `useAccountHead` refetches `/api/skins/head/<nick>.png` at once without the HTTP cache (the 0.5.2 mechanism), so the picker and the wardrobe show the new head without signing out.
 - **Local test.** `pnpm exec tsx scripts/wardrobe-mock.ts 8787` starts a mock of the whole contract (sign-in, `/me`, wardrobe with 23 skins incl. Slim and legacy, two capes) with test controls (`POST /__mock/config`, `/__mock/active`). In `--mode e2e` builds only, `MCWL_SITE_ORIGIN` (loopback `http` only) replaces the site for sign-in and the wardrobe, and `MCWL_E2E_OPEN_VIA=<loopback helper>` hands URLs to a helper instead of the browser (`<helper>?url=…`; the mock's `/__mock/open` follows the authorization redirect and approves at once). Release bundles contain neither (`production-bundle.test.ts`). `tests/integration/wardrobe-mock.test.ts` runs the real adapters and services against the mock over HTTP.
 
+## 18. Settings of mods and plugins
+
+The player edits the settings files of installed plugins and mods: `plugins/` and `config/` of an own server, `config/` of the game folder.
+
+- **Owner of a file.** `ServerAddons.owners` and `ModCatalog.owners` give the ids and names found in the JAR metadata; `ownerOf` (`src/adapters/config/configFiles.ts`) compares them with the folder and file name. Only an unambiguous match is attributed. Everything else is listed under «Другие настройки». `ConfigOwner.files` carries a published schema (`ConfigFile`), which wins over the names.
+- **Access.** The renderer sends a target (`server` + id or `game` + version) and a relative path that starts with `plugins/` or `config/`; the main process picks the directory. `..`, absolute paths and symbolic links on any part of the path are refused, so are files over 1 MiB, binary files and unknown extensions. At most 1000 files are listed.
+- **Saving.** The save carries the SHA-256 of the text that was read; a different file on disk gives `CONFIG_CHANGED`, and nothing is written. A file with a syntax error gives `CONFIG_BROKEN` with the line and is written only with `force`. The write is atomic and keeps the BOM and line ends. The version before the save is kept in `<userData>/config-previous` (mode 0600) and can be swapped back. A save on a running server sets the same restart flag as a changed plugin; the launcher never restarts by itself.
+- **Text.** `src/shared/configText.ts` checks YAML, JSON, JSON5, TOML, properties and HOCON and gives the line of the first mistake. `setValue` changes one value in place, so comments and order stay; it parses the result again and gives up when anything else has changed. The form shows «Это можно поменять только в «Файле»» then.
+- **Privacy.** File contents, values and paths never go to the site, to the log or into diagnostics. Secret fields are shown as dots in the form and in the file.
+
 ## Сведения о входах на серверы MC World
 
 Лаунчер задаёт отдельный временный путь `--quickPlayPath` для процесса Minecraft. Когда
