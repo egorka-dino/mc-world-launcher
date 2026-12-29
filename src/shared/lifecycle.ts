@@ -29,7 +29,8 @@ type GamePhase =
   | { kind: 'idle'; install: InstallStatus }
   | { kind: 'checking'; thenPlay: boolean; verify: boolean }
   | ({ kind: 'installing'; thenPlay: boolean } & InstallProgress)
-  | { kind: 'launching' }
+  /** `progress` — of the update of the mods, 0..1. */
+  | { kind: 'launching'; progress?: number }
   | { kind: 'running'; pid: number; startedAt: number }
   | { kind: 'stopping' }
   | { kind: 'error'; error: PublicError; retry: RetryAction | null }
@@ -54,6 +55,7 @@ export type GameEvent =
   | { type: 'PROGRESS'; progress: InstallProgress }
   | { type: 'INSTALLED' }
   | { type: 'CANCEL' }
+  | { type: 'PREPARING'; progress: number | null }
   | { type: 'STARTED'; pid: number; startedAt: number }
   | { type: 'STOP' }
   | { type: 'EXITED'; code: number | null; retryable?: false }

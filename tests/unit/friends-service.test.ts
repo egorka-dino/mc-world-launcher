@@ -42,7 +42,7 @@ function service(remove: () => Promise<void>, opts: { stopFails?: boolean; activ
     coordinator: { remove, info: () => Promise.resolve({}), createRoom },
     serversDir: '/tmp/servers',
     copy: {},
-    addons: { list: async () => [], pending: async () => false, settle: async () => [], culprit: async () => null },
+    addons: { list: async () => [], pending: async () => false, settle: async () => [], update: async () => undefined, fromCatalog: async () => [], culprit: async () => null },
     nickname: () => 'Steve',
     account: () => account.key,
     withAccountToken: () => null,

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GameControllerImpl } from '../../src/core/GameController'
 import { LauncherError } from '../../src/shared/errors'
 import type { GameState } from '../../src/shared/lifecycle'
-import { FakeDiagnostics, FakeInstallation, FakeJava, FakeLaunch, FakeSession, FakeSettings } from '../helpers/fakeServices'
+import { FakeDiagnostics, FakeHandle, FakeInstallation, FakeJava, FakeLaunch, FakeSession, FakeSettings } from '../helpers/fakeServices'
 import { spyLogger } from '../helpers/testDeps'
 
 let settings: FakeSettings, installation: FakeInstallation, java: FakeJava, launch: FakeLaunch, session: FakeSession, diagnostics: FakeDiagnostics
@@ -502,5 +502,32 @@ describe('GameController: MC-World skins', () => {
     await c.primary()
     await c.settled()
     expect(launch.requests[0]?.versionId).toBe('1.21.1')
+  })
+})
+
+describe('GameController: the mods are updated before the start', () => {
+  it('before the mods are read, with the progress in the state; not for a seed world and not after they were compared with a server', async () => {
+    const order: string[] = [], base = { diagnostics: new FakeDiagnostics(), java: new FakeJava(), installation: new FakeInstallation(), settings: new FakeSettings(), session: new FakeSession(), launch: new FakeLaunch() }
+    base.installation.state = 'installed'; base.java.installed = true
+    const c = new GameControllerImpl({
+      ...base, logger: spyLogger(), clock: { now: () => 1 }, versionAvailable: async () => true,
+      updateMods: async (id, onProgress) => { order.push(`update ${id}`); onProgress(0.5); onProgress(0.501); onProgress(1) },
+      skins: { prepare: async (id) => { order.push('prepare'); return { versionId: id } } },
+    })
+    const states: GameState[] = [], stop = async () => { await c.stop(); await vi.waitFor(() => expect(c.state().kind).toBe('idle')); base.launch.handle = new FakeHandle() }
+    c.subscribe((s) => states.push(s))
+    await ready(c)
+    await c.primary()
+    await c.settled()
+    expect(order).toEqual(['update 1.21.1', 'prepare'])
+    expect(states.filter(({ kind }) => kind === 'launching')).toEqual([{ kind: 'launching' }, { kind: 'launching', progress: 0.5 }, { kind: 'launching', progress: 1 }, { kind: 'launching' }])
+    await stop()
+    order.length = 0
+    await c.playAt({ host: '127.0.0.1', port: 1 }, '1.21.1', { key: 'friend:A', mods: [], updated: true })
+    await c.settled()
+    await stop()
+    await c.playSeedWorld({ seed: '1', version: '26.3' })
+    await c.settled()
+    expect(order).toEqual(['prepare'])
   })
 })

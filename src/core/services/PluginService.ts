@@ -2,7 +2,7 @@ import { LauncherError, isLauncherError } from '@shared/errors'
 import { pluginId } from '@shared/mods'
 import { PLUGINS_FEATURE, versionsFor } from '@shared/plugins'
 import type { McWorldPlugin, Plugin, PluginFile, PluginKind, PluginVersion } from '@shared/plugins'
-import type { Logger, McWorldPluginsApi } from '../ports'
+import type { Logger, McWorldPluginsApi, Transfer } from '../ports'
 import type { McWorldAccounts } from './McWorldAccounts'
 
 /**
@@ -13,7 +13,7 @@ export class PluginService {
   constructor(private readonly d: {
     accounts: Pick<McWorldAccounts, 'signedIn' | 'forSelected'> | undefined
     api: McWorldPluginsApi | undefined
-    download(file: PluginFile, destination: string): Promise<string>
+    download(file: PluginFile, destination: string, transfer?: Transfer): Promise<string>
     logger: Logger
   }) {}
 
@@ -49,7 +49,7 @@ export class PluginService {
     return { plugin, version: newest }
   }
 
-  download(file: PluginFile, destination: string): Promise<string> {
-    return this.d.download(file, destination)
+  download(file: PluginFile, destination: string, transfer?: Transfer): Promise<string> {
+    return this.d.download(file, destination, transfer)
   }
 }

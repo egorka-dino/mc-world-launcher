@@ -46,6 +46,9 @@ export interface McWorldAccountApi {
 }
 
 /** The MC World catalog (contract v1): the site shows it only to accounts with the feature. */
+/** A download that can be called off; `onBytes` — how many more have come. */
+export interface Transfer { signal?: AbortSignal | undefined; onBytes?: ((count: number) => void) | undefined }
+
 export interface McWorldPluginsApi {
   features(token: string): Promise<string[]>
   plugins(token: string, place: { minecraft: string; side: 'client' | 'server' }): Promise<Plugin[]>

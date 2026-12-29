@@ -35,6 +35,7 @@ export function CatalogScreen({ bridge: launcher, version, locked }: { bridge: L
   const [configs, setConfigs] = useState<{ owner: { key: string; title: string } | null }>()
   const target = useMemo(() => ({ kind: 'game' as const, version }), [version])
 
+  // The start of a game may update the mods.
   useEffect(() => {
     let active = true
     void invoke(() => bridge.list(version)).then((result) => {
@@ -43,7 +44,7 @@ export function CatalogScreen({ bridge: launcher, version, locked }: { bridge: L
       else setListError(result.error)
     })
     return () => { active = false }
-  }, [bridge, version, revision])
+  }, [bridge, version, locked, revision])
 
   // Mods and shaders need Fabric; resource packs work on any version.
   const supported = kind === 'resourcepack' ? list !== undefined : list?.supported

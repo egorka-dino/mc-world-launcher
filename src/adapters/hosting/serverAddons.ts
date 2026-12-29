@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, readFile, readdir, rename, rm } from 'node:fs/promises'
+import { copyFile, lstat, readFile, readdir, rename, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { z } from 'zod'
 import type { AddonChange, ServerAddon } from '@shared/addons'
@@ -8,9 +8,10 @@ import { pluginSlug } from '@shared/mods'
 import type { AddonKind } from '@shared/mods'
 import { MAX_FRIEND_MODS, friendModSchema } from '@shared/friendMods'
 import type { FriendMod } from '@shared/friendMods'
-import type { AddonMove, AddonServer, AddonsPort, ConfigOwner } from '@core/services/Addons'
+import type { AddonMove, AddonServer, AddonsPort, ConfigOwner, UpdateWatch } from '@core/services/Addons'
 import { MAX_MODS, addPlugin, addProject, conflict, installedSchema, missing as absent, requires, unavailable, writeAtomic } from '../minecraft/modSet'
 import type { ModEntry, PluginSource } from '../minecraft/modSet'
+import { UPDATE_LIMITS, mustFit, otherVersions, transfer, within } from '../minecraft/pluginUpdate'
 import { modHashSchema } from '../minecraft/modrinth'
 import type { Modrinth } from '../minecraft/modrinth'
 import { BUILT_IN, readJar } from './jarInfo'
@@ -79,7 +80,7 @@ export class ServerAddons implements AddonsPort {
   private readonly known = new Map<string, Read & { stamp: string }>()
 
   /** `source` — Modrinth, `plugins` — the MC World catalog, `retryMs` — how long Windows may hold a file after the end of the server. */
-  constructor(private readonly source: Modrinth, private readonly retryMs = 5000, private readonly plugins?: PluginSource) {}
+  constructor(private readonly source: Modrinth, private readonly retryMs = 5000, private readonly plugins?: PluginSource, private readonly limits = UPDATE_LIMITS) {}
 
   // --- reading ----------------------------------------------------------------------------------------------------
 
@@ -180,6 +181,16 @@ export class ServerAddons implements AddonsPort {
     return [...needed].flatMap((f) => {
       const version = known.get(f.hash)?.version
       const mod = friendModSchema.safeParse({ id: f.info.ids[0], name: f.info.name, version: f.info.version, sha512: f.hash, project: version?.project_id ?? null, versionId: version?.id ?? null })
+      return mod.success ? [mod.data] : []
+    }).slice(0, MAX_FRIEND_MODS)
+  }
+
+  async fromCatalog(server: AddonServer): Promise<FriendMod[]> {
+    if (server.kind !== 'server-mod') return []
+    const found = await this.locked(server.dir, async () => this.view(server, await this.manifest(server.dir)))
+    return found.flatMap(({ file, hash, info, item }) => {
+      if (!ON.test(file) || !info || item?.project?.friends !== true || pluginSlug(item.project.id) === null) return []
+      const mod = friendModSchema.safeParse({ id: info.ids[0], name: info.name, version: info.version, sha512: hash })
       return mod.success ? [mod.data] : []
     }).slice(0, MAX_FRIEND_MODS)
   }
@@ -332,29 +343,78 @@ export class ServerAddons implements AddonsPort {
     return all
   }
 
-  /** Everything is downloaded and checked beside the server first; only then the list changes, at once. */
-  private async install(server: AddonServer, id: string, idle: () => boolean, latest = false): Promise<void> {
+  async update(server: AddonServer, watch: UpdateWatch): Promise<void> {
+    const { dir, kind, version } = server
+    const mods = await this.locked(dir, async () => this.projects(server, await this.view(server, await this.manifest(dir))))
+    const others = await otherVersions(this.plugins, kind, version, mods.values(), this.limits, watch)
+    for (const [at, { id, plugins }] of others.entries()) {
+      try {
+        const part = { ...watch, progress: (fraction: number) => watch.progress((at + fraction) / others.length) }
+        await this.exclusive(server, () => this.install(server, id, () => true, true, { plugins, watch: part }))
+      } catch (e) {
+        watch.failed(id, e)
+      }
+    }
+  }
+
+  /** As `commit`, but the server starts right after it: either everything is in its place, or everything is as it was. */
+  private async swap(server: AddonServer, before: Manifest, next: Manifest, signal: AbortSignal | undefined): Promise<void> {
+    const { dir, kind } = server, folder = await realFolder(dir, [FOLDER[kind]]), stage = await realFolder(dir, [STAGE])
+    // What was decided earlier and could not be done yet comes first.
+    if (before.changes.length) throw new LauncherError('SERVER_BUSY')
+    const was = await this.view(server, before), spare = (hash: string) => join(stage, `${hash.slice(0, 32)}.old`)
+    for (const { from, hash, to } of next.changes) if (to === null) await copyFile(join(folder, from), spare(hash))
+    signal?.throwIfAborted()
+    await writeAtomic(join(dir, MANIFEST), JSON.stringify(next))
+    try {
+      await this.apply(server)
+    } catch (e) {
+      // Until the old list is written again, the next start can still finish the update: every new file goes back to where it waited.
+      const now = await this.view(server, { items: [], changes: [] })
+      const same = (a: Found, b: Found) => a.file === b.file && a.hash === b.hash
+      const extra = now.filter((f) => !was.some((w) => same(f, w))), lost = was.filter((w) => !now.some((f) => same(f, w)))
+      for (const f of extra) {
+        const change = next.changes.find((c) => c.staged && c.hash === f.hash)
+        if (change) await patiently(this.retryMs, () => rename(join(folder, f.file), join(stage, change.from)))
+      }
+      for (const w of lost) {
+        const renamed = extra.find((f) => f.hash === w.hash)
+        await patiently(this.retryMs, () => (renamed ? rename(join(folder, renamed.file), join(folder, w.file)) : copyFile(spare(w.hash), join(folder, w.file))))
+      }
+      await writeAtomic(join(dir, MANIFEST), JSON.stringify(before))
+      throw e
+    }
+  }
+
+  /** Everything is downloaded and checked beside the server first; only then the list changes, at once. `auto` — by itself, before a start. */
+  private async install(server: AddonServer, id: string, idle: () => boolean, latest = false, auto?: { plugins: PluginSource; watch: UpdateWatch }): Promise<void> {
     const { dir, kind } = server
     const pinned = server.mobs && MOB_PLUGINS.find((plugin) => plugin.project === id)
     if (pinned) throw locked(pinned.title)
     const mods = await this.locked(dir, async () => this.projects(server, await this.view(server, await this.manifest(dir))))
-    const slug = latest ? pluginSlug(id) : null, sources = { modrinth: this.source, plugins: this.plugins }
-    const downloads = slug === null ? await addProject(sources, kind, server.version, id, mods) : await addPlugin(sources, kind, server.version, slug, mods)
+    const slug = latest ? pluginSlug(id) : null, sources = { modrinth: this.source, plugins: auto?.plugins ?? this.plugins }
+    const plan = () => (slug === null ? addProject(sources, kind, server.version, id, mods) : addPlugin(sources, kind, server.version, slug, mods))
+    const downloads = auto ? await within(this.limits.needsMs, auto.watch.signal, plan) : await plan()
     const stage = await realFolder(dir, [STAGE]), fresh: { entry: ModEntry; info: JarInfo; name: string; from: string }[] = []
-    for (const { entry, name, fetch } of downloads) {
-      const temp = join(stage, `${randomUUID()}.tmp`)
-      entry.hash = await fetch(temp)
-      const from = `${entry.hash.slice(0, 32)}.jar`
-      const info = (await this.read(temp, kind))?.info
-      this.known.delete(temp)
-      if (!info) throw unavailable()
-      if (info.client) {
-        if (entry.id === id) throw unavailable()
-        // Only the game loads it, so the server does without it.
-        continue
+    const load = auto && transfer(downloads, this.limits.quietMs, auto.watch)
+    try {
+      for (const { entry, name, fetch } of downloads) {
+        const temp = join(stage, `${randomUUID()}.tmp`)
+        entry.hash = await fetch(temp, load)
+        const from = `${entry.hash.slice(0, 32)}.jar`
+        const info = (await this.read(temp, kind))?.info
+        this.known.delete(temp)
+        if (!info) throw unavailable()
+        if (info.client) {
+          if (entry.id === id) throw unavailable()
+          // Only the game loads it, so the server does without it.
+          continue
+        }
+        await rename(temp, join(stage, from))
+        fresh.push({ entry, info, name: jarName(name, entry.versionId), from })
       }
-      await rename(temp, join(stage, from))
-      fresh.push({ entry, info, name: jarName(name, entry.versionId), from })
+    } finally {
+      load?.end()
     }
 
     await this.locked(dir, async () => {
@@ -395,7 +455,10 @@ export class ServerAddons implements AddonsPort {
         items = [...items.filter((item) => item.hash !== hash), { hash, file: baseOf(file), project }]
         changes = [...changes.filter((c) => !c.staged || c.from !== from), { staged: true, from, hash, to: file }]
       }
-      await this.commit(server, { items, changes }, idle)
+      if (!auto) return this.commit(server, { items, changes }, idle)
+      const jars = (all: Found[]) => all.flatMap((f) => (isOn(f) && f.info ? [f.info] : []))
+      mustFit(jars(found), jars(await this.view(server, { items, changes })))
+      await this.swap(server, manifest, { items, changes }, auto.watch.signal)
     })
   }
 

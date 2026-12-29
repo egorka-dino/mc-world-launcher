@@ -37,7 +37,7 @@ import { downloadRelease } from '@adapters/http/githubRelease'
 import type { McWorldPlugin, PluginKind } from '@shared/plugins'
 import { VersionServiceImpl } from '@core/services/VersionService'
 import type { DiagnosticsService, ServerService, SettingsService, VersionService, JavaService } from '@core/services/types'
-import { isLauncherError, LauncherError } from '@shared/errors'
+import { isLauncherError, LauncherError, toPublicError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import type { AppInfo } from '@shared/ipc'
 import { SERVERS_URL } from '@shared/servers'
@@ -62,7 +62,7 @@ import { OwnServerActions } from '@core/services/OwnServerActions'
 import { ownServerFiles } from '@adapters/hosting/ownServerFiles'
 import { ServerAddons } from '@adapters/hosting/serverAddons'
 import { ConfigFiles } from '@adapters/config/configFiles'
-import type { ConfigPlace } from '@core/services/Addons'
+import type { ConfigPlace, UpdateWatch } from '@core/services/Addons'
 import type { ConfigDocument, ConfigEntry, ConfigTarget } from '@shared/configs'
 import { serverCopy } from '@adapters/hosting/serverCopy'
 import { MC_WORLD_ORIGIN } from '@adapters/accounts/mcWorld'
@@ -265,9 +265,20 @@ export function createContainer(input: ContainerInput): Container {
 
   const skins = new SkinService({ files: new FileSkinFiles(), store: input.store, logger })
   const modrinth = new Modrinth()
-  const plugins = new PluginService({ accounts, api: siteApi, download: (file, destination) => downloadRelease(input.releaseFetch ?? fetch, file, destination), logger })
-  const mods = new ModCatalog(join(paths.userData, 'catalog-mods'), modrinth, plugins)
-  const joinMods = new JoinModFiles(join(paths.userData, 'server-mods'), mods, modrinth, () => guardedSettings.get().gameDir)
+  const plugins = new PluginService({ accounts, api: siteApi, download: (file, destination, transfer) => downloadRelease(input.releaseFetch ?? fetch, file, destination, transfer), logger })
+  const serverMods = join(paths.userData, 'server-mods')
+  const mods = new ModCatalog(join(paths.userData, 'catalog-mods'), modrinth, plugins, serverMods)
+  const updateMods = async (version: string, watch: Omit<UpdateWatch, 'failed'>): Promise<void> => {
+    const failed = (mod: string, e: unknown) => {
+      if (!watch.signal?.aborted) logger.warn('a mod was not updated', { mod, error: toPublicError(e).code, details: toPublicError(e).details })
+    }
+    try {
+      await mods.update(guardedSettings.get().gameDir, version, { ...watch, failed })
+    } catch (e) {
+      failed('all', e)
+    }
+  }
+  const joinMods = new JoinModFiles(serverMods, mods, modrinth, () => guardedSettings.get().gameDir)
   const translations = new CatalogTranslations(input.store, new McWorldCatalogTranslator(input.siteOrigin))
   const resourcePacks = new ResourcePacks(logger, input.siteOrigin)
   const loadResourcePacks = async (selected?: ResourcePackSetId) => {
@@ -316,12 +327,14 @@ export function createContainer(input: ContainerInput): Container {
         const catalog = await mods.prepare(gameDir, versionId)
         const profile = await skins.prepare(versionId, gameDir)
         // After the skin mod: it is one of the files in `mods/`.
-        const needed = (server && await joinMods.prepare(versionId, server, missingMods.modsFor(server.key, versionId))) ?? catalog
+        const other = server?.own ? await joinMods.atHand(versionId, server.own).catch(() => []) : []
+        const needed = (server && await joinMods.prepare(versionId, { ...server, mods: [...server.mods, ...other] }, missingMods.modsFor(server.key, versionId))) ?? catalog
         if (!needed) return profile
         if (profile.versionId !== needed.fabricId) throw new LauncherError('MOD_UNAVAILABLE')
         return { ...needed, versionId: profile.versionId }
       },
     },
+    updateMods: (versionId, progress) => updateMods(versionId, { progress }),
     resourcePacks: {
       prepare: (versionId) => {
         const { gameDir, resourcePack } = guardedSettings.get()
@@ -385,6 +398,8 @@ export function createContainer(input: ContainerInput): Container {
     copy: serverCopy,
     addons: new ServerAddons(modrinth, undefined, plugins),
     mods: joinMods,
+    // The files of an open game are not touched.
+    updateMods: async (version, watch) => { if (!gameActive()) await updateMods(version, watch) },
     nickname: () => session.get().nickname,
     account: () => accounts?.signedIn?.key ?? null,
     withAccountToken: (use) => {
