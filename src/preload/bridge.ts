@@ -47,6 +47,11 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       turnOn: (version, key) => call('mods:turnOn', { version, key }),
       turnOffBroken: () => call('mods:turnOffBroken'),
       restorePrevious: () => call('mods:restorePrevious'),
+      moveOffer: (version) => call('mods:moveOffer', { version }),
+      movePlan: (version, from) => call('mods:movePlan', { version, ...(from === undefined ? {} : { from }) }),
+      move: (version, from) => call('mods:move', { version, ...(from === undefined ? {} : { from }) }),
+      stopMove: () => call('mods:stopMove'),
+      hideMove: (version) => call('mods:hideMove', { version }),
     },
     plugins: { list: (kind, version) => call('plugins:list', { kind, version }) },
     configs: {

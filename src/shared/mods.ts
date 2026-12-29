@@ -84,6 +84,26 @@ export interface SkippedMod {
   needs?: string
 }
 export const skippedOnSchema = modListSchema.extend({ key: z.string().regex(/^[a-f0-9]{128}$/) }).strict()
+/** How a mod of another version of Minecraft gets on with being moved to this one. */
+export interface MovingMod {
+  id: string
+  title: string
+  icon: string | null
+  enabled: boolean
+  /**
+   * `ready` — there is a release for this version; `later` — there is none yet, or none of what it requires; `unknown` — its catalog has not
+   * answered. After the move: `moved`, and `clash` — it does not work with the rest.
+   */
+  state: 'ready' | 'later' | 'unknown' | 'moved' | 'clash'
+}
+/** What a move brings, or has brought. `needs` — what has to come along; `shaders` — the packs whose files fit this version too. */
+export interface ModMove { from: string; sources: string[]; items: MovingMod[]; needs: string[]; shaders: string[] }
+/**
+ * There are mods on another version that are not here. `ready` — the names of those worth telling about now; `first` — nothing has been moved
+ * here yet.
+ */
+export interface ModMoveOffer { from: string; first: boolean; ready: string[] }
+export const modMoveSchema = modListSchema.extend({ from: versionIdSchema.optional() }).strict()
 export interface ModPage { items: CatalogMod[]; next: number | null }
 /** `pinned` — undefined when there is nothing to pin: only a mod from Modrinth has a version to keep. */
 export interface InstalledMod extends CatalogMod { version: string; enabled: boolean; pinned?: boolean }

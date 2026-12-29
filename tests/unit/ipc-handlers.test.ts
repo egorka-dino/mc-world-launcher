@@ -64,6 +64,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
       list: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
       change: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
       skipped: async () => [], turnOn: async () => [], turnOffBroken: async () => undefined, restorePrevious: async () => undefined,
+      moveOffer: async () => null, movePlan: vi.fn(), move: vi.fn(), stopMove: vi.fn(), hideMove: async () => undefined,
     },
     plugins: { list: async () => null },
     missingMods: { state: () => null, install: vi.fn(), dismiss: vi.fn() } as never,
@@ -448,6 +449,7 @@ describe('preload bridge', () => {
     await b.friends.addonFile('srv-1'); await b.friends.addonFileAnyway('srv-1')
     await b.friends.addonUpdates('srv-1'); await b.friends.renewAddons('srv-1'); await b.friends.restoreCopy('srv-1')
     await b.mods.skipped('26.4'); await b.mods.turnOn('26.4', 'a'.repeat(128)); await b.mods.turnOffBroken(); await b.mods.restorePrevious()
+    await b.mods.moveOffer('26.4'); await b.mods.movePlan('26.4'); await b.mods.move('26.4', '26.3'); await b.mods.stopMove(); await b.mods.hideMove('26.4')
     await b.friends.start('srv'); await b.friends.stop('srv'); await b.friends.remove('srv'); await b.friends.site('srv', true); await b.friends.operator('srv', 'Alex', true); await b.friends.playOwn('srv'); await b.friends.serverLog('srv')
     await b.friends.openServerDir('srv'); await b.friends.add('P9MXR4TA'); await b.friends.forget('P9MXR4TA'); await b.friends.refresh()
     await b.friends.connect('P9MXR4TA'); await b.friends.play('P9MXR4TA'); await b.friends.disconnect('P9MXR4TA')

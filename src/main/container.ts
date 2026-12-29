@@ -70,7 +70,7 @@ import { MC_WORLD_ORIGIN } from '@adapters/accounts/mcWorld'
 import { COORDINATOR_URL } from '@shared/friends'
 import { Modrinth } from '@adapters/minecraft/modrinth'
 import { CatalogTranslations, McWorldCatalogTranslator } from '@adapters/minecraft/catalogTranslations'
-import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch, SkippedMod } from '@shared/mods'
+import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModMove, ModMoveOffer, ModPage, ModSearch, SkippedMod } from '@shared/mods'
 
 export interface ContainerInput {
   /** `app.getPath('userData')` after `app.setName('MC World Launcher')`. */
@@ -120,6 +120,11 @@ export interface Container {
     turnOn(version: string, key: string): Promise<SkippedMod[]>
     turnOffBroken(): Promise<void>
     restorePrevious(): Promise<void>
+    moveOffer(version: string): Promise<ModMoveOffer | null>
+    movePlan(version: string, from?: string): Promise<ModMove>
+    move(version: string, from?: string): Promise<ModMove>
+    stopMove(): void
+    hideMove(version: string): Promise<void>
   }
   /** The MC World catalog; null — it is not for this player. */
   plugins: { list(place: { kind: PluginKind; version: string }): Promise<McWorldPlugin[] | null> }
@@ -488,6 +493,14 @@ export function createContainer(input: ContainerInput): Container {
   session.onChange(link.sync)
   friends.onChange(link.publish)
 
+  /** The game folder, when the mods of this version may change now. */
+  const modsFolder = (version: string): string => {
+    const { gameDir, selectedVersion } = guardedSettings.get(), { kind } = controller.state()
+    if (selectedVersion !== version) throw new LauncherError('INVALID_INPUT')
+    if (kind !== 'idle' && kind !== 'error') throw new LauncherError('ALREADY_RUNNING')
+    return gameDir
+  }
+
   return {
     paths,
     logger,
@@ -502,13 +515,7 @@ export function createContainer(input: ContainerInput): Container {
       details: (request) => modrinth.details(request),
       translations: (request) => translations.get(request),
       list: (version) => mods.list(guardedSettings.get().gameDir, version),
-      change: (request) => {
-        const { gameDir, selectedVersion } = guardedSettings.get()
-        if (selectedVersion !== request.version) throw new LauncherError('INVALID_INPUT')
-        const { kind } = controller.state()
-        if (kind !== 'idle' && kind !== 'error') throw new LauncherError('ALREADY_RUNNING')
-        return mods.change(gameDir, request)
-      },
+      change: (request) => mods.change(modsFolder(request.version), request),
       skipped: (version) => joinMods.skipped(version),
       turnOn: async (version, key) => {
         joinMods.turnOn(version, key)
@@ -526,6 +533,11 @@ export function createContainer(input: ContainerInput): Container {
         await mods.restore(gameDir, latest.version)
         await controller.refresh()
       },
+      moveOffer: (version) => mods.moveOffer(guardedSettings.get().gameDir, version),
+      movePlan: (version, from) => mods.movePlan(guardedSettings.get().gameDir, version, from),
+      move: (version, from) => mods.move(modsFolder(version), version, from),
+      stopMove: () => mods.stopMove(guardedSettings.get().gameDir),
+      hideMove: (version) => mods.hideMove(guardedSettings.get().gameDir, version),
     },
     plugins: { list: (place) => plugins.list(place) },
     configs: {

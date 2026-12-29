@@ -19,6 +19,7 @@ import { Hero } from '../components/Hero'
 import { OfflineBanner } from '../components/OfflineBanner'
 import { PlayBar } from '../components/PlayBar'
 import { SkippedMods, useSkippedMods } from '../components/SkippedMods'
+import { MoveModsBanner, MoveModsDialog, useMoveOffer } from '../components/MoveMods'
 import { PlayerPicker } from '../components/PlayerPicker'
 import { ServersPanel } from '../components/ServersPanel'
 import { IconButton } from '../components/ui/Button'
@@ -267,7 +268,12 @@ export default function PlayScreen({
   const fullStage = showLog || destination === 'screenshots'
   const banner = updateBannerState(update)
   const missingMods = useMissingMods(bridge)
-  const skipped = useSkippedMods(bridge, selected, JSON.stringify([game?.kind, destination, settings?.gameDir]))
+  const [moved, setMoved] = useState(0)
+  const moment = JSON.stringify([game?.kind, destination, settings?.gameDir, moved])
+  const skipped = useSkippedMods(bridge, selected, moment)
+  const { offer, look } = useMoveOffer(bridge, selected, moment)
+  /** From which version the mods are being moved; the window belongs to the version it was opened for. */
+  const [moving, setMoving] = useState<{ from: string; version: string }>()
   const undecided = friends?.friends.find((friend) => friend.mods?.state === 'unknown')
   const releaseIds = releases?.items.map((item) => item.id)
   useFriendsPolling(bridge, !fullStage && (destination === 'friends' || tab === 'local'))
@@ -301,7 +307,7 @@ export default function PlayScreen({
           ) : destination === 'screenshots' ? (
             <ScreenshotsScreen key={settings?.gameDir} gallery={bridge.screenshots} />
           ) : destination === 'catalog' ? (
-            <CatalogScreen key={JSON.stringify([settings?.gameDir, selected])} bridge={bridge} version={selected} locked={launchLocked} />
+            <CatalogScreen key={JSON.stringify([settings?.gameDir, selected])} bridge={bridge} version={selected} locked={launchLocked} moveFrom={offer?.from} moved={moved} onMove={(from) => setMoving({ from, version: selected })} onChanged={() => void look()} />
           ) : (
             <BuildsScreen
               versions={versions}
@@ -339,6 +345,9 @@ export default function PlayScreen({
         )}
       </div>
       {undecided && <UnknownModsDialog bridge={bridge} friend={undecided} onPlay={(without) => launch(() => bridge.friends.play(undecided.code, without))} />}
+      {moving?.version === selected && (
+        <MoveModsDialog bridge={bridge.mods} version={selected} from={moving.from} locked={launchLocked} onMoved={() => setMoved((count) => count + 1)} onDismiss={() => { setMoving(undefined); void look() }} />
+      )}
       {activeAccount && accountBlocked && (
         <AccountNotice
           id={noticeId}
@@ -369,6 +378,8 @@ export default function PlayScreen({
         <MissingModsBanner bridge={bridge} missing={missingMods} />
       ) : cached ? (
         <OfflineBanner />
+      ) : offer && offer.ready.length > 0 && !launchLocked ? (
+        <MoveModsBanner offer={offer} version={selected} onOpen={() => setMoving({ from: offer.from, version: selected })} onHide={() => void invoke(() => bridge.mods.hideMove(selected)).then(look)} />
       ) : (
         banner &&
         !(updateDismissed && banner.kind === 'ready') && (

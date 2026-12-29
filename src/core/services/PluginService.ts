@@ -5,6 +5,9 @@ import type { McWorldPlugin, Plugin, PluginFile, PluginKind, PluginVersion } fro
 import type { Logger, McWorldPluginsApi, Transfer } from '../ports'
 import type { McWorldAccounts } from './McWorldAccounts'
 
+/** `details` of a refusal that says nothing about the plugin: nobody is signed in, so nobody has asked. */
+export const NOT_ASKED = 'not signed in to MC World'
+
 /**
  * The MC World catalog. Only the site decides who sees it, and it is asked every time; without a sign-in, the feature or an answer there
  * is no catalog. What is installed does not depend on it.
@@ -43,7 +46,7 @@ export class PluginService {
 
   async find(slug: string, kind: PluginKind, version: string): Promise<{ plugin: Plugin; version: PluginVersion }> {
     const { accounts, api } = this.d, id = accounts?.signedIn?.id
-    if (!accounts || !api || !id) throw new LauncherError('MOD_UNAVAILABLE')
+    if (!accounts || !api || !id) throw new LauncherError('MOD_UNAVAILABLE', { details: NOT_ASKED })
     const plugin = await accounts.forSelected(id, (token) => api.plugin(token, slug)), [newest] = versionsFor(plugin, { kind, version })
     if (plugin.slug !== slug || !newest) throw new LauncherError('MOD_UNAVAILABLE')
     return { plugin, version: newest }

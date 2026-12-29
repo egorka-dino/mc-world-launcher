@@ -3,7 +3,7 @@ import { ERROR_CODES, publicError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { ipcPayloadSchemas } from '@shared/ipc'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
-import type { InstalledMod, SkippedMod, SourceKind } from '@shared/mods'
+import type { InstalledMod, ModMove, MovingMod, SkippedMod, SourceKind } from '@shared/mods'
 import type { GameEvent, GameState } from '@shared/lifecycle'
 import { EMPTY_SERVER_LIST_STATE } from '@shared/servers'
 import { WORKSHOP_PACK_NAME } from '@shared/resourcePacks'
@@ -269,6 +269,11 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     { key: 'c'.repeat(128), name: 'Architectury', reason: 'version', games: [{ from: '26.4', to: null }] },
     { key: 'd'.repeat(128), name: 'Castle Blocks', reason: 'off', games: [] },
   ] : []
+  // `?move=first|news|fails`: another version has mods. `news` — one of them has just come out, `fails` — there is no network.
+  let move = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('move')
+  const movingMods = (states: MovingMod['state'][]): MovingMod[] => ['Sodium', 'Sodium Extra', 'Iris Shaders', "Xaero's Minimap", 'Fabric API', 'Mod Menu'].map((title, i) => ({ id: `Move${i}`, title, icon: null, enabled: i !== 3, state: states[i] ?? 'later' }))
+  const movePlan = (from = '26.2'): ModMove => ({ from, sources: ['26.2', '26.1'], items: movingMods(from === '26.2' ? ['ready', 'ready', 'ready', 'ready', 'ready'] : []), needs: from === '26.2' ? ['Cloth Config'] : [], shaders: from === '26.2' ? ['Complementary Shaders'] : [] })
+  let stopMove: () => void = () => undefined
   const bridge: LauncherBridge = {
     app: { info: async () => ok({ version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb }) },
     mods: {
@@ -305,6 +310,19 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         install = 'installed'
         return dispatch({ type: 'CHECK' })
       },
+      moveOffer: async () => ok(move === null ? null : { from: '26.2', first: move !== 'news', ready: move === 'moved' || move === 'hidden' ? [] : move === 'news' ? ['Mod Menu'] : ['Sodium', 'Iris Shaders'] }),
+      movePlan: async (_version, from) => {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        return move === 'fails' ? fail('NETWORK_OFFLINE') : ok(movePlan(from))
+      },
+      move: async (version, from) => {
+        if (await new Promise((resolve) => { stopMove = () => resolve(true); setTimeout(() => resolve(false), 1500) })) return fail('CANCELLED')
+        move = 'moved'
+        installedMods.set(`mod:${version}`, { ...sampleMods.mod, version: '0.9.4', enabled: true, pinned: false })
+        return ok({ ...movePlan(from), items: movingMods(['moved', 'moved', 'clash', 'moved', 'moved']) })
+      },
+      stopMove: async () => { stopMove(); return ok(undefined) },
+      hideMove: async () => { move = 'hidden'; return ok(undefined) },
     },
     plugins: { list: async () => ok(new URLSearchParams(location.search).has('plugins') ? samplePlugins : null) },
     configs: createFakeConfigs(),

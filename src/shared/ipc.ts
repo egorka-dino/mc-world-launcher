@@ -3,8 +3,8 @@ import type { PublicError } from './errors'
 import type { Screenshot, ScreenshotSize, TelegramShareResult } from './screenshots'
 import type { JavaProbe } from './java'
 import type { GameState } from './lifecycle'
-import { catalogTranslationSchema, modChangeSchema, modDetailsSchema, modListSchema, modSearchSchema, skippedOnSchema } from './mods'
-import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModPage, ModSearch, SkippedMod } from './mods'
+import { catalogTranslationSchema, modChangeSchema, modDetailsSchema, modListSchema, modMoveSchema, modSearchSchema, skippedOnSchema } from './mods'
+import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, ModChange, ModDetailsRequest, ModList, ModMove, ModMoveOffer, ModPage, ModSearch, SkippedMod } from './mods'
 import type { ServerListState } from './servers'
 import { PLAYER_RE } from './linkActions'
 import { addonChangeSchema } from './addons'
@@ -67,6 +67,11 @@ export const INVOKE_CHANNELS = [
   'mods:turnOn',
   'mods:turnOffBroken',
   'mods:restorePrevious',
+  'mods:moveOffer',
+  'mods:movePlan',
+  'mods:move',
+  'mods:stopMove',
+  'mods:hideMove',
   'plugins:list',
   'configs:list',
   'configs:read',
@@ -174,6 +179,10 @@ export const ipcPayloadSchemas = {
   'mods:change': modChangeSchema,
   'mods:skipped': modListSchema,
   'mods:turnOn': skippedOnSchema,
+  'mods:moveOffer': modListSchema,
+  'mods:movePlan': modMoveSchema,
+  'mods:move': modMoveSchema,
+  'mods:hideMove': modListSchema,
   'plugins:list': pluginListSchema,
   'configs:list': configListSchema,
   'configs:read': configReadSchema,
@@ -273,6 +282,16 @@ export interface LauncherBridge {
     turnOffBroken(): Promise<IpcResult<void>>
     /** After UPDATE_FAILED: the mods get the versions they had before the latest update. */
     restorePrevious(): Promise<IpcResult<void>>
+    /** Mods of another version of the game that are not on this one; null — there are none. */
+    moveOffer(version: string): Promise<IpcResult<ModMoveOffer | null>>
+    /** What a move would bring, asked now. Without `from` — from the best version. */
+    movePlan(version: string, from?: string): Promise<IpcResult<ModMove>>
+    /** Moves everything that can be moved, or nothing. The other version keeps its mods. */
+    move(version: string, from?: string): Promise<IpcResult<ModMove>>
+    /** `move` then ends with CANCELLED, and nothing has changed. */
+    stopMove(): Promise<IpcResult<void>>
+    /** The player does not want what is offered now. */
+    hideMove(version: string): Promise<IpcResult<void>>
   }
   /** The MC World catalog; null — it is not for this player, and nothing says so. Installed through `mods.change` and `friends.addonChange`. */
   plugins: { list(kind: PluginKind, version: string): Promise<IpcResult<McWorldPlugin[] | null>> }

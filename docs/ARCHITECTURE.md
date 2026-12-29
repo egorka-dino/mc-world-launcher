@@ -582,6 +582,20 @@ A file for another version must not stop the game or an own server. The launcher
 - **Back from the copy.** `friends:restoreCopy` first makes a copy of what is there now, so going back can be undone too. `restoring` is written before the world is touched. No server starts while it is there; the next start or launch of the launcher finishes the work.
 - **The own server and the game.** The game may have a newer version of a mod the server has. `ServerAddons.fromCatalog` gives the mods friends need with their files, and the game that joins gets them from there (`JoinModFiles.atHand`).
 
+## 22. Mods moved to another version of Minecraft
+
+Every version of the game has its own list. `ModCatalog.move` fills the list of one version from the list of another; `src/adapters/minecraft/modMove.ts` finds what can be moved. The list and the files of the other version are only read. Own servers are out of scope: their version does not change.
+
+- **Where from.** The nearest earlier version that has mods this one lacks, then the nearest later one. The window lets the player take another one.
+- **Finding.** One `POST /version_files/update` with `version_types: ["release"]` for all Modrinth mods, by the hashes of their old files. A second batch request tells which hashes Modrinth no longer knows; only those are asked about by project. Each MC World plugin is one request. Then the requirements are followed (`unitsOf`). A mod whose requirement has no release here counts as not released. A beta or alpha counts as no release.
+- **Three answers.** `ready`, `later`, and `unknown` when the MC World catalog has not answered or nobody is signed in. `unknown` does not hold the others back. Without Modrinth there is no plan.
+- **Choosing.** `tryOn` and `choose` from section 21 with everything that is already here as `fixed`, so nothing here is replaced, turned on or off. What does not fit by its JAR is reported as `clash`. What is turned off comes turned off, without new requirements and without the check against the rest: turning it on does both. `pinned` is dropped.
+- **All or nothing.** Files wait as `.tmp`, and `installed.json` is written once, after all of them are checked. No network, silence, a wrong hash, no space or «Отменить» leave the earlier list. A game that starts during a move waits for it (`ModCatalog.update`).
+- **Memory.** `move.json` beside the list: `hidden`, `moved`, `waiting` (whole entries, so they outlive the old list) and `tried` (versions that clashed). `ready.json` keeps the latest answer for 6 hours, or 10 minutes after a failure.
+- **The offer.** The banner above Play shows only what can be moved now. While the list is empty and nothing has been moved, it is about all mods, and its X hides it for this version for good. After that it is about `waiting` only, and X drops the mods it names. Versions in `tried` are no news. Nothing is installed without the player. A mod that was moved and then removed does not come back with a later move unless the list is empty. The button in «Установленные» does not depend on the banner.
+- **Shaders.** A pack is one file for all versions, so only its mark is added, when Modrinth lists this version for exactly that file and Iris is here. The choice in `iris.properties` does not change. A pack that needs another file is not moved and not shown: replacing the file would change the old version. Resource packs are not moved.
+- **`mods/`** is never written. Its files take part in the check, so a mod the player already has there does not come twice.
+
 ## Сведения о входах на серверы MC World
 
 Лаунчер задаёт отдельный временный путь `--quickPlayPath` для процесса Minecraft. Когда

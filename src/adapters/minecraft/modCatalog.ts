@@ -6,18 +6,21 @@ import { z } from 'zod'
 import { LauncherError } from '@shared/errors'
 import { catalogModSchema, modIdSchema, pluginSlug } from '@shared/mods'
 import { versionIdSchema } from '@shared/versions'
-import type { ModChange, ModList, ModPage, ModSearch } from '@shared/mods'
+import type { ModChange, ModList, ModMove, ModMoveOffer, ModPage, ModSearch, MovingMod } from '@shared/mods'
 import { SKIN_PINS } from '@shared/skins'
 import { fabricVersionJson } from '@core/skins'
 import { realish } from '../paths'
 import { updatePackList } from './resourcePacks'
-import { jarFile, modHashSchema } from './modrinth'
+import { compatibleMod, jarFile, modHashSchema } from './modrinth'
 import type { Modrinth } from './modrinth'
+import { NOTHING_MOVED, findMoves, leftOf, moveSchema, nearest, readySchema } from './modMove'
+import type { MoveState, Moves, Ready } from './modMove'
 import { MAX_MODS, addPlugin, addProject, conflict, installedSchema, missing, requires, unavailable, writeAtomic } from './modSet'
 import type { Loose, ModEntry as Entry, PluginSource } from './modSet'
 import { readJar } from '../hosting/jarInfo'
 import type { JarInfo } from '../hosting/jarInfo'
 import { UPDATE_LIMITS, mustFit, otherVersions, transfer, within } from './pluginUpdate'
+import type { UpdateLimits } from './pluginUpdate'
 import { clash, filesOf, findUnits, mayUpdate, mustAgree, nameProjects, tryOn } from './modrinthUpdate'
 import type { Unit } from './modrinthUpdate'
 import type { ConfigOwner, UpdateWatch } from '@core/services/Addons'
@@ -119,10 +122,13 @@ export async function writeModsFile(gameDir: string, list: string, paths: readon
   return modsFile
 }
 
+const moving = ({ id, title, icon, enabled }: Entry, state: MovingMod['state']): MovingMod => ({ id, title, icon, enabled, state })
+
 /** The installed manifest is committed only after all required JARs have been verified and staged. */
 export class ModCatalog {
   private readonly changing = new Set<string>()
   private readonly updating = new Map<string, Promise<void>>()
+  private readonly moving = new Map<string, { stop: AbortController; done: Promise<ModMove> }>()
   private readonly names = new Map<string, Pick<ConfigOwner, 'ids' | 'name'>>()
 
   /** `shelf` — where the earlier versions go, as `<SHA-512>.jar`: a server may still work with one of them (JoinModFiles). */
@@ -296,10 +302,13 @@ export class ModCatalog {
    * Before a start of the game: the mods from the MC World catalog get the version that is first there now, and those from Modrinth the newest
    * release. They change together with what they require, or stay as they were. Never rejects because of one of them.
    */
-  update(gameDir: string, version: string, watch: UpdateWatch): Promise<void> {
-    const lock = this.base(gameDir), now = this.updating.get(lock)
+  async update(gameDir: string, version: string, watch: UpdateWatch): Promise<void> {
+    const lock = this.base(gameDir)
+    // A game that starts now gets the mods that are on their way. Whoever has asked for them hears about a failure.
+    await this.moving.get(lock)?.done.catch(() => undefined)
+    const now = this.updating.get(lock)
     if (now) return now
-    if (this.changing.has(lock) || !Object.hasOwn(SKIN_PINS.profiles, version)) return Promise.resolve()
+    if (this.changing.has(lock) || !Object.hasOwn(SKIN_PINS.profiles, version)) return
     this.changing.add(lock)
     const work = this.updateAll(gameDir, version, watch).finally(() => { this.changing.delete(lock); this.updating.delete(lock) })
     this.updating.set(lock, work)
@@ -435,6 +444,152 @@ export class ModCatalog {
     } finally {
       this.changing.delete(lock)
     }
+  }
+
+  // --- from another version of the game -----------------------------------------------------------------------------
+
+  private async readMove(dir: string): Promise<MoveState> {
+    const raw = await readFile(join(dir, 'move.json'), 'utf8').then((text): unknown => JSON.parse(text), () => ({}))
+    return moveSchema.safeParse(raw).data ?? NOTHING_MOVED
+  }
+  private async writeMove(dir: string, state: MoveState): Promise<void> {
+    await mkdir(dir, { recursive: true })
+    await writeAtomic(join(dir, 'move.json'), JSON.stringify(state))
+  }
+
+  /** The versions that have mods this one does not, the best first. */
+  private async sources(gameDir: string, version: string, target: ReadonlyMap<string, Entry>, state: MoveState): Promise<{ from: string; left: Entry[] }[]> {
+    const names = await readdir(this.base(gameDir)).catch(() => [] as string[]), found: { from: string; left: Entry[] }[] = []
+    for (const from of nearest(names.filter((name) => name !== version && versionIdSchema.safeParse(name).success), version)) {
+      // A list that cannot be read is a trouble of that version.
+      const left = leftOf(await this.read(this.dir(gameDir, from)).catch(() => new Map<string, Entry>()), target, state)
+      if (left.length) found.push({ from, left })
+    }
+    return found
+  }
+
+  /** What is there to be moved from `from`, or from the best version, with what has been waiting for its release. */
+  private async movable(gameDir: string, version: string, from?: string): Promise<{ target: Map<string, Entry>; state: MoveState; from: string; sources: string[]; left: Entry[]; waiting: Entry[] } | null> {
+    if (!Object.hasOwn(SKIN_PINS.profiles, version)) return null
+    const dir = this.dir(gameDir, version), target = await this.read(dir), state = await this.readMove(dir), sources = await this.sources(gameDir, version, target, state)
+    const source = sources.find((one) => one.from === from) ?? sources[0], left = source?.left ?? []
+    // The mod may have changed there since then.
+    const waiting = state.waiting.filter(({ id }) => !target.has(id)).map((one) => left.find(({ id }) => id === one.id) ?? one), name = source?.from ?? state.from
+    if (!name || !(left.length || waiting.length)) return null
+    return { target, state, from: name, sources: sources.map((one) => one.from), left: [...left, ...waiting.filter((one) => !left.includes(one))], waiting }
+  }
+
+  private readonly find = (target: ReadonlyMap<string, Entry>, version: string, left: readonly Entry[], limits: UpdateLimits, signal?: AbortSignal): Promise<Moves> =>
+    findMoves({ modrinth: this.source, plugins: this.plugins }, version, target, left, limits, signal)
+
+  /** Whether there is something to move to this version. Names only what can be moved now, and asks about that once in a while. */
+  async moveOffer(gameDir: string, version: string): Promise<ModMoveOffer | null> {
+    const found = await this.movable(gameDir, version)
+    if (!found) return null
+    const { target, state, from, left, waiting } = found, first = !target.size && !state.moved.length, about = state.hidden ? [] : first ? left : waiting
+    if (!about.length) return { from, first, ready: [] }
+    const dir = this.dir(gameDir, version), file = join(dir, 'ready.json'), key = createHash('sha256').update(JSON.stringify([...target.keys(), '', ...about.map(({ id, hash }) => id + hash)])).digest('hex')
+    let known: Ready | undefined = await readFile(file, 'utf8').then((text) => readySchema.safeParse(JSON.parse(text)).data, () => undefined)
+    const wait = known ? known.next - this.now() : 0
+    if (!known || known.key !== key || wait <= 0 || wait > CHECK_EVERY) {
+      const answer = await this.find(target, version, about, this.limits).catch(() => null)
+      known = { key, next: this.now() + (answer && !answer.unknown.size ? CHECK_EVERY : CHECK_AGAIN), ready: answer?.units.map(({ current, next }) => ({ id: current.id, versionId: next.entry.versionId })) ?? [] }
+      await mkdir(dir, { recursive: true }).then(() => writeAtomic(file, JSON.stringify(known))).catch(() => undefined)
+    }
+    const news = known.ready.filter(({ versionId }) => !state.tried.includes(versionId))
+    return { from, first, ready: about.filter(({ id }) => news.some((one) => one.id === id)).map(({ title }) => title) }
+  }
+
+  /** No more words about it: about any mod while nothing has been moved here, later about those that are offered now. */
+  async hideMove(gameDir: string, version: string): Promise<void> {
+    const found = await this.movable(gameDir, version)
+    if (!found) return
+    const { target, state } = found, dir = this.dir(gameDir, version)
+    if (!target.size && !state.moved.length) return this.writeMove(dir, { ...state, hidden: true })
+    const known = await readFile(join(dir, 'ready.json'), 'utf8').then((text) => readySchema.safeParse(JSON.parse(text)).data, () => undefined)
+    await this.writeMove(dir, { ...state, waiting: state.waiting.filter(({ id }) => !known?.ready.some((one) => one.id === id)) })
+  }
+
+  /** The player waits for the answer, so it has more time than a start gives. */
+  private readonly patient = (): UpdateLimits => ({ catalogMs: this.limits.needsMs, needsMs: 4 * this.limits.needsMs, quietMs: this.limits.quietMs })
+
+  private async planMove(gameDir: string, version: string, from: string | undefined, signal?: AbortSignal) {
+    const found = await this.movable(gameDir, version, from)
+    if (!found) throw unavailable()
+    const { units, unknown } = await this.find(found.target, version, found.left, this.patient(), signal)
+    const iris = found.target.get(IRIS_ID)?.enabled || units.some(({ current }) => current.id === IRIS_ID && current.enabled)
+    const packs = iris ? [...(await this.readPacks(gameDir, 'shader')).values()].filter(({ versions }) => versions.includes(found.from) && !versions.includes(version)) : []
+    // The file is the same for every version, so only its author can say that it fits this one too.
+    const known = await within(this.patient().catalogMs, signal, () => this.source.byHash(packs.map(({ hash }) => hash), 'shader'))
+    return { ...found, units, unknown, shaders: packs.filter(({ hash }) => { const one = known.get(hash); return one && compatibleMod(one.version, version, 'shader') }) }
+  }
+
+  /** What a move would bring. Changes nothing, only remembers what to wait for when there is nothing to move yet. */
+  async movePlan(gameDir: string, version: string, from?: string): Promise<ModMove> {
+    const { left, units, unknown, shaders, sources, state, ...plan } = await this.planMove(gameDir, version, from), ready = new Set(units.map(({ current }) => current.id))
+    if (!units.length) await this.writeMove(this.dir(gameDir, version), { ...state, from: plan.from, waiting: left }).catch(() => undefined)
+    return {
+      from: plan.from, sources, shaders: shaders.map(({ title }) => title), needs: [...new Set(units.flatMap(({ needs }) => needs.map(({ entry }) => entry.title)))],
+      items: left.map((one) => moving(one, ready.has(one.id) ? 'ready' : unknown.has(one.id) ? 'unknown' : 'later')),
+    }
+  }
+
+  /**
+   * Brings the mods of another version: everything that has a release for this one and works together. What is already here stays as it is, and
+   * the other version is only read. The list changes at once, after every file has been checked, so a failure changes nothing.
+   */
+  move(gameDir: string, version: string, from?: string): Promise<ModMove> {
+    const lock = this.base(gameDir)
+    if (this.changing.has(lock)) return Promise.reject(new LauncherError('ALREADY_RUNNING'))
+    this.changing.add(lock)
+    const stop = new AbortController(), done = this.moveAll(gameDir, version, from, stop.signal).catch((e: unknown) => {
+      throw stop.signal.aborted ? new LauncherError('CANCELLED') : e
+    }).finally(() => { this.changing.delete(lock); this.moving.delete(lock) })
+    this.moving.set(lock, { stop, done })
+    return done
+  }
+
+  stopMove(gameDir: string): void { this.moving.get(this.base(gameDir))?.stop.abort() }
+
+  private async moveAll(gameDir: string, version: string, asked: string | undefined, signal: AbortSignal): Promise<ModMove> {
+    const { target, state, from, sources, left, units, unknown, shaders } = await this.planMove(gameDir, version, asked, signal), dir = this.dir(gameDir, version), stage = randomUUID()
+    const load = transfer(filesOf(units), this.limits.quietMs, { signal, progress: () => undefined, failed: () => undefined }), temp = ({ entry }: { entry: Entry }) => `${jarPath(dir, entry)}.${stage}.tmp`
+    try {
+      await mkdir(dir, { recursive: true })
+      const { taken, files } = await tryOn(units, 'server-mod', version, { path: temp, now: async () => null, load, fixed: await this.jars(gameDir, dir, version, target.values()), off: [], parked: true })
+      const came = new Set(taken.map(({ current }) => current.id)), packs = came.has(IRIS_ID) || target.has(IRIS_ID) ? shaders : []
+      if (files.length) {
+        const mods = new Map([...target, ...files.map(({ entry }) => [entry.id, entry] as const)])
+        if (mods.size > MAX_MODS) throw unavailable()
+        signal.throwIfAborted()
+        for (const file of files) await rename(temp(file), jarPath(dir, file.entry))
+        await writeAtomic(join(dir, 'installed.json'), JSON.stringify([...mods.values()]))
+      }
+      // The mods are here already: what follows must not call the move a failure.
+      const marked = packs.length ? await this.markShaders(gameDir, version, packs).then(() => packs, () => []) : []
+      await this.writeMove(dir, {
+        hidden: false, from, moved: [...new Set([...state.moved, ...came])], waiting: left.filter(({ id }) => !came.has(id)),
+        tried: units.filter((unit) => !taken.includes(unit)).map(({ next }) => next.entry.versionId),
+      }).catch(() => undefined)
+      const stayed = new Set(units.map(({ current }) => current.id))
+      return {
+        from, sources, shaders: marked.map(({ title }) => title), needs: files.filter(({ entry }) => !came.has(entry.id)).map(({ entry }) => entry.title),
+        items: left.map((one) => moving(one, came.has(one.id) ? 'moved' : stayed.has(one.id) ? 'clash' : unknown.has(one.id) ? 'unknown' : 'later')),
+      }
+    } catch (e) {
+      // The silence itself says nothing about its reason.
+      throw load.signal.aborted ? new LauncherError('NETWORK_OFFLINE', { cause: e }) : e
+    } finally {
+      load.end()
+      await this.sweep(dir)
+    }
+  }
+
+  /** The file is already in its folder, and Iris keeps its choice for all versions. */
+  private async markShaders(gameDir: string, version: string, shaders: readonly PackEntry[]): Promise<void> {
+    const packs = await this.readPacks(gameDir, 'shader')
+    for (const { id } of shaders) { const pack = packs.get(id); if (pack) packs.set(id, { ...pack, versions: [...new Set([...pack.versions, version])] }) }
+    await writeAtomic(join(this.base(gameDir), PACKS.shader.manifest), JSON.stringify([...packs.values()]))
   }
 
   /** What the game would be started with. */
