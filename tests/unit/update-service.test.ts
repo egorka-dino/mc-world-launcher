@@ -1,9 +1,10 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UpdateBlockedError, UpdateService } from '../../src/main/update/UpdateService'
-import type { PlatformUpdater, UpdateEntry } from '../../src/main/update/UpdateService'
+import type { PlatformUpdater, UpdateEntry, UpdateServiceDeps } from '../../src/main/update/UpdateService'
 import { manualUpdater } from '../../src/main/update/manualUpdater'
 import { ReleaseNotesHistory } from '../../src/main/update/releaseNotes'
+import { reportUpdateCheck } from '../../src/main/update/reportCheck'
 import { MemoryStore } from '../../src/adapters/store/memoryStore'
 import type { GameState } from '../../src/shared/lifecycle'
 import type { UpdateState } from '../../src/shared/update'
@@ -39,6 +40,7 @@ function setup(opts: {
   notes?: 'valid' | 'tampered'
   platform?: 'mac' | 'windows'
   releaseHistory?: ReleaseNotesHistory
+  reportCheck?: UpdateServiceDeps['reportCheck']
 } = {}) {
   let manifest: 'ok' | 'missing' | 'other-key' | 'tampered' | 'other-file' = 'ok'
   let remote = opts.remote ?? '0.2.1'
@@ -74,6 +76,7 @@ function setup(opts: {
     enabled: opts.enabled ?? true, currentVersion: opts.current ?? '0.2.0', feedUrl: FEED, downloadPageUrl: 'https://dl.test/launcher',
     fetch: fetchImpl, publicKey, updater, gameKind: () => kind, quit, logger,
     ...(opts.releaseHistory ? { releaseHistory: opts.releaseHistory } : {}),
+    ...(opts.reportCheck ? { reportCheck: opts.reportCheck } : {}),
   })
   const seen: UpdateState[] = []
   svc.subscribe((s) => seen.push(s))
@@ -281,12 +284,14 @@ describe('UpdateService: schedule', () => {
   })
 
   it('nothing runs when the app is not packaged', async () => {
-    const t = setup({ enabled: false })
+    const reportCheck = vi.fn(async () => {})
+    const t = setup({ enabled: false, reportCheck })
     await t.svc.start()
     await vi.advanceTimersByTimeAsync(10 * 3600_000)
     await t.svc.check()
     expect(t.feeds()).toBe(0)
     expect(t.updater.startup).not.toHaveBeenCalled()
+    expect(reportCheck).not.toHaveBeenCalled()
     expect(t.svc.state()).toEqual({ kind: 'idle' })
   })
 
@@ -294,6 +299,44 @@ describe('UpdateService: schedule', () => {
     const t = setup()
     await Promise.all([t.svc.check(), t.svc.check()])
     expect(t.feeds()).toBe(1)
+  })
+})
+
+describe('UpdateService: update check reports', () => {
+  it('reports the first check and each periodic cycle, even if a player checks several times', async () => {
+    const reportCheck = vi.fn(async () => {})
+    const t = setup({ remote: '0.2.0', reportCheck })
+    await t.svc.start()
+    expect(reportCheck).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(reportCheck).toHaveBeenCalledExactlyOnceWith('0.2.0', expect.any(AbortSignal))
+    await Promise.all([t.svc.check(), t.svc.check()])
+    await t.svc.check()
+    expect(reportCheck).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(4 * 3600_000 - 15_000)
+    expect(reportCheck).toHaveBeenCalledTimes(2)
+    expect(t.feeds()).toBe(4)
+    t.svc.dispose()
+  })
+
+  it.each(['pending', 'network', 'server', 'settings'] as const)('installs a signed update when reporting is %s', async (failure) => {
+    const store = new MemoryStore()
+    if (failure === 'settings') vi.spyOn(store, 'set').mockImplementation(() => { throw new Error('disk error') })
+    const send = vi.fn<typeof fetch>(async () => {
+      if (failure === 'network') throw new TypeError('fetch failed')
+      if (failure === 'server') return new Response('unavailable', { status: 503 })
+      return new Promise(() => {})
+    })
+    const reportCheck = vi.fn((version: string, signal: AbortSignal) => reportUpdateCheck(store, 'darwin', version, signal, send))
+    const t = setup({ reportCheck })
+    await t.svc.check()
+    expect(reportCheck).toHaveBeenCalledOnce()
+    expect(t.updater.download).toHaveBeenCalledOnce()
+    expect(t.svc.state().kind).toBe('ready')
+    await t.svc.apply()
+    expect(t.updater.apply).toHaveBeenCalledWith({ relaunch: true })
+    expect(t.quit).toHaveBeenCalledOnce()
+    t.svc.dispose()
   })
 })
 
