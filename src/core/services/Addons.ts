@@ -27,6 +27,15 @@ export interface ConfigOwner {
 /** Where settings are: `plugins/` of Paper, `config/` of Fabric and of the game. */
 export interface ConfigPlace { dir: string; base: 'plugins' | 'config'; owners: ConfigOwner[] }
 
+/** An update that nobody has asked for: it must not get in the way of a start. */
+export interface UpdateWatch {
+  /** Of everything there is to download, 0..1. */
+  progress(fraction: number): void
+  /** This plugin stays as it is. */
+  failed(id: string, error: unknown): void
+  signal?: AbortSignal | undefined
+}
+
 /** A file that got another name, or went away. */
 export type AddonMove = [from: string, to: string | null]
 
@@ -39,10 +48,17 @@ export interface AddonsPort {
   owners(server: AddonServer): Promise<ConfigOwner[]>
   /** The mods a friend's game needs to get in; null — such a server asks nothing of the game. */
   forFriends(server: AddonServer): Promise<FriendMod[] | null>
+  /** Those of them that came from the MC World catalog. Asks nobody. */
+  fromCatalog(server: AddonServer): Promise<FriendMod[]>
   /** `idle` — whether the files may be touched at this moment. */
   change(server: AddonServer, change: AddonChange, idle: () => boolean): Promise<void>
   /** A JAR the owner has chosen on this computer. */
   add(server: AddonServer, path: string, idle: () => boolean): Promise<void>
+  /**
+   * Before a start: the plugins and mods from the MC World catalog get the version that is first there now. Each of them changes as a whole
+   * or not at all. Never for a server that works.
+   */
+  update(server: AddonServer, watch: UpdateWatch): Promise<void>
   /** Before a start and after an end: does with the files what is still only written down. */
   settle(server: AddonServer): Promise<AddonMove[]>
   /** There are changes a working server does not know about. */

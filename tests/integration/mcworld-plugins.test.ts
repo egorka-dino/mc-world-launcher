@@ -217,6 +217,44 @@ describe('in the game', () => {
   })
 })
 
+describe('updates by themselves, through the real sign-in, catalog and download', () => {
+  const next = (version: string, day: number) => mock.plugins.add({ slug: 'spark', side: 'both' }, modJar('spark', { version }), { version, publishedAt: `2026-12-${day}T10:00:00Z` })
+
+  it('in the game and on a server; a spoiled file, no access, no sign-in and no network leave what is there', async () => {
+    next('1', 20)
+    const l = await launcher(), dir = join(root, 'game'), catalog = new ModCatalog(join(root, 'mods'), modrinth(), l.plugins)
+    const addons = new ServerAddons(modrinth(), 50, l.plugins), at: AddonServer = { dir: join(root, 'srv'), version: VERSION, kind: 'server-mod', mobs: false }
+    await Promise.all([mkdir(dir), mkdir(at.dir)])
+    await catalog.change(dir, { kind: 'mod', version: VERSION, id: 'mcw:spark', action: 'install' })
+    await addons.change(at, { action: 'install', project: 'mcw:spark' }, () => true)
+    const failed: unknown[] = [], watch = { progress: () => undefined, failed: (_id: string, e: unknown) => void failed.push((e as { code?: string }).code) }
+    const update = async () => {
+      failed.length = 0
+      await Promise.all([catalog.update(dir, VERSION, watch), addons.update(at, watch)])
+      expect(await catalog.prepare(dir, VERSION)).toBeTruthy()
+      return [(await catalog.list(dir, VERSION)).items[0]!.version, (await readdir(join(at.dir, 'mods'))).join()]
+    }
+    next('2', 21)
+    expect([await update(), failed]).toEqual([['2', 'spark-2.jar'], []])
+    next('3', 22)
+    const url = releaseUrl('spark', 'v3', 'spark-3.jar'), good = mock.plugins.files.get(url)!
+    mock.plugins.files.set(url, modJar('spark', { version: '4' }))
+    expect([await update(), failed]).toEqual([['2', 'spark-2.jar'], ['CHECKSUM_MISMATCH', 'CHECKSUM_MISMATCH']])
+    mock.plugins.files.set(url, good)
+    mock.plugins.enable(ALEX, false)
+    expect(await update()).toEqual(['2', 'spark-2.jar'])
+    mock.plugins.enable(ALEX, true)
+    const { origin } = mock
+    await mock.close()
+    expect(await update()).toEqual(['2', 'spark-2.jar'])
+    expect([failed.length, origin.startsWith('http://127.0.0.1')]).toEqual([2, true])
+    mock = await startWardrobeMock()
+    const out = await launcher(false), alone = new ModCatalog(join(root, 'mods'), modrinth(), out.plugins)
+    await alone.update(dir, VERSION, watch)
+    expect((await alone.list(dir, VERSION)).items[0]!.version).toBe('2')
+  })
+})
+
 describe('on an own server', () => {
   async function server(kind: AddonKind = 'server-mod') {
     const l = await launcher(), addons = new ServerAddons(modrinth(), 50, l.plugins), at: AddonServer = { dir: join(root, 'srv'), version: VERSION, kind, mobs: false }

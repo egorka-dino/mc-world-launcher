@@ -80,6 +80,9 @@ export function reduce(state: GameState, event: GameEvent): Transition {
       // Partial files stay; the re-check reports idle{partial | missing}.
       return state.kind === 'installing' ? ok(checking(false, false)) : ignored(state, event)
 
+    case 'PREPARING':
+      return state.kind === 'launching' ? ok({ kind: 'launching', ...(event.progress === null ? {} : { progress: event.progress }) }) : ignored(state, event)
+
     case 'STARTED':
       return state.kind === 'launching' ? ok({ kind: 'running', pid: event.pid, startedAt: event.startedAt }) : ignored(state, event)
 

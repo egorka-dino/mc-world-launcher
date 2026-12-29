@@ -5,14 +5,15 @@ import { pipeline } from 'node:stream/promises'
 import { LauncherError } from '@shared/errors'
 import { isReleaseFile } from '@shared/plugins'
 import type { PluginFile } from '@shared/plugins'
+import type { Transfer } from '@core/ports'
 
 /** GitHub keeps the files of releases in its own storage and sends there. */
 const STORAGE = new Set(['release-assets.githubusercontent.com', 'objects.githubusercontent.com'])
 const TIMEOUT_MS = 120_000
 
 /** Writes a file of a release only as far as it is the promised one; returns its SHA-512. Addresses never get into errors: they may be signed. */
-export async function downloadRelease(request: typeof fetch, file: PluginFile, destination: string): Promise<string> {
-  const signal = AbortSignal.timeout(TIMEOUT_MS), failed = (details: string) => new LauncherError('DOWNLOAD_FAILED', { details: `GitHub release: ${details}` })
+export async function downloadRelease(request: typeof fetch, file: PluginFile, destination: string, { signal: cancel, onBytes }: Transfer = {}): Promise<string> {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS), signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout, failed = (details: string) => new LauncherError('DOWNLOAD_FAILED', { details: `GitHub release: ${details}` })
   let url = new URL(file.url)
   if (!isReleaseFile(file.url)) throw failed('not a release file')
   let response: Response
@@ -38,6 +39,7 @@ export async function downloadRelease(request: typeof fetch, file: PluginFile, d
       if (size > file.size) return callback(new LauncherError('CHECKSUM_MISMATCH', { details: 'plugin file' }))
       sha256.update(chunk)
       sha512.update(chunk)
+      onBytes?.(chunk.length)
       callback(null, chunk)
     },
   })

@@ -49,6 +49,8 @@ export interface GameControllerDeps {
   servers?: ServerJoin | undefined
   /** MC-World skins (ARCHITECTURE §16): Fabric + skin mod for the version; returns the version id to start. Setup failures fall back to vanilla (they do not reject). */
   skins?: { prepare(versionId: string, join?: JoinMods): Promise<{ versionId: string; modsFile?: string; modsFolder?: string }> } | undefined
+  /** The mods from the MC World catalog get the version that is first there now. Never rejects: the game starts with what is there. */
+  updateMods?: ((versionId: string, onProgress: (fraction: number) => void) => Promise<void>) | undefined
   resourcePacks?: { prepare(versionId: string): Promise<void> } | undefined
   /** Whether a version can be started or installed (a release in the manifest, or already installed). Server play uses it. */
   versionAvailable?: ((id: string) => Promise<boolean>) | undefined
@@ -405,6 +407,17 @@ export class GameControllerImpl implements GameController {
     this.dispatch({ type: 'CANCEL' })
   }
 
+  private async updateMods(id: string): Promise<void> {
+    let shown = -1
+    await this.d.updateMods?.(id, (fraction) => {
+      const percent = Math.floor(fraction * 100)
+      if (percent === shown) return
+      shown = percent
+      this.dispatch({ type: 'PREPARING', progress: percent / 100 })
+    })
+    if (shown >= 0) this.dispatch({ type: 'PREPARING', progress: null })
+  }
+
   private async doLaunch(): Promise<void> {
     const world = this.seedWorld
     const id = this.versionId()
@@ -415,6 +428,7 @@ export class GameControllerImpl implements GameController {
       const java = await this.d.java.ensure(id, () => undefined, new AbortController().signal)
       if (!world && this.d.servers) await this.d.servers.syncGameDir().catch((e: unknown) => this.d.logger.warn('could not update servers.dat', { error: e instanceof Error ? e.message : String(e) }))
       const session = world ? offlineLaunchSession('Player') : await this.d.session.launchSession()
+      if (!world && !this.joinMods?.updated) await this.updateMods(id)
       const profile = !world && this.d.skins ? await this.d.skins.prepare(id, this.joinMods) : { versionId: id }
       await this.d.resourcePacks?.prepare(id).catch((error: unknown) =>
         this.d.logger.warn('could not apply MC World resource pack', { error: error instanceof Error ? error.message : String(error) }))

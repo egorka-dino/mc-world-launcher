@@ -6,6 +6,7 @@ import { configFileSchema } from '@shared/configs'
 import { catalogModSchema, modIdSchema, pluginId } from '@shared/mods'
 import type { SourceKind } from '@shared/mods'
 import type { Plugin, PluginFile, PluginKind, PluginVersion } from '@shared/plugins'
+import type { Transfer } from '@core/ports'
 import { compatibleMod, dependencySchema, jarFile, listsOtherLoaders, modHashSchema } from './modrinth'
 import type { ModDependency, ModVersion, Modrinth } from './modrinth'
 
@@ -104,15 +105,18 @@ export interface PluginSource {
   /** The newest version for this place, asked now: the site may have taken the access or the plugin away. */
   find(slug: string, kind: PluginKind, gameVersion: string): Promise<{ plugin: Plugin; version: PluginVersion }>
   /** Checks the size and the SHA-256; returns the SHA-512. */
-  download(file: PluginFile, destination: string): Promise<string>
+  download(file: PluginFile, destination: string, transfer?: Transfer): Promise<string>
 }
 export interface Sources { modrinth: Modrinth; plugins?: PluginSource | undefined }
 /** `fetch` writes the checked file and returns its SHA-512. */
-export interface Download { entry: ModEntry; name: string; fetch(destination: string): Promise<string> }
+export interface Download { entry: ModEntry; name: string; size: number; fetch(destination: string, transfer?: Transfer): Promise<string> }
+/** Published versions never change, so the hash of the file says it all. */
+export const pluginVersionId = ({ file }: PluginVersion): string => `mcw${file.sha256.slice(0, 29)}`
 
 export async function addProject({ modrinth }: Sources, kind: SourceKind, gameVersion: string, id: string, mods: Map<string, ModEntry>): Promise<Download[]> {
   return [...await addToSet(modrinth, kind, gameVersion, id, mods)].map(([entry, file]) => ({
-    entry, name: file.filename, fetch: async (destination) => { await modrinth.download(file, destination); return entry.hash },
+    entry, name: file.filename, size: file.size,
+    fetch: async (destination, { signal, onBytes } = {}) => { await modrinth.download(file, destination, signal, onBytes); return entry.hash },
   }))
 }
 
@@ -121,19 +125,18 @@ export async function addPlugin(sources: Sources, kind: PluginKind, gameVersion:
   const { modrinth, plugins } = sources, id = pluginId(slug)
   if (!plugins) throw unavailable()
   const { plugin, version } = await plugins.find(slug, kind, gameVersion)
-  // Published versions never change, so the hash of the file says it all.
-  const versionId = `mcw${version.file.sha256.slice(0, 29)}`, current = mods.get(id)
+  const versionId = pluginVersionId(version), current = mods.get(id)
   if (current?.versionId === versionId) return addProject(sources, kind, gameVersion, id, mods)
   if (!current && mods.size >= MAX_MODS) throw unavailable()
   const needs = await Promise.all(version.dependencies.map(({ project }) => modrinth.resolve(project)))
   const entry: ModEntry = {
     id, title: plugin.name, description: plugin.summary, icon: null, downloads: 0, version: version.version, versionId, hash: '',
     // An update leaves what is turned off so.
-    enabled: current?.enabled ?? true, config: version.config, ...(kind === 'server-mod' && plugin.side === 'both' ? { friends: true } : {}),
+    enabled: current?.enabled ?? true, config: version.config, ...(kind !== 'plugin' && plugin.side === 'both' ? { friends: true } : {}),
     dependencies: needs.map((project) => ({ dependency_type: 'required', project_id: project })),
   }
   mods.set(id, entry)
-  const downloads: Download[] = [{ entry, name: version.file.name, fetch: (destination) => plugins.download(version.file, destination) }]
+  const downloads: Download[] = [{ entry, name: version.file.name, size: version.file.size, fetch: (destination, transfer) => plugins.download(version.file, destination, transfer) }]
   if (entry.enabled) for (const project of needs) downloads.push(...await addProject(sources, kind, gameVersion, project, mods))
   return downloads
 }

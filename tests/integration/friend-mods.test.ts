@@ -197,7 +197,7 @@ describe('the mods of a server in the game of a friend', () => {
 })
 
 /** The friend's launcher; the host answers with `list`, null — an older launcher. */
-async function friend(list: FriendMod[] | null, projects: Record<string, Project> = PROJECTS, type = 'fabric') {
+async function friend(list: FriendMod[] | null, projects: Record<string, Project> = PROJECTS, type = 'fabric', updateMods: FriendsDeps['updateMods'] = async () => undefined) {
   const state = { down: false }, p = await player(projects, {}, state), sent: NetCommand[] = [], played: { version: string; mods: JoinMods }[] = []
   let emit: (e: NetEvent) => void = () => undefined, stopped = () => undefined as void
   const deps = {
@@ -212,7 +212,7 @@ async function friend(list: FriendMod[] | null, projects: Record<string, Project
       },
     },
     coordinator: { ticket: async () => ({ ticket: 't', nickname: 'Alex', verified: false }) }, serversDir: p.root, nickname: () => 'Alex', account: () => null, withAccountToken: () => null,
-    play: async (_target: unknown, version: string, mods: JoinMods) => void played.push({ version, mods }), mods: p.files,
+    play: async (_target: unknown, version: string, mods: JoinMods) => void played.push({ version, mods }), mods: p.files, updateMods,
     onGameStopped: (cb: () => void) => { stopped = cb; return () => undefined }, logger, record: () => undefined,
   } as unknown as FriendsDeps
   const friends = new FriendsService(deps)
@@ -225,15 +225,26 @@ describe('Play on the server of a friend', () => {
     f.friends.onChange((s) => { const state = s.friends[0]!.mods?.state; if (state && seen.at(-1) !== state) seen.push(state) })
     await f.friends.playFriend('ABCDEFGH')
     expect(seen).toEqual(['checking', 'installing', 'ready'])
-    expect(f.played).toEqual([{ version: VERSION, mods: { key: 'friend:ABCDEFGH', mods: [modOf(api), modOf(map)] } }])
+    expect(f.played).toEqual([{ version: VERSION, mods: { key: 'friend:ABCDEFGH', mods: [modOf(api), modOf(map)], updated: true } }])
     f.stop()
     expect(f.mods()).toBeUndefined()
+  })
+
+  it("updates the player's own mods before it compares them with the server", async () => {
+    const seen: unknown[] = [], order: string[] = []
+    const f = await friend([modOf(api)], PROJECTS, 'fabric', async (version, { progress }) => { order.push(`update ${version}`); progress(0.5) })
+    const compare = vi.spyOn(f.files, 'compare')
+    compare.mockImplementation(async (_version, mods) => { order.push('compare'); return { add: [...mods], replaced: [], unknown: [] } })
+    f.friends.onChange((s) => { const { mods } = s.friends[0]!; if (mods?.state === 'installing' && mods.total === 1) seen.push(mods.done) })
+    await f.friends.playFriend('ABCDEFGH')
+    expect([order[0], order[1], seen]).toEqual([`update ${VERSION}`, 'compare', [0.5]])
+    expect(f.played[0]?.mods.updated).toBe(true)
   })
 
   it.each([['an older launcher of the host', null, 'fabric'], ['a server without mods', [modOf(api)], 'vanilla']] as const)('joins as before: %s', async (_name, list, type) => {
     const f = await friend(list && [...list], PROJECTS, type)
     await f.friends.playFriend('ABCDEFGH')
-    expect(f.played).toEqual([{ version: VERSION, mods: { key: 'friend:ABCDEFGH', mods: [] } }])
+    expect(f.played).toEqual([{ version: VERSION, mods: { key: 'friend:ABCDEFGH', mods: [], ...(type === 'fabric' ? { updated: true } : {}) } }])
     expect([f.mods(), f.asked, f.sent.some((cmd) => cmd.t === 'guest-mods')]).toEqual([undefined, [], type === 'fabric'])
   })
 

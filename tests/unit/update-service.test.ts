@@ -157,6 +157,8 @@ describe('UpdateService: versions', () => {
     ['windows', '1.0.0', '1.0.1'],
     ['mac', '1.0.1', '1.1.0'],
     ['windows', '1.0.1', '1.1.0'],
+    ['mac', '1.1.0', '1.2.0'],
+    ['windows', '1.1.0', '1.2.0'],
   ] as const)('on %s accepts a signed update from %s to %s', async (platform, current, remote) => {
     const t = setup({ platform, current, remote, notes: 'valid' })
     await t.svc.check()

@@ -16,7 +16,7 @@ import type { JoinTarget } from '@shared/servers'
 import { readFriendMods, writeFriendMods } from '@shared/friendMods'
 import type { FriendMod, FriendModsState, JoinMods } from '@shared/friendMods'
 import type { KeyValueStore, Logger } from '../ports'
-import type { AddonMove, AddonServer, AddonsPort, ConfigPlace } from './Addons'
+import type { AddonMove, AddonServer, AddonsPort, ConfigPlace, UpdateWatch } from './Addons'
 import { isOperator, readOperators, rememberOperators, writeOperator } from './Operators'
 import { levelName } from './HostedServer'
 import type { HostedServerController } from './HostedServer'
@@ -63,6 +63,8 @@ export interface FriendsDeps {
   play(target: JoinTarget, version: string, mods: JoinMods): Promise<void>
   /** The mods a friend's server needs in this game. */
   mods: Pick<JoinModsPort, 'compare' | 'install'>
+  /** The player's own mods from the MC World catalog get the version that is first there now, unless a game works with them. Never rejects. */
+  updateMods(version: string, watch: Omit<UpdateWatch, 'failed'>): Promise<void>
   /** Notified whenever the game stops running. */
   onGameStopped(cb: () => void): Unsubscribe
   /** Throws when no server may start now (the launcher is installing its update). */
@@ -152,6 +154,8 @@ export class FriendsService {
   private readonly addonsBusy = new Set<string>()
   /** The working server has not read its new settings yet. */
   private readonly configsChanged = new Set<string>()
+  /** The mods from the MC World catalog the active server works with. */
+  private running: Promise<FriendMod[]> = Promise.resolve([])
   /** What did not let the active server start, by its log. */
   private culprit: { file: string; title: string } | null = null
 
@@ -279,6 +283,19 @@ export class FriendsService {
   private async settleAddons(id: string): Promise<AddonMove[]> {
     const server = this.addonServer(id)
     return server ? this.d.addons.settle(server) : []
+  }
+
+  /** A start by the owner: whatever happens to the update, the server starts with whole files. */
+  private async updateAddons(id: string, progress: (fraction: number) => void, signal: AbortSignal): Promise<void> {
+    const server = this.addonServer(id)
+    if (!server) return
+    const failed = (plugin: string, e: unknown) => {
+      if (!signal.aborted) this.d.logger.warn('a plugin of a server was not updated', { plugin, error: toPublicError(e).code, details: toPublicError(e).details })
+    }
+    await this.d.addons.update(server, { progress, failed, signal }).catch((e: unknown) => failed('all', e))
+    // Nothing is left here, unless even the way back has failed: then the update has to be finished.
+    await this.d.addons.settle(server)
+    void this.lookAtAddons(id).catch(() => undefined)
   }
 
   /** Looks at the folder again: the owner may have changed it too. */
@@ -510,14 +527,14 @@ export class FriendsService {
 
   async startServer(id: string): Promise<FriendsState> {
     if (this.mobs.busy) throw new LauncherError('ALREADY_RUNNING')
-    const { ready } = await this.begin(id, featuresOf(this.saved(id)), undefined, this.saved(id).change && (() => this.mobs.whole(id)))
+    const { ready } = await this.begin(id, featuresOf(this.saved(id)), undefined, this.saved(id).change && (() => this.mobs.whole(id)), true)
     // The controller's state carries the error.
     void ready.then((port) => this.open(id, port), () => undefined)
     return this.publish()
   }
 
-  /** What must be done `first`, the room, then the server; `ready` — when it works. */
-  private async begin(id: string, features: HostedFeature[], spawned?: (pid: number) => void, first?: () => Promise<void>): Promise<{ ready: Promise<number> }> {
+  /** What must be done `first`, the room, then the server; `ready` — when it works. `update` — not while the world is being changed. */
+  private async begin(id: string, features: HostedFeature[], spawned?: (pid: number) => void, first?: () => Promise<void>, update = false): Promise<{ ready: Promise<number> }> {
     const saved = this.saved(id)
     // One at a time: two servers would share the memory meant for one.
     if (this.asking() || this.d.server.isActive()) throw new LauncherError('ALREADY_RUNNING')
@@ -545,7 +562,7 @@ export class FriendsService {
     }
     launch.asking = false
     this.configsChanged.delete(id)
-    const ready = this.d.server.start(join(this.d.serversDir, id), saved.config, features, spawned)
+    const ready = this.d.server.start(join(this.d.serversDir, id), saved.config, features, spawned, update ? (progress, signal) => this.updateAddons(id, progress, signal) : undefined)
     ready.catch(() => undefined)
     this.publish()
     return { ready }
@@ -559,6 +576,12 @@ export class FriendsService {
     this.guarded = this.d.nickname()
     void this.d.net.send({ t: 'host-start', coordinatorUrl: this.url, code: saved.code!, hostToken: saved.hostToken!, serverPort: port, serverDir: join(this.d.serversDir, id), hostNickname: this.guarded, mobPack: featuresOf(saved).includes('mobs'), onlyCandidates: this.d.onlyCandidates })
     void this.tellMods(id, saved.code!)
+    // Later the list may already have what waits for the next start.
+    const server = this.addonServer(id)
+    this.running = server ? this.d.addons.fromCatalog(server).catch((e: unknown) => {
+      this.d.logger.warn('could not read the mods of the server', { error: String(e) })
+      return []
+    }) : Promise.resolve([])
     this.followNickname()
     if (this.awaited !== id) return
     this.awaited = null
@@ -660,9 +683,10 @@ export class FriendsService {
     })
   }
 
-  private join(id: string, port: number): Promise<void> {
+  private async join(id: string, port: number): Promise<void> {
     this.playingOn = null
-    return this.d.play({ host: '127.0.0.1', port }, this.saved(id).config.version, { key: `own:${id}`, mods: [] })
+    const own = await this.running
+    await this.d.play({ host: '127.0.0.1', port }, this.saved(id).config.version, { key: `own:${id}`, mods: [], ...(own.length ? { own } : {}) })
   }
 
   // --- friends' servers -------------------------------------------------------------------------------------------
@@ -766,7 +790,19 @@ export class FriendsService {
   private async prepareMods({ code, version, type }: SavedFriend, without: readonly string[], signal: AbortSignal): Promise<FriendMod[] | null> {
     if (type !== 'fabric') return []
     this.setMods(code, { state: 'checking' })
+    let shown = -1
+    const installing = (done: number, total: number): void => {
+      const percent = Math.floor((done / Math.max(total, 1)) * 100)
+      if (percent === shown || signal.aborted) return
+      shown = percent
+      this.setMods(code, { state: 'installing', done, total })
+    }
     try {
+      // Before the comparison: the game must start with exactly what was compared.
+      await this.d.updateMods(version, { signal, progress: (fraction) => installing(fraction, 1) })
+      signal.throwIfAborted()
+      shown = -1
+      this.setMods(code, { state: 'checking' })
       const list = await this.askMods(code, signal)
       signal.throwIfAborted()
       if (!list) {
@@ -780,13 +816,7 @@ export class FriendsService {
         return null
       }
       const mods = list.filter((mod) => !unknown.includes(mod)), { add, replaced } = await this.d.mods.compare(version, mods)
-      let shown = -1
-      await this.d.mods.install(add, (done, total) => {
-        const percent = Math.floor((done / Math.max(total, 1)) * 100)
-        if (percent === shown || signal.aborted) return
-        shown = percent
-        this.setMods(code, { state: 'installing', done, total })
-      }, signal)
+      await this.d.mods.install(add, installing, signal)
       signal.throwIfAborted()
       this.d.logger.info('mods for the server of a friend are ready', { code, added: add.map((mod) => `${mod.id} ${mod.version}`), replaced, without })
       this.setMods(code, { state: 'ready', replaced })
@@ -826,7 +856,7 @@ export class FriendsService {
       const port = await this.connect(code)
       if (abort.signal.aborted) return
       this.playingOn = code
-      await this.d.play({ host: '127.0.0.1', port }, friend.version, { key: `friend:${code}`, mods }).catch((e: unknown) => {
+      await this.d.play({ host: '127.0.0.1', port }, friend.version, { key: `friend:${code}`, mods, ...(friend.type === 'fabric' ? { updated: true as const } : {}) }).catch((e: unknown) => {
         this.playingOn = null
         throw e
       })

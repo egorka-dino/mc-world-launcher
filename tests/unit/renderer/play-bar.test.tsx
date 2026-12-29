@@ -242,3 +242,11 @@ it('a lifecycle error banner can still be closed', () => {
   playScreen({ session: { nickname: 'Steve', uuid: 'u' }, game: { kind: 'error', retry: 'play', error: publicError('GAME_CRASHED', { code: 1 }) } })
   expect(screen.getByRole('button', { name: 'Закрыть' })).toBeTruthy()
 })
+
+it('shows how far the update of the mods is in the bar of the start', () => {
+  const bar = (game: GameState) => <PlayBar game={game} install="installed" items={[]} selected="1.21.1" profile={null} noVersions={false} waking={false} pending={false} {...callbacks} />
+  const { rerender } = render(bar({ kind: 'launching' }))
+  expect(screen.getByRole('progressbar').hasAttribute('value')).toBe(false)
+  rerender(bar({ kind: 'launching', progress: 0.4 }))
+  expect(screen.getByRole('progressbar', { name: 'Запускаем игру…' }).getAttribute('value')).toBe('40')
+})

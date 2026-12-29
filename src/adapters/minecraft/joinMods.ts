@@ -106,6 +106,17 @@ export class JoinModFiles implements JoinModsPort {
     return bytes !== null && createHash('sha512').update(bytes).digest('hex') === sha512
   }
 
+  /** Of the mods an own server works with: those the player has in another version while this one is still here. Asks nobody. */
+  async atHand(version: string, mods: readonly FriendMod[]): Promise<FriendMod[]> {
+    if (!mods.length) return []
+    const own = await this.own(version), found: FriendMod[] = []
+    for (const mod of mods) {
+      const copies = own.filter((one) => one.info.ids.includes(mod.id))
+      if (copies.length && !copies.some((one) => one.info.version === mod.version) && await this.has(mod.sha512)) found.push(mod)
+    }
+    return found
+  }
+
   async compare(version: string, mods: readonly FriendMod[]): Promise<{ add: FriendMod[]; replaced: string[]; unknown: FriendMod[] }> {
     const { add, leave } = arrange(await this.own(version), mods)
     const absentHere: FriendMod[] = []

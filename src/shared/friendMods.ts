@@ -40,6 +40,10 @@ export interface JoinMods {
   /** The server: what the player has added for it is kept under this name. */
   key: string
   mods: FriendMod[]
+  /** An own server works with these. They matter only where the player has another version of the same mod. */
+  own?: FriendMod[]
+  /** The player's mods were updated before `mods` were compared with them, so they stay as they are now. */
+  updated?: true
 }
 
 /** How far the mods for a friend's server are. */

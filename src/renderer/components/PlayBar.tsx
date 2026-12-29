@@ -109,10 +109,10 @@ export function PlayBar({
   const activity =
     game?.kind === 'installing' ? (
       <InstallProgress progress={game} />
-    ) : kind === 'launching' ? (
+    ) : game?.kind === 'launching' ? (
       <>
         <Status tone="busy">{t('state.launching')}</Status>
-        <Progress label={t('state.launching')} />
+        <Progress label={t('state.launching')} percent={game.progress === undefined ? undefined : game.progress * 100} />
       </>
     ) : waking ? (
       <Status tone="busy">{t('servers.waking')}</Status>

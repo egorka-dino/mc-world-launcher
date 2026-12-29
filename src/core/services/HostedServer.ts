@@ -216,8 +216,8 @@ export class HostedServerController {
     await this.d.ensureJar(dir, config, features, onProgress, signal, this.dir === dir && this.isActive())
   }
 
-  /** Resolves with the port once the server prints "Done"; rejects (and the state is `error`) when it cannot start. */
-  async start(dir: string, config: HostedConfig, features: readonly HostedFeature[] = [], spawned?: (pid: number) => void): Promise<number> {
+  /** Resolves with the port once the server prints "Done"; rejects (and the state is `error`) when it cannot start. `first` — what the files of the server need before it. */
+  async start(dir: string, config: HostedConfig, features: readonly HostedFeature[] = [], spawned?: (pid: number) => void, first?: (onProgress: (fraction: number) => void, signal: AbortSignal) => Promise<void>): Promise<number> {
     if (this.isActive()) throw new LauncherError('ALREADY_RUNNING')
     const abort = new AbortController()
     this.abort = abort
@@ -227,10 +227,12 @@ export class HostedServerController {
     this.dir = dir
     this.set({ status: 'preparing', port: null, progress: 0 })
     try {
-      const java = await this.d.ensureJava(config.version, abort.signal)
-      const jar = await this.d.ensureJar(dir, config, features, (progress) => {
+      const onProgress = (progress: number) => {
         if (this.snapshot.status === 'preparing') this.set({ status: 'preparing', port: null, progress })
-      }, abort.signal)
+      }
+      await first?.(onProgress, abort.signal)
+      const java = await this.d.ensureJava(config.version, abort.signal)
+      const jar = await this.d.ensureJar(dir, config, features, onProgress, abort.signal)
       const port = await this.d.freePort()
       await this.writeProperties(dir, managedProperties(port))
       // The last look before the process: after this line `stop` finds it.
