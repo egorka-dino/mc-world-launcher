@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { softwareOf } from './friends'
 import type { HostedFeature, HostedType } from './friends'
 import { projectIdSchema } from './mods'
-import type { AddonKind } from './mods'
+import type { AddonKind, GameRange } from './mods'
 
 /** The plugins (Paper) or mods (Fabric) of an own server. Only the owner changes them, in the launcher; the site cannot. */
 export interface ServerAddon {
@@ -31,6 +31,22 @@ export const addonChangeSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['enable', 'disable', 'remove']), file: z.string().min(1).max(255) }).strict(),
 ])
 export type AddonChange = z.infer<typeof addonChangeSchema>
+
+/** A JAR the owner has chosen is for another Minecraft than the server. */
+export interface AddonMismatch {
+  title: string
+  kind: AddonKind
+  /** Of the server. */
+  version: string
+  /** What the file is for; empty when there is no short way to say it. */
+  games: GameRange[]
+  /** SHA-512 of the file: the answer is about this very file. */
+  hash: string
+  /** The project of the file on Modrinth and its build for this server, when both are certain. */
+  better: { project: string; version: string } | null
+}
+/** What has come out of a file: the new list, or a question to the owner. */
+export type AddonFileResult = { list: ServerAddon[] } | { ask: AddonMismatch }
 
 export interface AddonsSummary {
   count: number

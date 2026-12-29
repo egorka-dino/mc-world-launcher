@@ -5,7 +5,7 @@ import { ipcPayloadSchemas } from '@shared/ipc'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import { normalizeInviteCode } from '@shared/p2pProtocol'
 import { addonKind } from '@shared/addons'
-import type { ServerAddon } from '@shared/addons'
+import type { AddonMismatch, ServerAddon } from '@shared/addons'
 import type { AddonKind, CatalogMod } from '@shared/mods'
 
 const ok = <T>(value: T): IpcResult<T> => ({ ok: true, value })
@@ -30,13 +30,15 @@ export const sampleAddons: Record<AddonKind, CatalogMod[]> = {
     { id: 'lhGA9TYQ', title: 'Architectury API', description: 'Нужен модам с новыми блоками', icon: null, downloads: 77_000_000, friends: true },
   ],
 }
+const wrongMod: AddonMismatch = { title: 'Lithium', kind: 'server-mod', version: '26.3', games: [{ from: '26.4', to: '26.4' }], hash: 'a'.repeat(128), better: { project: 'uXXizFIs', version: 'mc26.3-0.26.6-fabric' } }
+const wrongPlugin: AddonMismatch = { title: 'Chunky', kind: 'plugin', version: '26.3', games: [{ from: '26.4', to: null }], hash: 'b'.repeat(128), better: null }
 const addon = (mod: CatalogMod, patch: Partial<ServerAddon> = {}): ServerAddon => ({
   file: `${mod.title}.jar`, id: mod.id, title: mod.title, description: mod.description, icon: null, version: '1.4.2', enabled: true, source: 'modrinth', friends: mod.friends === true, missing: [], ...patch,
 })
 const fromLauncher = (title: string, version: string): ServerAddon => ({ file: `${title}.jar`, id: null, title, description: '', icon: null, version, enabled: true, source: 'launcher', friends: false, missing: [] })
 
 /**
- * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed|crashed|rows|mods|mods-failed|mods-unknown|mods-replaced` picks a start state;
+ * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed|crashed|rows|wrong|wrong-plugin|mods|mods-failed|mods-unknown|mods-replaced` picks a start state;
  * buttons then walk through the real sequence (create → prepare → start → friends connect).
  */
 export function createFakeFriends(scenario: string | null): { friends: LauncherBridge['friends']; subscribe: LauncherBridge['on']['friendsState'] } {
@@ -69,7 +71,7 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
     }[scenario]
     state = { ...state, friends: state.friends.map((f, i) => (i === 0 ? { ...f, connection: { state: 'connected' as const, port: 51234 }, mods } : f)) }
   }
-  if (scenario === 'host' || scenario === 'crashed') state = { ...state, servers: [hosted({}), mobs, old] }
+  if (scenario === 'host' || scenario === 'crashed' || scenario?.startsWith('wrong')) state = { ...state, servers: [hosted({}), mobs, old] }
   if (scenario === 'running' || scenario === 'failed') {
     state = {
       ...state,
@@ -174,7 +176,16 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
       if (request.action === 'remove') return list.filter((a) => a.file !== request.file)
       return list.map((a) => (a.file === request.file ? { ...a, enabled: request.action === 'enable', file: request.action === 'enable' ? a.file.replace('.disabled', '') : `${a.file}.disabled` } : a))
     }),
-    addonFile: (id) => change(id, () => 'ADDON_INVALID'),
+    addonFile: async (id) => {
+      // `wrong…`: the file is for another Minecraft.
+      if (scenario?.startsWith('wrong')) return ok({ ask: scenario === 'wrong' ? wrongMod : wrongPlugin })
+      const result = await change(id, () => 'ADDON_INVALID')
+      return result.ok ? ok({ list: result.value }) : result
+    },
+    addonFileAnyway: async (id) => {
+      const { title } = scenario === 'wrong' ? wrongMod : wrongPlugin, result = await change(id, (list) => [...list, addon({ id: '', title, description: '', icon: null, downloads: 0 }, { id: null, source: 'file' })])
+      return result.ok ? ok({ list: result.value }) : result
+    },
     playOwn: async () => ok(undefined),
     serverLog: async () => ok(['[Server thread/INFO]: Starting minecraft server version 26.3', '[Server thread/INFO]: Preparing level "world"', '[Server thread/INFO]: Done (3.412s)! For help, type "help"']),
     openServerDir: async () => ok(undefined),

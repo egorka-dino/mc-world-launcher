@@ -4,6 +4,7 @@ import type { PluginKind } from '@shared/plugins'
 import type { UpdateWatch } from '@core/services/Addons'
 import { BUILT_IN } from '../hosting/jarInfo'
 import type { JarInfo } from '../hosting/jarInfo'
+import { wrongGame } from '../hosting/gameVersions'
 import { fits } from './joinMods'
 import { pluginVersionId } from './modSet'
 import type { Download, ModEntry, PluginSource } from './modSet'
@@ -78,8 +79,11 @@ function troubles(jars: readonly JarInfo[]): Set<string> {
   return found
 }
 
-/** A set that works now stays when the new one would have a trouble that was not there before. */
-export function mustFit(before: readonly JarInfo[], after: readonly JarInfo[]): void {
-  const known = troubles(before), fresh = [...troubles(after)].find((trouble) => !known.has(trouble))
+/** A set that works now with this Minecraft stays when the new one would have a trouble that was not there before. */
+export function mustFit(before: readonly JarInfo[], after: readonly JarInfo[], game: string): void {
+  // What is for another Minecraft does not work anyway, so it gets in nobody's way.
+  const wrong = (jars: readonly JarInfo[]) => jars.filter((jar) => wrongGame(jar, game)), works = (jars: readonly JarInfo[]) => jars.filter((jar) => !wrongGame(jar, game))
+  const known = new Set([...troubles(works(before)), ...wrong(before).map(({ ids }) => `${ids[0]} needs minecraft`)])
+  const fresh = [...wrong(after).map(({ ids }) => `${ids[0]} needs minecraft`), ...troubles(works(after))].find((trouble) => !known.has(trouble))
   if (fresh) throw new LauncherError('MOD_DEPENDENCY', { params: { name: fresh.split(' ')[0]! }, details: fresh })
 }

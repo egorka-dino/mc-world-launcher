@@ -3,7 +3,7 @@ import { ERROR_CODES, publicError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { ipcPayloadSchemas } from '@shared/ipc'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
-import type { InstalledMod, SourceKind } from '@shared/mods'
+import type { InstalledMod, SkippedMod, SourceKind } from '@shared/mods'
 import type { GameEvent, GameState } from '@shared/lifecycle'
 import { EMPTY_SERVER_LIST_STATE } from '@shared/servers'
 import { WORKSHOP_PACK_NAME } from '@shared/resourcePacks'
@@ -262,6 +262,13 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     shaders: installedMods.has(`shader:${version}`) ? [installedMods.get(`shader:${version}`)!] : [],
     resourcepacks: installedMods.has(`resourcepack:${version}`) ? [installedMods.get(`resourcepack:${version}`)!] : [],
   })
+  // `?skipped`: what lies in `mods/` is for 26.3, and one file there is turned off.
+  let skippedMods: SkippedMod[] = typeof location !== 'undefined' && new URLSearchParams(location.search).has('skipped') ? [
+    { key: 'a'.repeat(128), name: 'Fabric API', reason: 'version', games: [{ from: '26.4', to: '26.4' }] },
+    { key: 'b'.repeat(128), name: "Xaero's Minimap", reason: 'needs', games: [], needs: 'Fabric API' },
+    { key: 'c'.repeat(128), name: 'Architectury', reason: 'version', games: [{ from: '26.4', to: null }] },
+    { key: 'd'.repeat(128), name: 'Castle Blocks', reason: 'off', games: [] },
+  ] : []
   const bridge: LauncherBridge = {
     app: { info: async () => ok({ version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb }) },
     mods: {
@@ -283,6 +290,14 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         if (action === 'remove') installedMods.delete(`${kind}:${version}`)
         else installedMods.set(`${kind}:${version}`, { ...sample, version: plugin?.versions[0]!.version ?? '0.8.15', enabled: action !== 'disable' })
         return ok(modList(version))
+      },
+      skipped: async () => ok(skippedMods),
+      turnOn: async (_version, key) => ok(skippedMods = skippedMods.filter((mod) => mod.key !== key)),
+      turnOffBroken: async () => {
+        if (game.kind !== 'error' || game.error.code !== 'MOD_FAILED') return fail('INVALID_INPUT')
+        skippedMods = [...skippedMods, { key: 'e'.repeat(128), name: String(game.error.params?.['name']), reason: 'off', games: [] }]
+        install = 'installed'
+        return dispatch({ type: 'CHECK' })
       },
     },
     plugins: { list: async () => ok(new URLSearchParams(location.search).has('plugins') ? samplePlugins : null) },
@@ -537,10 +552,11 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
               found: 17,
               arch: 'arm64',
               code: 1,
+              name: 'Castle Blocks',
               field: 'Память',
               reason: 'Слишком большой объём',
             }),
-            retry: name === 'GAME_CRASHED' ? 'play' : 'install',
+            retry: name === 'GAME_CRASHED' || name === 'MOD_FAILED' ? 'play' : 'install',
           })
         } else {
           setGame({ kind: 'idle', install: 'missing' })

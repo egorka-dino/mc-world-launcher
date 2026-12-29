@@ -15,6 +15,10 @@ export interface JarInfo {
   needs: string[]
   /** The versions of `needs` it agrees to, as Fabric writes them; any of the texts is enough. Empty for plugins. */
   ranges: Record<string, string[]>
+  /** What it refuses to work with, written in the same way. */
+  breaks: Record<string, string[]>
+  /** The oldest Paper a plugin works with; null — it does not say. */
+  api: string | null
   /** A mod that only the game loads: a server does not even look at it. */
   client: boolean
   /** A mod that only a server loads. */
@@ -61,6 +65,9 @@ function openZip(zip: Buffer): ((name: string, limit: number) => Buffer | null) 
 type Data = Record<string, unknown>
 const isData = (value: unknown): value is Data => typeof value === 'object' && value !== null && !Array.isArray(value)
 const text = (value: unknown): string => (typeof value === 'string' || typeof value === 'number' ? String(value) : '')
+/** As Fabric writes versions: any of the texts is enough, and an empty one means any version. */
+const ranges = (value: unknown): Record<string, string[]> =>
+  Object.fromEntries(Object.entries(isData(value) ? value : {}).map(([name, range]) => [name.toLowerCase(), (Array.isArray(range) ? range : [range]).map(text)]))
 const words = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).map(text).filter(Boolean)
 /** One line without control characters: it is shown on the screen. */
 const line = (value: unknown, max: number): string => text(value).replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim().slice(0, max)
@@ -84,7 +91,7 @@ function plugin(read: (name: string, limit: number) => Buffer | null): JarInfo |
   const needs = own ? Object.entries(server).filter(([, how]) => !isData(how) || how['required'] !== false).map(([id]) => id) : words(data['depend'])
   return {
     ids: [name, ...words(data['provides'])].map((id) => id.toLowerCase()), inside: [], name, version: line(data['version'], 40),
-    description: line(data['description'], 300), needs, ranges: {}, client: false, server: false,
+    description: line(data['description'], 300), needs, ranges: {}, breaks: {}, api: line(data['api-version'], 20) || null, client: false, server: false,
   }
 }
 
@@ -123,7 +130,7 @@ function mod(read: (name: string, limit: number) => Buffer | null): JarInfo | nu
   }
   return {
     ids: [id, ...words(data['provides'])].map((name) => name.toLowerCase()), inside, name: line(data['name'], 80) || id, version: line(data['version'], 40),
-    description: line(data['description'], 300), needs: Object.keys(depends), ranges: Object.fromEntries(Object.entries(depends).map(([name, range]) => [name.toLowerCase(), words(range)])),
+    description: line(data['description'], 300), needs: Object.keys(depends), ranges: ranges(depends), breaks: ranges(data['breaks']), api: null,
     client: data['environment'] === 'client', server: data['environment'] === 'server',
   }
 }

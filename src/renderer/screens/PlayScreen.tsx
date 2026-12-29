@@ -18,6 +18,7 @@ import { ErrorBanner } from '../components/ErrorBanner'
 import { Hero } from '../components/Hero'
 import { OfflineBanner } from '../components/OfflineBanner'
 import { PlayBar } from '../components/PlayBar'
+import { SkippedMods, useSkippedMods } from '../components/SkippedMods'
 import { PlayerPicker } from '../components/PlayerPicker'
 import { ServersPanel } from '../components/ServersPanel'
 import { IconButton } from '../components/ui/Button'
@@ -231,6 +232,7 @@ export default function PlayScreen({
   function recover() {
     if (!error) return
     if (settingsErrors.has(error.code)) onSettings()
+    else if (error.code === 'MOD_FAILED') void perform(bridge.mods.turnOffBroken)
     else if (nicknameErrors.has(error.code)) onNeedNickname(draft)
     else if (error.code === 'GAME_DIR_FORBIDDEN') {
       void perform(async () => {
@@ -252,6 +254,7 @@ export default function PlayScreen({
     (settingsErrors.has(error.code) ||
       nicknameErrors.has(error.code) ||
       error.code === 'GAME_DIR_FORBIDDEN' ||
+      error.code === 'MOD_FAILED' ||
       (!lifecycleError && !emptyManifest) ||
       (state?.kind === 'error' && !state.retry)),
   )
@@ -262,6 +265,7 @@ export default function PlayScreen({
   const fullStage = showLog || destination === 'screenshots'
   const banner = updateBannerState(update)
   const missingMods = useMissingMods(bridge)
+  const skipped = useSkippedMods(bridge, selected, JSON.stringify([game?.kind, destination, settings?.gameDir]))
   const undecided = friends?.friends.find((friend) => friend.mods?.state === 'unknown')
   const releaseIds = releases?.items.map((item) => item.id)
   useFriendsPolling(bridge, !fullStage && (destination === 'friends' || tab === 'local'))
@@ -414,6 +418,7 @@ export default function PlayScreen({
             </IconButton>
           </>
         }
+        skipped={<SkippedMods mods={skipped.mods} version={selected} disabled={launchLocked} onTurnOn={(key) => void skipped.turnOn(key)} />}
         onVersion={changeVersion}
         onPrimary={() => void primary()}
       />

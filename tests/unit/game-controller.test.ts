@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GameControllerImpl } from '../../src/core/GameController'
+import { BrokenMod } from '../../src/core/services/BrokenMod'
 import { LauncherError } from '../../src/shared/errors'
 import type { GameState } from '../../src/shared/lifecycle'
 import { FakeDiagnostics, FakeHandle, FakeInstallation, FakeJava, FakeLaunch, FakeSession, FakeSettings } from '../helpers/fakeServices'
@@ -529,5 +530,34 @@ describe('GameController: the mods are updated before the start', () => {
     await c.playSeedWorld({ seed: '1', version: '26.3' })
     await c.settled()
     expect(order).toEqual(['prepare'])
+  })
+})
+
+describe('a mod that does not let the game start', () => {
+  async function crashed(code: number, culprit: string | null, lines: string[] = ['x']) {
+    const seenLogs: string[][] = [], mod = new BrokenMod({ culprit: (log) => { seenLogs.push([...log]); return log.length ? culprit : null }, turnOff: async () => undefined })
+    make()
+    const c = new GameControllerImpl({ settings, installation, java, launch, session, diagnostics, logger: spyLogger(), clock: { now: () => 1 }, brokenMod: mod })
+    installation.state = 'installed'; java.installed = true
+    await ready(c)
+    mod.gameLine('of the game before')
+    await c.primary(); await c.settled()
+    for (const line of lines) mod.gameLine(line)
+    launch.handle.exit(code)
+    return { c, seenLogs }
+  }
+
+  it('is named in place of the common error, and Play is still there', async () => {
+    const { c, seenLogs } = await crashed(1, 'Castle Blocks')
+    expect(c.state()).toMatchObject({ kind: 'error', error: { code: 'MOD_FAILED', params: { name: 'Castle Blocks' } }, retry: 'play' })
+    expect(seenLogs).toEqual([['x']])
+  })
+
+  it('stays the common error when it is not certain, and after the game has started', async () => {
+    expect((await crashed(1, null)).c.state()).toMatchObject({ kind: 'error', error: { code: 'GAME_CRASHED', params: { code: 1 } } })
+    for (const up of ['[INFO] net.minecraft: Sound engine started', '[INFO] x: Starting integrated minecraft server version 26.4', '[INFO] x: Connecting to play.example.com, 25565']) {
+      expect((await crashed(1, 'Castle Blocks', ['x', up, 'y'])).c.state()).toMatchObject({ error: { code: 'GAME_CRASHED' } })
+    }
+    expect((await crashed(0, 'Castle Blocks')).c.state()).toMatchObject({ kind: 'idle' })
   })
 })

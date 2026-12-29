@@ -1780,6 +1780,24 @@ button.workspace-option:hover:enabled {
 .hosted-addon-count-installed {
   background: var(--color-accent-shadow);
 }
+.ui-button.skipped-mods {
+  position: relative;
+  width: 40px;
+  color: var(--color-accent-3);
+}
+.skipped-mods[aria-expanded='true'] + [role='tooltip'] {
+  display: none;
+}
+.skipped-mod {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+.skipped-mod strong,
+.skipped-mod small {
+  overflow-wrap: anywhere;
+}
 .anchored-menu {
   width: min(250px, calc(100vw - 16px));
   padding: 4px;

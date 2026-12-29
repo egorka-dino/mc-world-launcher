@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, CircleAlert, FileCog, FolderOpen, LoaderCircle, Lock, Plus, RotateCw, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react'
 import { addonKind } from '@shared/addons'
-import type { AddonChange, ServerAddon } from '@shared/addons'
+import type { AddonChange, AddonFileResult, AddonMismatch, ServerAddon } from '@shared/addons'
 import type { PublicError } from '@shared/errors'
 import { softwareOf } from '@shared/friends'
 import type { HostedServerState } from '@shared/friends'
@@ -12,6 +12,8 @@ import { ErrorLine } from '../components/ErrorLine'
 import { typeLabel } from '../components/HostedServerDialog'
 import { StatusIcon } from '../components/Status'
 import { Button, IconButton } from '../components/ui/Button'
+import { Overlay } from '../components/ui/Overlay'
+import { gamesText } from '../components/SkippedMods'
 import { PluginList, PluginUpdate, pluginPage } from '../components/PluginList'
 import { useCatalogSearch, useTranslations } from '../hooks/useCatalog'
 import { updateOf, usePlugins } from '../hooks/usePlugins'
@@ -38,6 +40,8 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
   const [listError, setListError] = useState<PublicError>()
   const [changeError, setChangeError] = useState<PublicError>()
   const [changing, setChanging] = useState<string>()
+  /** The chosen file is for another Minecraft. */
+  const [ask, setAsk] = useState<AddonMismatch>()
   const [expanded, setExpanded] = useState<string>()
   const [revision, setRevision] = useState(0)
   /** Whose settings are open; `owner` null — those that nobody knows the owner of. */
@@ -77,6 +81,25 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
     return result.ok
   }
   const change = (key: string, request: AddonChange) => run(key, () => bridge.friends.addonChange(server.id, request))
+
+  /** A file of the owner: it is added, or there is a question about it. */
+  async function addFile(action: () => Promise<IpcResult<AddonFileResult | null>>) {
+    setAsk(undefined)
+    let question: AddonMismatch | undefined
+    const added = await run('file', async () => {
+      const result = await action()
+      if (!result.ok || !result.value) return result as IpcResult<null>
+      if ('list' in result.value) return { ok: true, value: result.value.list }
+      question = result.value.ask
+      return { ok: true, value: null }
+    })
+    if (question) setAsk(question)
+    else if (added) show('installed')
+  }
+  async function installBetter(project: string) {
+    setAsk(undefined)
+    if (await change('file', { action: 'install', project })) show('installed')
+  }
 
   function show(next: typeof chosen) {
     setView(next)
@@ -124,11 +147,12 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
         </div>
       </header>
       {banner}
+      {ask && <WrongGameDialog ask={ask} onBetter={(project) => void installBetter(project)} onAnyway={() => void addFile(() => bridge.friends.addonFileAnyway(server.id))} onCancel={() => setAsk(undefined)} />}
       <div className="addon-tabs">
         <Button ref={installedTab} aria-pressed={view === 'installed'} onClick={() => show('installed')}>{t('addons.installed')}</Button>
         <Button aria-pressed={view === 'browse'} onClick={() => show('browse')}>{t('addons.browse')}</Button>
         {plugins && <Button aria-pressed={view === 'mcworld'} onClick={() => show('mcworld')}><img src={logo} alt="" className="plugin-logo" />{t('plugins.title')}</Button>}
-        <Button className="ml-auto" title={t('addons.fileHint')} disabled={working} onClick={() => void run('file', () => bridge.friends.addonFile(server.id)).then((added) => { if (added) show('installed') })}>
+        <Button className="ml-auto" title={t('addons.fileHint')} disabled={working} onClick={() => void addFile(() => bridge.friends.addonFile(server.id))}>
           {changing === 'file' ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Plus size={16} aria-hidden />}
           {t('addons.file')}
         </Button>
@@ -233,6 +257,29 @@ export function ServerAddonsScreen({ bridge, server, onBack }: { bridge: Launche
       )}
       {view === 'browse' && search.page?.next != null && !error && <CatalogMore busy={search.loadingMore} onClick={() => void search.more()} />}
     </section>
+  )
+}
+
+/** The file is for another Minecraft than the server. */
+function WrongGameDialog({ ask, onBetter, onAnyway, onCancel }: { ask: AddonMismatch; onBetter(project: string): void; onAnyway(): void; onCancel(): void }) {
+  const { title, kind, version, games, better } = ask, text = games.length ? t(kind === 'plugin' ? 'addons.wrongPlugin' : 'addons.wrongMod', { games: gamesText(games), version }) : t('addons.wrongUnknown', { name: title, version })
+  return (
+    <Overlay aria-label={text} className="w-[500px]" onDismiss={onCancel}>
+      <div className="space-y-4 p-5">
+        <div className="flex items-start gap-3">
+          <TriangleAlert size={20} aria-hidden className="mt-1 shrink-0 text-accent-3" />
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold">{text}</h2>
+            {games.length > 0 && <p className="truncate text-sm text-text-soft" title={title}>{title}</p>}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button onClick={onCancel}>{t('friends.cancel')}</Button>
+          <Button onClick={onAnyway}>{t('addons.anyway')}</Button>
+          {better && <Button variant="primary" title={t('addons.betterHint', { better: better.version })} onClick={() => onBetter(better.project)}>{t('addons.better', { version })}</Button>}
+        </div>
+      </div>
+    </Overlay>
   )
 }
 

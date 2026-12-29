@@ -191,7 +191,7 @@ describe('the mods of a server in the game of a friend', () => {
   })
 
   it('fills only gaps with what the player has added for a server', () => {
-    const own = [{ path: 'a', inFolder: false, info: readJar(modJar('fabric-api', { version: '1.0' }), 'server-mod')! }] satisfies OwnMod[]
+    const own = [{ path: 'a', hash: '', inFolder: false, info: readJar(modJar('fabric-api', { version: '1.0' }), 'server-mod')! }] satisfies OwnMod[]
     expect(arrange(own, [], [modOf(api), modOf(map)])).toEqual({ add: [modOf(map)], leave: [] })
   })
 })

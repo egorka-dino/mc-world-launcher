@@ -334,7 +334,7 @@ export class ModCatalog {
         await rename(temp, jar)
         staged.push(jar)
       }
-      if (auto) mustFit(await this.jars(auto.gameDir, dir, was), await this.jars(auto.gameDir, dir, mods.values()))
+      if (auto) mustFit(await this.jars(auto.gameDir, dir, was), await this.jars(auto.gameDir, dir, mods.values()), gameVersion)
       const next = mods.get(id), replaced = before && before.versionId !== next?.versionId
       // Only what a server may need in the game too.
       if (replaced && next?.friends) await this.putOnShelf(jarPath(dir, before), before.hash)
@@ -347,6 +347,13 @@ export class ModCatalog {
     } finally {
       load?.end()
     }
+  }
+
+  /** As the switch in the catalog does it. */
+  async disableFile(gameDir: string, version: string, path: string): Promise<void> {
+    const dir = this.dir(gameDir, version), entry = [...(await this.read(dir)).values()].find((item) => jarPath(dir, item) === path)
+    if (!entry) throw unavailable()
+    await this.change(gameDir, { kind: 'mod', version, id: entry.id, action: 'disable' })
   }
 
   /** The JARs a game of this version gets from the catalog, before anybody has checked them. */

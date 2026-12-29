@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, lstat, readFile, readdir, rename, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { z } from 'zod'
-import type { AddonChange, ServerAddon } from '@shared/addons'
+import type { AddonChange, AddonMismatch, ServerAddon } from '@shared/addons'
 import { LauncherError, isLauncherError } from '@shared/errors'
 import { pluginSlug } from '@shared/mods'
 import type { AddonKind } from '@shared/mods'
@@ -16,6 +16,7 @@ import { modHashSchema } from '../minecraft/modrinth'
 import type { Modrinth } from '../minecraft/modrinth'
 import { BUILT_IN, readJar } from './jarInfo'
 import type { JarInfo } from './jarInfo'
+import { gamesOf, suits, tooNew, wrongGame } from './gameVersions'
 import { isHeld, patiently, realFolder as plainFolder } from './ownServerFiles'
 import { MOB_PLUGINS, PLUGINS, mobPluginOf } from './paperServer'
 import { blamed } from './startFailure'
@@ -457,12 +458,27 @@ export class ServerAddons implements AddonsPort {
       }
       if (!auto) return this.commit(server, { items, changes }, idle)
       const jars = (all: Found[]) => all.flatMap((f) => (isOn(f) && f.info ? [f.info] : []))
-      mustFit(jars(found), jars(await this.view(server, { items, changes })))
+      mustFit(jars(found), jars(await this.view(server, { items, changes })), server.version)
       await this.swap(server, manifest, { items, changes }, auto.watch.signal)
     })
   }
 
-  async add(server: AddonServer, path: string, idle: () => boolean): Promise<void> {
+  /** What this Minecraft and this file do not agree about; null — nothing is certain, so nothing is said. */
+  private async mismatch({ kind, version }: AddonServer, info: JarInfo, hash: string): Promise<AddonMismatch | null> {
+    const plugin = kind === 'plugin'
+    if (!(plugin ? tooNew(info, version) : wrongGame(info, version))) return null
+    const games = plugin ? [{ from: info.api, to: null }] : suits(version, info.ranges['minecraft']) === false ? gamesOf(info.ranges['minecraft']) : []
+    // Only a file Modrinth knows itself says for certain which project it is of.
+    const better = await within(this.limits.needsMs, undefined, async () => {
+      const project = (await this.source.byHash([hash], kind)).get(hash)?.version.project_id
+      const latest = project && await this.source.latest(project, version, kind)
+      return project && latest ? { project, version: latest.version_number } : null
+    }).catch(() => null)
+    return { title: info.name, kind, version, games, hash, better }
+  }
+
+  async add(server: AddonServer, path: string, idle: () => boolean, agreed?: string): Promise<AddonMismatch | null> {
+    let question: AddonMismatch | null = null
     await this.exclusive(server, async () => {
       const { dir, kind } = server, invalid = (details: string) => new LauncherError('ADDON_INVALID', { details })
       const stat = await lstat(path)
@@ -475,15 +491,24 @@ export class ServerAddons implements AddonsPort {
       const name = jarName(path, info.ids[0]!), from = `${hash.slice(0, 32)}.jar`
       const pin = server.mobs && mobPluginOf(name, info)
       if (pin) throw locked(pin.title)
-      await this.locked(dir, async () => {
+      const look = async () => {
         const manifest = await this.manifest(dir), found = await this.view(server, manifest)
         const twin = found.find((f) => f.hash === hash || (isOn(f) && sameThing(f.info, info)))
         if (twin) throw twice(titleOf(twin))
+        return { manifest, found }
+      }
+      if (agreed !== hash) {
+        await this.locked(dir, look)
+        if ((question = await this.mismatch(server, info, hash))) return
+      }
+      await this.locked(dir, async () => {
+        const { manifest, found } = await look()
         await writeAtomic(join(await realFolder(dir, [STAGE]), from), bytes)
         const file = freeName(name, true, new Set(found.map((f) => fold(f.file))))
         const changes = [...manifest.changes.filter((c) => !c.staged || c.from !== from), { staged: true, from, hash, to: file }]
         await this.commit(server, { items: [...manifest.items.filter((item) => item.hash !== hash), { hash, file }], changes }, idle)
       })
     })
+    return question
   }
 }

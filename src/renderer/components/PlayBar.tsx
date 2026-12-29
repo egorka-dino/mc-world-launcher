@@ -76,6 +76,8 @@ interface PlayBarProps {
   selected: string
   profile: ReactNode
   utilities?: ReactNode
+  /** The mods the selected version starts without. */
+  skipped?: ReactNode
   noVersions: boolean
   waking: boolean
   pending: boolean
@@ -93,6 +95,7 @@ export function PlayBar({
   selected,
   profile,
   utilities,
+  skipped,
   noVersions,
   waking,
   pending,
@@ -154,6 +157,7 @@ export function PlayBar({
             onChange={onVersion}
           />
         )}
+        {!activity && skipped}
         <Button
           size="play"
           variant={action.variant}

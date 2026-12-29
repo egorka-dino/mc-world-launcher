@@ -6,7 +6,7 @@ import { PLAYER_RE } from '@shared/linkActions'
 import { COORDINATOR_URL, HOSTED_FEATURES, MAX_HOSTED_SERVERS, describePath, hostedConfigSchema } from '@shared/friends'
 import type { FriendConnection, FriendServer, FriendsState, HostedConfig, HostedFeature, HostedPeer, HostedServerState, PathInfo } from '@shared/friends'
 import { addonKind } from '@shared/addons'
-import type { AddonChange, ServerAddon } from '@shared/addons'
+import type { AddonChange, AddonFileResult, AddonMismatch, ServerAddon } from '@shared/addons'
 import type { Unsubscribe } from '@shared/ipc'
 import type { LinkServer } from '@shared/linkProtocol'
 import { normalizeInviteCode } from '@shared/p2pProtocol'
@@ -348,8 +348,26 @@ export class FriendsService {
     return this.editAddons(id, (server, idle) => this.d.addons.change(server, change, idle))
   }
 
-  addAddon(id: string, path: string): Promise<ServerAddon[]> {
-    return this.editAddons(id, (server, idle) => this.d.addons.add(server, path, idle))
+  /** A file for another Minecraft waits here for what the owner decides. */
+  private fileAsked: { id: string; path: string; hash: string } | null = null
+
+  async addAddon(id: string, path: string, agreed?: string): Promise<AddonFileResult> {
+    this.fileAsked = null
+    let ask: AddonMismatch | null = null
+    const list = await this.editAddons(id, async (server, idle) => { ask = await this.d.addons.add(server, path, idle, agreed) })
+    return this.askAbout(id, path, ask) ?? { list }
+  }
+
+  private askAbout(id: string, path: string, ask: AddonMismatch | null): AddonFileResult | null {
+    if (ask) this.fileAsked = { id, path, hash: ask.hash }
+    return ask && { ask }
+  }
+
+  /** The owner wants the file all the same. */
+  async addAskedAddon(id: string): Promise<AddonFileResult> {
+    const file = this.fileAsked
+    if (file?.id !== id) throw new LauncherError('INVALID_INPUT', { details: 'no file to add' })
+    return this.addAddon(id, file.path, file.hash)
   }
 
   private async editAddons(id: string, work: (server: AddonServer, idle: () => boolean) => Promise<void>): Promise<ServerAddon[]> {
