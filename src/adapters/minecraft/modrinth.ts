@@ -130,6 +130,11 @@ export class Modrinth {
     return project(id, await this.json(`/project/${id}`, projectSchema), kind)
   }
 
+  /** The id of a project by its name in the address. */
+  async resolve(project: string): Promise<string> {
+    return (await this.json(`/project/${encodeURIComponent(project)}`, z.object({ id: modIdSchema }))).id
+  }
+
   async details({ id, kind, version }: ModDetailsRequest): Promise<CatalogDetails> {
     const [details, compatible] = await Promise.all([
       this.json(`/project/${id}`, detailsSchema),

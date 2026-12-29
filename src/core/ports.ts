@@ -1,3 +1,4 @@
+import type { Plugin } from '@shared/plugins'
 import type { JavaProbe, JavaRequirement } from '@shared/java'
 import type { InstallProgress } from '@shared/lifecycle'
 import type { SeedWorld } from '@shared/seedWorld'
@@ -42,6 +43,13 @@ export interface McWorldAccountApi {
   me(token: string): Promise<AccountProfile>
   accountKey(refreshToken: string): string | null
   players(token: string, id: string): Promise<{ players: string[] } | { retryAfterMs: number }>
+}
+
+/** The MC World catalog (contract v1): the site shows it only to accounts with the feature. */
+export interface McWorldPluginsApi {
+  features(token: string): Promise<string[]>
+  plugins(token: string, place: { minecraft: string; side: 'client' | 'server' }): Promise<Plugin[]>
+  plugin(token: string, slug: string): Promise<Plugin>
 }
 
 /** `/api/launcher/wardrobe/{skins|capes}` (ARCHITECTURE §17). Each call takes a bearer token with the wardrobe scope. */

@@ -18,6 +18,7 @@ import previewSkin from './assets/preview-skin.png'
 import previewCape from './assets/preview-cape.png'
 import changelog from '../../../CHANGELOG.md?raw'
 import { parseReleaseNotes } from '@shared/releaseNotes.mjs'
+import { samplePlugins } from './fakePlugins'
 import { createFakeConfigs } from './fakeConfigs'
 import { createFakeExternal } from './fakeExternal'
 import { createFakeFriends, sampleAddons } from './fakeFriends'
@@ -268,12 +269,14 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         })
       },
       list: async (version) => ok(modList(version)),
-      change: async ({ kind, version, action }) => {
+      change: async ({ kind, version, id, action }) => {
+        const plugin = samplePlugins.find((one) => one.id === id), sample = plugin ? { id, title: plugin.name, description: plugin.summary, icon: null, downloads: 0 } : sampleMods[kind]
         if (action === 'remove') installedMods.delete(`${kind}:${version}`)
-        else installedMods.set(`${kind}:${version}`, { ...sampleMods[kind], version: '0.8.15', enabled: action !== 'disable' })
+        else installedMods.set(`${kind}:${version}`, { ...sample, version: plugin?.versions[0]!.version ?? '0.8.15', enabled: action !== 'disable' })
         return ok(modList(version))
       },
     },
+    plugins: { list: async () => ok(new URLSearchParams(location.search).has('plugins') ? samplePlugins : null) },
     configs: createFakeConfigs(),
     settings: {
       get: async () => ok(settings),

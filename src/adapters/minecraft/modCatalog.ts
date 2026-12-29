@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { basename, delimiter, join, relative } from 'node:path'
 import { z } from 'zod'
 import { LauncherError } from '@shared/errors'
-import { catalogModSchema, modIdSchema } from '@shared/mods'
+import { catalogModSchema, modIdSchema, pluginSlug } from '@shared/mods'
 import { versionIdSchema } from '@shared/versions'
 import type { ModChange, ModList, ModPage, ModSearch } from '@shared/mods'
 import { SKIN_PINS } from '@shared/skins'
@@ -13,8 +13,8 @@ import { realish } from '../paths'
 import { updatePackList } from './resourcePacks'
 import { jarFile, modHashSchema } from './modrinth'
 import type { Modrinth } from './modrinth'
-import { MAX_MODS, addToSet, conflict, installedSchema, missing, requires, unavailable, writeAtomic } from './modSet'
-import type { ModEntry as Entry } from './modSet'
+import { MAX_MODS, addPlugin, addProject, conflict, installedSchema, missing, requires, unavailable, writeAtomic } from './modSet'
+import type { ModEntry as Entry, PluginSource } from './modSet'
 import { readJar } from '../hosting/jarInfo'
 import type { ConfigOwner } from '@core/services/Addons'
 
@@ -92,7 +92,7 @@ export class ModCatalog {
   private readonly changing = new Set<string>()
   private readonly names = new Map<string, Pick<ConfigOwner, 'ids' | 'name'>>()
 
-  constructor(private readonly root: string, private readonly source: Modrinth) {}
+  constructor(private readonly root: string, private readonly source: Modrinth, private readonly plugins?: PluginSource) {}
 
   private base(gameDir: string): string {
     // Aliases of the same game folder should use the same set. Hashing also keeps the Windows paths short.
@@ -151,7 +151,7 @@ export class ModCatalog {
         names = { ids: info?.ids ?? [], name: info?.name ?? '' }
         if (info) this.names.set(entry.hash, names)
       }
-      owners.push({ key: entry.id, enabled: entry.enabled, ...names })
+      owners.push({ key: entry.id, enabled: entry.enabled, ...names, files: entry.config })
     }
     return owners
   }
@@ -172,7 +172,7 @@ export class ModCatalog {
       const current = mods.get(id)
       if (action === 'install' || action === 'enable') {
         if (action === 'enable' && !current) throw unavailable()
-        await this.install(dir, version, id, mods)
+        await this.install(dir, version, id, mods, action === 'install')
       } else if (current) {
         const dependent = [...mods.values()].find((item) =>
           item.id !== id && item.enabled && item.dependencies.some((dep) => dep.dependency_type === 'required' && requires(dep, current)))
@@ -190,7 +190,7 @@ export class ModCatalog {
 
   /** Shader packs (read by Iris) and resource packs (read by the game itself) are plain ZIPs in a folder of the game directory. */
   private async changePack(kind: PackKind, gameDir: string, dir: string, gameVersion: string, id: string, action: ModChange['action']): Promise<void> {
-    if (action !== 'install' && action !== 'remove') throw unavailable()
+    if ((action !== 'install' && action !== 'remove') || pluginSlug(id) !== null) throw unavailable()
     const shaders = kind === 'shader'
     const packs = await this.readPacks(gameDir, kind)
     const current = packs.get(id)
@@ -248,20 +248,25 @@ export class ModCatalog {
     await select(packs.get(id)!.file, true)
   }
 
-  private async install(dir: string, gameVersion: string, id: string, mods: Map<string, Entry>): Promise<void> {
-    const downloads = await addToSet(this.source, 'mod', gameVersion, id, mods)
+  /** `latest` — a plugin of MC World that is already here gets its newest version. */
+  private async install(dir: string, gameVersion: string, id: string, mods: Map<string, Entry>, latest = false): Promise<void> {
+    const slug = latest ? pluginSlug(id) : null, sources = { modrinth: this.source, plugins: this.plugins }, before = mods.get(id)
+    const downloads = slug === null ? await addProject(sources, 'mod', gameVersion, id, mods) : await addPlugin(sources, 'mod', gameVersion, slug, mods)
     await mkdir(dir, { recursive: true })
     const staged: string[] = []
     try {
-      for (const [entry, file] of downloads) {
+      for (const { entry, fetch } of downloads) {
         const jar = jarPath(dir, entry)
         const temp = `${jar}.${randomUUID()}.tmp`
         staged.push(temp)
-        await this.source.download(file, temp)
+        entry.hash = await fetch(temp)
+        // Modrinth has looked at its files itself.
+        if (pluginSlug(entry.id) !== null && !readJar(await readFile(temp), 'server-mod')) throw unavailable()
         await rename(temp, jar)
         staged.push(jar)
       }
       await writeAtomic(join(dir, 'installed.json'), JSON.stringify([...mods.values()]))
+      if (before && before.versionId !== mods.get(id)?.versionId) await rm(jarPath(dir, before), { force: true }).catch(() => undefined)
     } catch (error) {
       await Promise.allSettled(staged.map((file) => rm(file, { force: true })))
       throw error

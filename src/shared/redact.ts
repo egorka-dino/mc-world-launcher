@@ -32,8 +32,11 @@ export function createRedactor(options: RedactOptions = {}): Redactor {
   // key=value / key: value in plain text, quoted or not (query strings, env dumps, `accessToken="x y"`, "user_code: ABCD-EFGH")
   const pair = new RegExp(`\\b(${SECRET_KEY})(\\s*[=:]\\s*)(?!<redacted>|Bearer\\b|Basic\\b|\\s)(?:\\\\?(["'])[^"']*?\\\\?\\3|[^\\s"'&,;\\\\]+)`, 'gi')
 
+  // The key of the pictures of the MC World catalog (`?ticket=…`).
+  const ticket = /([?&]ticket=)(?!<redacted>)[^\s"'&#]+/gi
+
   // Cheap pre-check: most lines contain nothing worth rewriting.
-  const interesting = /eyJ|token|secret|password|passwd|authorization|refresh|user[_-]?code|device[_-]?code|auth[_-]?code|verification[_-]?code|bearer|basic|--/i
+  const interesting = /eyJ|token|secret|password|passwd|authorization|refresh|user[_-]?code|device[_-]?code|auth[_-]?code|verification[_-]?code|bearer|basic|ticket=|--/i
 
   return (text: string): string => {
     if (!interesting.test(text) && !homeRe) return text
@@ -43,6 +46,7 @@ export function createRedactor(options: RedactOptions = {}): Redactor {
     out = out.replace(bearer, (_m, prefix: string | undefined, scheme: string) => `${prefix ?? ''}${scheme} ${REDACTED}`)
     out = out.replace(cliArg, `$1${REDACTED}`)
     out = out.replace(jsonPair, `$1$3${REDACTED}$3`)
+    out = out.replace(ticket, `$1${REDACTED}`)
     out = out.replace(pair, `$1$2${REDACTED}`)
     if (homeRe) out = out.replace(homeRe, '~')
     return out

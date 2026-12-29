@@ -541,6 +541,17 @@ The player edits the settings files of installed plugins and mods: `plugins/` an
 - **Text.** `src/shared/configText.ts` checks YAML, JSON, JSON5, TOML, properties and HOCON and gives the line of the first mistake. `setValue` changes one value in place, so comments and order stay; it parses the result again and gives up when anything else has changed. The form shows «Это можно поменять только в «Файле»» then.
 - **Privacy.** File contents, values and paths never go to the site, to the log or into diagnostics. Secret fields are shown as dots in the form and in the file.
 
+## 19. MC World catalog of mods and plugins
+
+A second source next to Modrinth in the game mods and in the mods and plugins of an own server. The site decides who sees it: `GET /api/launcher/features` must contain `mcworld_plugins`, and the site checks the right again on every request.
+
+- **No answer, no section.** Not signed in, no network, an error or no feature: `plugins:list` gives `null`, and the window shows no trace of the catalog. Installed plugins do not depend on the site, they stay under «Установленные» and keep working.
+- **Reading.** `src/shared/plugins.ts` holds the schemas. A broken or unknown record is skipped, the rest is used; unknown fields are ignored. Pictures are taken only from the origin of the site. Their addresses contain a key, so they are not stored, and `redact` removes `ticket=` from logs and reports.
+- **Files.** Only `https://github.com/<allowed owner>/<repo>/releases/download/…`. `downloadRelease` follows redirects by hand, only to the storage of GitHub, and compares size and SHA-256 before the file gets its place. The window never sees the address of a file.
+- **Installed.** An ordinary entry with the id `mcw:<slug>`. Dependencies come from Modrinth in the same operation: either everything is added or nothing. The published settings schema is kept with the entry and goes to the editor (section 18). On a running server an update waits for the restart.
+- **Older launchers** cannot read a list with `mcw:` ids.
+- **Microphone (macOS).** macOS asks in the name of the launcher, because the game is its child. `NSMicrophoneUsageDescription` is set in `electron-builder.yml`. The `audio-input` entitlement matters only with the hardened runtime; today's ad-hoc signature has none.
+
 ## Сведения о входах на серверы MC World
 
 Лаунчер задаёт отдельный временный путь `--quickPlayPath` для процесса Minecraft. Когда

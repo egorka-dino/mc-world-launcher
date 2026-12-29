@@ -10,6 +10,8 @@ import { addonChangeSchema } from './addons'
 import type { AddonChange, ServerAddon } from './addons'
 import { configListSchema, configReadSchema, configRestoreSchema, configSaveSchema } from './configs'
 import type { ConfigDocument, ConfigEntry, ConfigTarget } from './configs'
+import { pluginListSchema } from './plugins'
+import type { McWorldPlugin, PluginKind } from './plugins'
 import { createServerSchema, hostedConfigSchema } from './friends'
 import type { FriendsState, HostedConfig } from './friends'
 import { externalAddSchema, externalRefreshSchema, externalTargetSchema, externalUpdateSchema } from './externalServers'
@@ -58,6 +60,7 @@ export const INVOKE_CHANNELS = [
   'mods:translations',
   'mods:list',
   'mods:change',
+  'plugins:list',
   'configs:list',
   'configs:read',
   'configs:save',
@@ -147,6 +150,7 @@ export const ipcPayloadSchemas = {
   'mods:translations': catalogTranslationSchema,
   'mods:list': modListSchema,
   'mods:change': modChangeSchema,
+  'plugins:list': pluginListSchema,
   'configs:list': configListSchema,
   'configs:read': configReadSchema,
   'configs:save': configSaveSchema,
@@ -229,6 +233,8 @@ export interface LauncherBridge {
     list(version: string): Promise<IpcResult<ModList>>
     change(request: ModChange): Promise<IpcResult<ModList>>
   }
+  /** The MC World catalog; null — it is not for this player, and nothing says so. Installed through `mods.change` and `friends.addonChange`. */
+  plugins: { list(kind: PluginKind, version: string): Promise<IpcResult<McWorldPlugin[] | null>> }
   /** Settings files of mods and plugins. The folder is chosen by the main process; a path is only a name inside `plugins/` or `config/`. */
   configs: {
     list(target: ConfigTarget): Promise<IpcResult<ConfigEntry[]>>

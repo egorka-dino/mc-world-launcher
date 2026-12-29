@@ -1,3 +1,4 @@
+import { samplePlugins } from './fakePlugins'
 import { publicError } from '@shared/errors'
 import type { FriendServer, FriendsState, HostedServerState } from '@shared/friends'
 import { ipcPayloadSchemas } from '@shared/ipc'
@@ -158,6 +159,8 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
     },
     addons: async (id) => ok(addons.get(id) ?? []),
     addonChange: (id, request) => change(id, (list, kind) => {
+      const plugin = request.action === 'install' && samplePlugins.find(({ id }) => id === request.project)
+      if (plugin) return [...list.filter(({ id }) => id !== plugin.id), addon({ id: plugin.id, title: plugin.name, description: plugin.summary, icon: null, downloads: 0, friends: true }, { source: 'mcworld', version: plugin.versions[0]!.version })]
       if (request.action === 'install') return [...list, addon(sampleAddons[kind].find((mod) => mod.id === request.project)!)]
       if (request.action === 'remove') return list.filter((a) => a.file !== request.file)
       return list.map((a) => (a.file === request.file ? { ...a, enabled: request.action === 'enable', file: request.action === 'enable' ? a.file.replace('.disabled', '') : `${a.file}.disabled` } : a))

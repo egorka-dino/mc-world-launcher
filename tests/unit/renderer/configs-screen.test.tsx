@@ -163,7 +163,7 @@ describe('the ways to the settings', () => {
   it('from an installed mod of the game', async () => {
     const { bridge } = createFakeBridge()
     await bridge.mods.change({ kind: 'mod', version: '26.3', id: 'AANobbMI', action: 'install' })
-    render(<CatalogScreen bridge={bridge.mods} configsBridge={bridge.configs} version="26.3" locked={false} />)
+    render(<CatalogScreen bridge={bridge} version="26.3" locked={false} />)
     await userEvent.click(await button('Установленные'))
     await userEvent.click(await button(/^Настройки /))
     expect(await screen.findByText('config/sodium-options.json')).toBeTruthy()

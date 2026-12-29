@@ -18,6 +18,7 @@ import type { ExternalServers } from '@core/services/ExternalServers'
 import type { HostedConfig } from '@shared/friends'
 import type { AddonChange } from '@shared/addons'
 import type { ConfigTarget } from '@shared/configs'
+import type { PluginKind } from '@shared/plugins'
 import type { CatalogTranslationRequest, ModChange, ModDetailsRequest, ModSearch } from '@shared/mods'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
@@ -34,6 +35,7 @@ export interface IpcDeps {
   settings: SettingsService
   listResourcePacks(): Promise<ResourcePackChoice[]>
   mods: Container['mods']
+  plugins: Container['plugins']
   configs: Container['configs']
   session: SessionService
   accounts?: McWorldAccounts | undefined
@@ -162,6 +164,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'mods:translations': guarded('mods:translations', (p: CatalogTranslationRequest) => d.mods.translations(p)),
     'mods:list': guarded('mods:list', (p: { version: string }) => d.mods.list(p.version)),
     'mods:change': guarded('mods:change', (p: ModChange) => notWhileUpdating(() => d.mods.change(p))),
+    'plugins:list': guarded('plugins:list', (p: { kind: PluginKind; version: string }) => d.plugins.list(p)),
     'configs:list': guarded('configs:list', (p: { target: ConfigTarget }) => d.configs.list(p.target)),
     'configs:read': guarded('configs:read', (p: { target: ConfigTarget; path: string }) => d.configs.read(p.target, p.path)),
     'configs:save': guarded('configs:save', (p: { target: ConfigTarget; path: string; revision: string; text: string; force: boolean }) =>

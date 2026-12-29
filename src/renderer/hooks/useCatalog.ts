@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
-import { MOD_PAGE_SIZE } from '@shared/mods'
+import { MOD_PAGE_SIZE, pluginSlug } from '@shared/mods'
 import type { CatalogMod, ModPage, SourceKind } from '@shared/mods'
 import { invoke } from '../bridge'
 
@@ -76,7 +76,7 @@ export function useTranslations(bridge: LauncherBridge['mods'], items: readonly 
   useEffect(() => {
     if (!items?.length) return
     let active = true
-    const sources = items.filter(({ description }) => description.trim() && description.length <= 512)
+    const sources = items.filter(({ id, description }) => pluginSlug(id) === null && description.trim() && description.length <= 512)
     async function translate() {
       for (let offset = 0; active && offset < sources.length; offset += MOD_PAGE_SIZE) {
         const batch = sources.slice(offset, offset + MOD_PAGE_SIZE)

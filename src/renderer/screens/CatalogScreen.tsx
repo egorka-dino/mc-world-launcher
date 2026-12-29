@@ -2,12 +2,16 @@ import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { Box, Check, FileCog, HardDrive, LoaderCircle, Palette, Plus, Power, Puzzle, RotateCw, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import type { PublicError } from '@shared/errors'
 import type { LauncherBridge } from '@shared/ipc'
+import { pluginSlug } from '@shared/mods'
 import type { CatalogKind, CatalogMod, ModChange, ModList } from '@shared/mods'
 import { invoke } from '../bridge'
 import { CatalogMore, CatalogRow, CatalogSearch } from '../components/CatalogParts'
 import { StatusIcon } from '../components/Status'
 import { Button, IconButton } from '../components/ui/Button'
+import { PluginList, PluginUpdate, pluginPage } from '../components/PluginList'
 import { useCatalogSearch, useTranslations } from '../hooks/useCatalog'
+import { updateOf, usePlugins } from '../hooks/usePlugins'
+import logo from '../assets/logo.png'
 import { errorCopy, t } from '../i18n/t'
 
 const ConfigsScreen = lazy(() => import('./ConfigsScreen'))
@@ -17,8 +21,9 @@ const EMPTY = {
   installed: { mod: 'catalog.noInstalled', shader: 'catalog.noInstalledShaders', resourcepack: 'catalog.noInstalledResourcepacks' },
 } as const
 
-export function CatalogScreen({ bridge, configsBridge, version, locked }: { bridge: LauncherBridge['mods']; configsBridge: LauncherBridge['configs']; version: string; locked: boolean }) {
-  const [view, setView] = useState<'browse' | 'installed'>('browse')
+export function CatalogScreen({ bridge: launcher, version, locked }: { bridge: LauncherBridge; version: string; locked: boolean }) {
+  const bridge = launcher.mods
+  const [chosen, setView] = useState<'browse' | 'mcworld' | 'installed'>('browse')
   const [kind, setKind] = useState<CatalogKind>('mod')
   const [list, setList] = useState<ModList>()
   const [listError, setListError] = useState<PublicError>()
@@ -44,8 +49,12 @@ export function CatalogScreen({ bridge, configsBridge, version, locked }: { brid
   const supported = kind === 'resourcepack' ? list !== undefined : list?.supported
   const search = useCatalogSearch(bridge, kind, version, supported === true)
   const { page } = search
+  const catalog = usePlugins(launcher, kind, version), plugins = supported ? catalog : null
+  const pluginOf = new Map(plugins?.map((plugin) => [plugin.id, plugin]))
+  // The catalog may go away while it is open.
+  const view = chosen === 'mcworld' && !plugins ? 'browse' : chosen
 
-  async function change(mod: CatalogMod, action: ModChange['action']) {
+  async function change(mod: Pick<CatalogMod, 'id'>, action: ModChange['action']) {
     setChanging(mod.id)
     setChangeError(undefined)
     const result = await invoke(() => bridge.change({ kind, version, id: mod.id, action }))
@@ -72,7 +81,7 @@ export function CatalogScreen({ bridge, configsBridge, version, locked }: { brid
   const error = listError ?? (view === 'browse' ? search.error : undefined)
   const own = kind === 'mod' ? list?.items : kind === 'shader' ? list?.shaders : list?.resourcepacks
   const installed = new Map(own?.map((mod) => [mod.id, mod]))
-  const items = view === 'installed' ? own : page?.items
+  const items = view === 'installed' ? own : view === 'browse' ? page?.items : undefined
   const about = useTranslations(bridge, items)
   const unavailable = view === 'browse' && supported === false
   const busy = locked || Boolean(changing)
@@ -80,7 +89,7 @@ export function CatalogScreen({ bridge, configsBridge, version, locked }: { brid
     <Suspense fallback={<div className="workspace-page"><StatusIcon icon={LoaderCircle} spin tone="busy" label={t('configs.loading')} /></div>}>
       <ConfigsScreen
         key={configs.owner?.key ?? ''}
-        bridge={configsBridge}
+        bridge={launcher.configs}
         target={target}
         owner={configs.owner}
         empty={t('configs.emptyMod')}
@@ -109,6 +118,11 @@ export function CatalogScreen({ bridge, configsBridge, version, locked }: { brid
           <IconButton label={t('catalog.browse')} aria-pressed={view === 'browse'} onClick={() => { setView('browse'); setExpanded(undefined) }}>
             <Box size={18} aria-hidden />
           </IconButton>
+          {plugins && (
+            <IconButton label={t('plugins.title')} aria-pressed={view === 'mcworld'} onClick={() => { setView('mcworld'); setExpanded(undefined) }}>
+              <img src={logo} alt="" className="plugin-logo" />
+            </IconButton>
+          )}
           <IconButton label={t('catalog.installed')} aria-pressed={view === 'installed'} onClick={() => { setView('installed'); setExpanded(undefined) }}>
             <HardDrive size={18} aria-hidden />
           </IconButton>
@@ -124,19 +138,26 @@ export function CatalogScreen({ bridge, configsBridge, version, locked }: { brid
           <IconButton label={t('action.retry')} onClick={retry}><RotateCw size={17} aria-hidden /></IconButton>
         </div>
       )}
-      {unavailable ? <p className="workspace-state">{t('catalog.unsupported')}</p>
+      {view === 'mcworld' && plugins && kind === 'mod' && (
+        <PluginList
+          bridge={bridge} plugins={plugins} kind={kind} version={version} installed={installed} changing={changing} busy={busy || !list}
+          onInstall={(plugin) => void change(plugin, 'install')} onEnable={(plugin) => void change(plugin, 'enable')}
+        />
+      )}
+      {view === 'mcworld' ? null : unavailable ? <p className="workspace-state">{t('catalog.unsupported')}</p>
         : !items && !error ? <div className="workspace-state" role="status"><StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.loading')} /></div>
         : items?.length === 0 && !error ? <p className="workspace-state">{t(EMPTY[view][kind])}</p>
         : null}
       {items && items.length > 0 && (
         <ul className="workspace-panel catalog-list" aria-label={t(view === 'browse' ? 'catalog.browse' : 'catalog.installed')}>
           {items.map((mod) => {
-            const local = installed.get(mod.id)
+            const local = installed.get(mod.id), plugin = pluginOf.get(mod.id), update = view === 'installed' ? updateOf(plugin, local) : null
             return (
               <CatalogRow
                 key={mod.id}
                 bridge={bridge}
-                mod={mod}
+                mod={pluginSlug(mod.id) === null ? mod : { id: null, title: mod.title, icon: plugin?.icon ?? null }}
+                page={pluginPage(plugin)}
                 kind={kind}
                 version={version}
                 installedVersion={view === 'installed' ? local?.version : undefined}
@@ -149,6 +170,7 @@ export function CatalogScreen({ bridge, configsBridge, version, locked }: { brid
                   <StatusIcon icon={LoaderCircle} spin tone="busy" label={t('catalog.working', { name: mod.title })} />
                 ) : view === 'installed' && local ? (
                   <>
+                    {update && <PluginUpdate name={mod.title} version={update} disabled={busy} onClick={() => void change(mod, 'install')} />}
                     {kind === 'mod' && (
                       <IconButton label={t('configs.open', { name: mod.title })} onClick={() => setConfigs({ owner: { key: mod.id, title: mod.title } })}>
                         <SlidersHorizontal size={17} aria-hidden />

@@ -991,6 +991,40 @@ button.workspace-option:hover:enabled {
   color: var(--color-text-soft);
   font-size: 12px;
 }
+.plugin-logo {
+  width: 18px;
+  height: 18px;
+}
+.plugin-cover {
+  display: block;
+  max-width: 100%;
+  max-height: clamp(110px, 26vh, 220px);
+  margin-bottom: 10px;
+  border-radius: var(--radius);
+  object-fit: cover;
+}
+.plugin-needs {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--color-accent-2) 14%, var(--color-panel));
+  font-size: 14px;
+}
+.plugin-needs h3 {
+  font-weight: 700;
+}
+.plugin-needs ul {
+  padding-inline-start: 1.3em;
+  list-style: disc;
+}
+.plugin-versions {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+}
+.plugin-versions strong {
+  color: var(--color-text);
+}
 .catalog-markdown {
   max-width: 72ch;
   margin: 10px 0 0;

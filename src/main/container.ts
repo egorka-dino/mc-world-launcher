@@ -32,6 +32,9 @@ import { ServerServiceImpl } from '@core/services/ServerService'
 import { SettingsServiceImpl } from '@core/services/SettingsService'
 import { SkinService } from '@core/services/SkinService'
 import { WardrobeService } from '@core/services/WardrobeService'
+import { PluginService } from '@core/services/PluginService'
+import { downloadRelease } from '@adapters/http/githubRelease'
+import type { McWorldPlugin, PluginKind } from '@shared/plugins'
 import { VersionServiceImpl } from '@core/services/VersionService'
 import type { DiagnosticsService, ServerService, SettingsService, VersionService, JavaService } from '@core/services/types'
 import { isLauncherError, LauncherError } from '@shared/errors'
@@ -83,6 +86,8 @@ export interface ContainerInput {
   accountPlatform?: { secrets: SecretStorage; openExternal(url: string): Promise<void> }
   /** The MC World site for sign-in and the wardrobe. Only a local test build (`--mode e2e`) passes a mock origin. */
   siteOrigin?: string | undefined
+  /** Test builds only: answers for GitHub releases. */
+  releaseFetch?: typeof fetch | undefined
   /** The hidden network window for the experimental friends servers (Electron); without it nothing can connect. */
   net?: NetPort | undefined
   /** The launcher is installing its update: no server may start. */
@@ -109,6 +114,8 @@ export interface Container {
     list(version: string): Promise<ModList>
     change(request: ModChange): Promise<ModList>
   }
+  /** The MC World catalog; null — it is not for this player. */
+  plugins: { list(place: { kind: PluginKind; version: string }): Promise<McWorldPlugin[] | null> }
   /** Settings files of mods and plugins. */
   configs: {
     list(target: ConfigTarget): Promise<ConfigEntry[]>
@@ -254,7 +261,8 @@ export function createContainer(input: ContainerInput): Container {
 
   const skins = new SkinService({ files: new FileSkinFiles(), store: input.store, logger })
   const modrinth = new Modrinth()
-  const mods = new ModCatalog(join(paths.userData, 'catalog-mods'), modrinth)
+  const plugins = new PluginService({ accounts, api: siteApi, download: (file, destination) => downloadRelease(input.releaseFetch ?? fetch, file, destination), logger })
+  const mods = new ModCatalog(join(paths.userData, 'catalog-mods'), modrinth, plugins)
   const translations = new CatalogTranslations(input.store, new McWorldCatalogTranslator(input.siteOrigin))
   const resourcePacks = new ResourcePacks(logger, input.siteOrigin)
   const loadResourcePacks = async (selected?: ResourcePackSetId) => {
@@ -366,7 +374,7 @@ export function createContainer(input: ContainerInput): Container {
     onlyCandidates: input.onlyCandidates,
     serversDir: join(paths.userData, 'servers'),
     copy: serverCopy,
-    addons: new ServerAddons(modrinth),
+    addons: new ServerAddons(modrinth, undefined, plugins),
     nickname: () => session.get().nickname,
     account: () => accounts?.signedIn?.key ?? null,
     withAccountToken: (use) => {
@@ -457,6 +465,7 @@ export function createContainer(input: ContainerInput): Container {
         return mods.change(gameDir, request)
       },
     },
+    plugins: { list: (place) => plugins.list(place) },
     configs: {
       list: async (target) => configs.list(await configPlace(target)),
       read: async (target, path) => configs.read(await configPlace(target), path),

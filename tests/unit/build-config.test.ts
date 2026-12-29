@@ -25,6 +25,11 @@ describe('electron-builder.yml (v0.2 release shape)', () => {
     expect(config).toMatch(/^ {2}extraResources:\n {4}- from: build\/mac-apply-update\.sh\n {6}to: mac-apply-update\.sh$/m)
   })
 
+  it('lets the game started from it ask for the microphone', () => {
+    expect(config).toMatch(/^ {2}extendInfo:\n {4}NSMicrophoneUsageDescription: \S.+$/m)
+    expect(readFileSync('build/entitlements.mac.plist', 'utf8')).toMatch(/<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\/>/)
+  })
+
   it('publishes through the generic provider at the release feed', () => {
     expect(config).toMatch(new RegExp(`^publish:\\n {2}provider: generic\\n {2}url: ${FEED_URL.replaceAll('.', '\\.')}$`, 'm'))
   })
