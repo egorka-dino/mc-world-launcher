@@ -1,6 +1,7 @@
 import { LauncherError, isLauncherError } from '@shared/errors'
 import type { HostedConfig, HostedFeature } from '@shared/friends'
 import { mobsPossible } from '@shared/friends'
+import type { AddonKind } from '@shared/mods'
 import type { LinkError } from '@shared/linkProtocol'
 import type { Logger } from '../ports'
 import type { AddonMove } from './Addons'
@@ -21,8 +22,19 @@ export interface ServerCopy {
   make(dir: string, level: string, place: CopyPlace): Promise<void>
   /** Takes away a copy that was not finished; a complete one stays. */
   discard(dir: string, place: CopyPlace): Promise<void>
-  /** Puts the copied world and settings in place of the changed ones and keeps the copy. May be repeated after a failure. */
-  restore(dir: string, level: string, place: CopyPlace): Promise<void>
+  /**
+   * Puts the copied world and settings in place of the changed ones and keeps the copy. May be repeated after a failure. `whole` — the parts of
+   * the world that have come since the copy go too.
+   */
+  restore(dir: string, level: string, place: CopyPlace, whole?: boolean): Promise<void>
+  /** A complete copy with the plugins or mods too, when there is room for it. `keep` — an earlier copy that must not go yet. */
+  save(dir: string, level: string, kind: AddonKind, keep?: CopyPlace): Promise<void>
+  /** The copy the owner can go back to. */
+  latest(dir: string, level: string): Promise<(CopyPlace & { madeAt: string }) | null>
+  /** Takes away a copy that nobody needs any more. */
+  drop(dir: string, place: CopyPlace): Promise<void>
+  /** Takes away the copies that were not finished. */
+  tidy(dir: string): Promise<void>
   /** Takes away the files the launcher has put since `before`, and puts back those it has moved aside. */
   clean(dir: string, before: string[]): Promise<void>
   /** Ends the server that outlived a launcher which was killed. */

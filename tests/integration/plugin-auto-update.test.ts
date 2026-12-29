@@ -88,7 +88,7 @@ const modrinth = () => new Modrinth(async (input) => {
     id: `Fapi${version.replace('.', '')}`, project_id: API_ID, version_number: version, version_type: 'release', date_published: `2026-12-${20 - i}T10:00:00Z`, game_versions: [VERSION], loaders: ['fabric'], dependencies: [],
     files: [{ url: `https://cdn.modrinth.com/fapi-${version}.jar`, filename: `fapi-${version}.jar`, size: jar.length, primary: true, hashes: { sha512: sha512(jar) } }],
   })))
-  if (url.pathname === '/v2/version_files') return Response.json({})
+  if (url.pathname.startsWith('/v2/version_files')) return Response.json({})
   return new Response(null, { status: 404 })
 })
 beforeEach(() => { API.length = 0; publishApi('1.0') })

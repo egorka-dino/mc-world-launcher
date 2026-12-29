@@ -5,7 +5,7 @@ import type { LauncherBridge } from '@shared/ipc'
 import { pluginSlug } from '@shared/mods'
 import type { CatalogKind, CatalogMod, ModChange, ModList } from '@shared/mods'
 import { invoke } from '../bridge'
-import { CatalogMore, CatalogRow, CatalogSearch } from '../components/CatalogParts'
+import { CatalogMore, CatalogRow, CatalogSearch, PinButton } from '../components/CatalogParts'
 import { StatusIcon } from '../components/Status'
 import { Button, IconButton } from '../components/ui/Button'
 import { PluginList, PluginUpdate, pluginPage } from '../components/PluginList'
@@ -172,6 +172,7 @@ export function CatalogScreen({ bridge: launcher, version, locked }: { bridge: L
                 ) : view === 'installed' && local ? (
                   <>
                     {update && <PluginUpdate name={mod.title} version={update} disabled={busy} onClick={() => void change(mod, 'install')} />}
+                    {kind === 'mod' && local.pinned !== undefined && <PinButton name={mod.title} pinned={local.pinned} disabled={busy} onClick={() => void change(mod, local.pinned ? 'unpin' : 'pin')} />}
                     {kind === 'mod' && (
                       <IconButton label={t('configs.open', { name: mod.title })} onClick={() => setConfigs({ owner: { key: mod.id, title: mod.title } })}>
                         <SlidersHorizontal size={17} aria-hidden />

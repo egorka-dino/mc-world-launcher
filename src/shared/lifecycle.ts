@@ -58,7 +58,7 @@ export type GameEvent =
   | { type: 'PREPARING'; progress: number | null }
   | { type: 'STARTED'; pid: number; startedAt: number }
   | { type: 'STOP' }
-  | { type: 'EXITED'; code: number | null; retryable?: false; /** The mod that did not let the game start. */ mod?: string }
+  | { type: 'EXITED'; code: number | null; retryable?: false; /** The mod that did not let the game start. */ mod?: string; /** It was the first start after an update of the mods that can be taken back. */ updated?: true }
   | { type: 'FAIL'; error: PublicError; retry: RetryAction | null }
   | { type: 'RETRY' }
 

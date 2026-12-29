@@ -70,6 +70,12 @@ function holds(own: Version, { operator, version }: Rule): boolean {
   }
 }
 
+/** Which of two versions of a mod is later: above 0 — the first; null — it cannot be told. */
+export function laterOf(a: string, b: string): number | null {
+  const [one, other] = [parse(a), parse(b)]
+  return one && other && !one.wild && !other.wild ? compare(one, other) : null
+}
+
 /** Whether Fabric takes `version` where any of `ranges` is asked for; null — it cannot be told for certain. */
 export function suits(version: string, ranges: readonly string[] | undefined): boolean | null {
   const own = parse(version)

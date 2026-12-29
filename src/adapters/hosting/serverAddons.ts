@@ -4,13 +4,14 @@ import { basename, join } from 'node:path'
 import { z } from 'zod'
 import type { AddonChange, AddonMismatch, ServerAddon } from '@shared/addons'
 import { LauncherError, isLauncherError } from '@shared/errors'
-import { pluginSlug } from '@shared/mods'
+import { modIdSchema, pluginSlug } from '@shared/mods'
 import type { AddonKind } from '@shared/mods'
 import { MAX_FRIEND_MODS, friendModSchema } from '@shared/friendMods'
-import type { FriendMod } from '@shared/friendMods'
+import type { FriendMod, OwnServerMod } from '@shared/friendMods'
 import type { AddonMove, AddonServer, AddonsPort, ConfigOwner, UpdateWatch } from '@core/services/Addons'
 import { MAX_MODS, addPlugin, addProject, conflict, installedSchema, missing as absent, requires, unavailable, writeAtomic } from '../minecraft/modSet'
-import type { ModEntry, PluginSource } from '../minecraft/modSet'
+import type { Download, Loose, ModEntry, PluginSource } from '../minecraft/modSet'
+import { clash, filesOf, findUnits, mustAgree, nameProjects, newerVersions, tryOn } from '../minecraft/modrinthUpdate'
 import { UPDATE_LIMITS, mustFit, otherVersions, transfer, within } from '../minecraft/pluginUpdate'
 import { modHashSchema } from '../minecraft/modrinth'
 import type { Modrinth } from '../minecraft/modrinth'
@@ -21,12 +22,15 @@ import { isHeld, patiently, realFolder as plainFolder } from './ownServerFiles'
 import { MOB_PLUGINS, PLUGINS, mobPluginOf } from './paperServer'
 import { blamed } from './startFailure'
 
-const MANIFEST = 'mc-world-addons.json'
+export const ADDONS_MANIFEST = 'mc-world-addons.json'
+const MANIFEST = ADDONS_MANIFEST
 /** Checked files wait here until the server is not working. In the folder of the server, so they only have to be renamed. */
 const STAGE = '.mc-world-addons'
 const FOLDER: Record<AddonKind, string> = { plugin: PLUGINS, 'server-mod': 'mods' }
 const MAX_FILE = 256 * 1024 * 1024
 /** Fabric and Paper load only `.jar`; the others are turned off. `.2.disabled` — the name was taken (see `putAside`). */
+/** How long the answer of Modrinth about newer versions is good. */
+const ASK_EVERY = 3_600_000
 const ON = /\.jar$/, OFF = /\.jar(?:\.\d+)?\.disabled$/
 const DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i
 
@@ -34,8 +38,11 @@ const DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i
 const nameSchema = z.string().min(1).max(255).refine((name) => !/[\\/:\0]/.test(name) && name !== '.' && name !== '..')
 const itemSchema = z.object({ hash: modHashSchema, file: nameSchema, project: installedSchema.omit({ hash: true, enabled: true }).optional() })
 const changeSchema = z.object({ staged: z.boolean(), from: nameSchema, hash: modHashSchema, to: nameSchema.nullable() })
-/** `items` — what the launcher has put here; `changes` — what is decided but not yet done with the files. */
-const manifestSchema = z.object({ items: z.array(itemSchema).max(4 * MAX_MODS), changes: z.array(changeSchema).max(8 * MAX_MODS) })
+/**
+ * `items` — what the launcher has put here; `changes` — what is decided but not yet done with the files; `held` — the versions on Modrinth
+ * that did not work with the rest at the latest try.
+ */
+const manifestSchema = z.object({ items: z.array(itemSchema).max(4 * MAX_MODS), changes: z.array(changeSchema).max(8 * MAX_MODS), held: z.array(modIdSchema).optional() })
 type Manifest = z.infer<typeof manifestSchema>
 type Item = Manifest['items'][number]
 type Change = Manifest['changes'][number]
@@ -149,7 +156,7 @@ export class ServerAddons implements AddonsPort {
         file: f.file, id: pinned?.project ?? project?.id ?? null, title: titleOf(f), description: project?.description ?? f.info?.description ?? '',
         icon: project?.icon ?? null, version: project?.version ?? f.info?.version ?? '', enabled: isOn(f),
         source: pinned ? 'launcher' : !f.item ? 'own' : !project ? 'file' : pluginSlug(project.id) === null ? 'modrinth' : 'mcworld', friends: project?.friends === true,
-        missing: isOn(f) ? this.missing(f, on) : [],
+        missing: isOn(f) ? this.missing(f, on) : [], ...(!pinned && project && pluginSlug(project.id) === null ? { pinned: project.pinned === true } : {}),
       }
     }).sort((a, b) => Number(b.source === 'launcher') - Number(a.source === 'launcher') || a.title.localeCompare(b.title, 'ru'))
   }
@@ -186,13 +193,13 @@ export class ServerAddons implements AddonsPort {
     }).slice(0, MAX_FRIEND_MODS)
   }
 
-  async fromCatalog(server: AddonServer): Promise<FriendMod[]> {
+  async fromCatalog(server: AddonServer): Promise<OwnServerMod[]> {
     if (server.kind !== 'server-mod') return []
     const found = await this.locked(server.dir, async () => this.view(server, await this.manifest(server.dir)))
     return found.flatMap(({ file, hash, info, item }) => {
-      if (!ON.test(file) || !info || item?.project?.friends !== true || pluginSlug(item.project.id) === null) return []
+      if (!ON.test(file) || !info || item?.project?.friends !== true) return []
       const mod = friendModSchema.safeParse({ id: info.ids[0], name: info.name, version: info.version, sha512: hash })
-      return mod.success ? [mod.data] : []
+      return mod.success ? [{ ...mod.data, path: join(server.dir, FOLDER[server.kind], file) }] : []
     }).slice(0, MAX_FRIEND_MODS)
   }
 
@@ -228,11 +235,15 @@ export class ServerAddons implements AddonsPort {
     }
   }
 
+  private async write(dir: string, manifest: Manifest): Promise<void> {
+    await writeAtomic(join(dir, MANIFEST), JSON.stringify({ held: (await this.manifest(dir)).held, ...manifest } satisfies Manifest))
+  }
+
   /** Writes the decision down, then does it, unless the server works. */
   private async commit(server: AddonServer, manifest: Manifest, idle: () => boolean): Promise<void> {
     // The folder is looked at before anything is promised.
     await realFolder(server.dir, [FOLDER[server.kind]])
-    await writeAtomic(join(server.dir, MANIFEST), JSON.stringify(manifest))
+    await this.write(server.dir, manifest)
     if (!idle()) return
     // Windows may still hold the files. The decision is written down, and the next start does the rest.
     await this.apply(server).catch((e: unknown) => { if (!isLauncherError(e) || e.code !== 'SERVER_BUSY') throw e })
@@ -270,7 +281,7 @@ export class ServerAddons implements AddonsPort {
       throw e
     }
     const here = new Set((await this.view({ dir, kind, version: '', mobs: false }, { items: [], changes: [] })).map((f) => f.hash))
-    await writeAtomic(join(dir, MANIFEST), JSON.stringify({ items: manifest.items.filter((item) => here.has(item.hash)), changes: [] } satisfies Manifest))
+    await this.write(dir, { items: manifest.items.filter((item) => here.has(item.hash)), changes: [] })
     if (!this.busy.has(dir)) await this.sweep(dir)
     return moves
   }
@@ -301,6 +312,12 @@ export class ServerAddons implements AddonsPort {
         if (!one) throw new LauncherError('INVALID_INPUT', { details: 'no such file on the server' })
         const title = titleOf(one), others = found.filter((f) => f !== one), taken = new Set(others.map((f) => fold(f.file)))
         if (server.mobs && pinnedOf(one)) throw locked(title)
+        if (change.action === 'pin' || change.action === 'unpin') {
+          const { item } = one, pinned = change.action === 'pin'
+          if (!item?.project || pluginSlug(item.project.id) !== null) throw new LauncherError('INVALID_INPUT', { details: 'there is no version to keep' })
+          // Only a note of the launcher: a working server does not care.
+          return this.write(server.dir, { items: manifest.items.map((other) => (other === item ? { ...item, project: { ...item.project!, pinned } } : other)), changes: manifest.changes })
+        }
         let to: string | null
         if (change.action === 'enable') {
           if (isOn(one)) return
@@ -339,7 +356,7 @@ export class ServerAddons implements AddonsPort {
       if (entry && (isOn(f) || !all.has(entry.id))) all.set(entry.id, entry)
     }
     if (server.mobs) for (const { project, versionId, title, sha512 } of MOB_PLUGINS) {
-      if (project) all.set(project, { id: project, versionId, title, hash: sha512, description: '', icon: null, downloads: 0, version: '', enabled: true, dependencies: [] })
+      if (project) all.set(project, { id: project, versionId, title, hash: sha512, description: '', icon: null, downloads: 0, version: '', enabled: true, dependencies: [], pinned: true })
     }
     return all
   }
@@ -358,6 +375,62 @@ export class ServerAddons implements AddonsPort {
     }
   }
 
+  /** The question may be about many servers and screens, but Modrinth hears it once in a while. */
+  private readonly asked = new Map<string, { key: string; at: number; found: { title: string; versionId: string }[] }>()
+
+  async newer(server: AddonServer): Promise<string[]> {
+    const { dir, kind, version } = server
+    const { mods, held } = await this.locked(dir, async () => { const manifest = await this.manifest(dir); return { mods: this.projects(server, await this.view(server, manifest)), held: manifest.held ?? [] } })
+    const key = JSON.stringify([...mods.values()].map(({ hash, pinned }) => [hash, pinned === true]).sort()), known = this.asked.get(dir)
+    let found = known?.key === key && Date.now() - known.at < ASK_EVERY ? known.found : undefined
+    if (!found) {
+      found = (await within(this.limits.needsMs, undefined, () => newerVersions(this.source, kind, version, mods.values()))).map(({ current, version: next }) => ({ title: current.title, versionId: next.id }))
+      this.asked.set(dir, { key, at: Date.now(), found })
+    }
+    // One more that is new may make the others fit.
+    return found.some(({ versionId }) => !held.includes(versionId)) ? found.map(({ title }) => title) : []
+  }
+
+  async renew(server: AddonServer, copy: () => Promise<void>, watch: UpdateWatch): Promise<{ kept: string[] }> {
+    const { dir, kind, version } = server, kept: string[] = []
+    // The owner has asked for it and waits.
+    const limits = { catalogMs: this.limits.needsMs, needsMs: 4 * this.limits.needsMs, quietMs: this.limits.quietMs }
+    await this.exclusive(server, async () => {
+      const { before, found } = await this.locked(dir, async () => { const manifest = await this.manifest(dir); return { before: manifest, found: await this.view(server, manifest) } })
+      if (before.changes.length) throw new LauncherError('SERVER_BUSY')
+      const mods = this.projects(server, found), names = new Map([...mods.values()].map(({ id, title }) => [id, title]))
+      const units = await findUnits(this.source, kind, version, mods, limits, { ...watch, failed: (id, e) => { kept.push(names.get(id) ?? id); watch.failed(id, e) } })
+      if (!units.length) return
+      const stage = await realFolder(dir, [STAGE]), load = transfer(filesOf(units), limits.quietMs, watch)
+      const temps = new Map<Download, string>(filesOf(units).map((file) => [file, join(stage, `${randomUUID()}.tmp`)]))
+      const fileOf = (entry: ModEntry) => found.find((f) => f.item?.project?.id === entry.id && f.hash === entry.hash)
+      const rest = (on: boolean) => found.flatMap((f) => (f.info && isOn(f) === on && !units.some(({ current }) => fileOf(current) === f) ? [f.info] : []))
+      const { taken, files } = await tryOn(units, kind, version, { path: (file) => temps.get(file)!, now: async (entry) => fileOf(entry)?.info ?? null, fixed: rest(true), off: rest(false), load, suits: (info) => !info.client })
+        .finally(() => load.end())
+      const held = units.filter((unit) => !taken.includes(unit))
+      kept.push(...held.map(({ current }) => current.title))
+      if (files.length) {
+        const old = taken.flatMap(({ current }) => fileOf(current) ?? []), names = new Set(found.filter((f) => !old.includes(f)).map((f) => fold(f.file)))
+        nameProjects(mods)
+        let items = before.items.map((item) => { const mod = item.project && mods.get(item.project.id); return item.project && mod?.hash === item.hash ? { ...item, project: { ...item.project, dependencies: mod.dependencies } } : item })
+        let changes: Change[] = []
+        for (const one of old) changes = this.changed(changes, one, null)
+        for (const file of files) {
+          const { entry, name } = file, from = `${entry.hash.slice(0, 32)}.jar`, to = freeName(jarName(name, entry.versionId), entry.enabled, names)
+          names.add(fold(to))
+          await rename(temps.get(file)!, join(stage, from))
+          items = [...items.filter((item) => item.hash !== entry.hash), { hash: entry.hash, file: baseOf(to), project: itemSchema.shape.project.parse(entry) }]
+          changes.push({ staged: true, from, hash: entry.hash, to })
+        }
+        watch.signal?.throwIfAborted()
+        await copy()
+        await this.locked(dir, () => this.swap(server, before, { items, changes }, watch.signal))
+      }
+      await this.locked(dir, async () => this.write(dir, { ...await this.manifest(dir), held: held.map(({ next }) => next.entry.versionId) }))
+    })
+    return { kept }
+  }
+
   /** As `commit`, but the server starts right after it: either everything is in its place, or everything is as it was. */
   private async swap(server: AddonServer, before: Manifest, next: Manifest, signal: AbortSignal | undefined): Promise<void> {
     const { dir, kind } = server, folder = await realFolder(dir, [FOLDER[kind]]), stage = await realFolder(dir, [STAGE])
@@ -366,7 +439,7 @@ export class ServerAddons implements AddonsPort {
     const was = await this.view(server, before), spare = (hash: string) => join(stage, `${hash.slice(0, 32)}.old`)
     for (const { from, hash, to } of next.changes) if (to === null) await copyFile(join(folder, from), spare(hash))
     signal?.throwIfAborted()
-    await writeAtomic(join(dir, MANIFEST), JSON.stringify(next))
+    await this.write(dir, next)
     try {
       await this.apply(server)
     } catch (e) {
@@ -382,7 +455,7 @@ export class ServerAddons implements AddonsPort {
         const renamed = extra.find((f) => f.hash === w.hash)
         await patiently(this.retryMs, () => (renamed ? rename(join(folder, renamed.file), join(folder, w.file)) : copyFile(spare(w.hash), join(folder, w.file))))
       }
-      await writeAtomic(join(dir, MANIFEST), JSON.stringify(before))
+      await this.write(dir, before)
       throw e
     }
   }
@@ -393,8 +466,8 @@ export class ServerAddons implements AddonsPort {
     const pinned = server.mobs && MOB_PLUGINS.find((plugin) => plugin.project === id)
     if (pinned) throw locked(pinned.title)
     const mods = await this.locked(dir, async () => this.projects(server, await this.view(server, await this.manifest(dir))))
-    const slug = latest ? pluginSlug(id) : null, sources = { modrinth: this.source, plugins: auto?.plugins ?? this.plugins }
-    const plan = () => (slug === null ? addProject(sources, kind, server.version, id, mods) : addPlugin(sources, kind, server.version, slug, mods))
+    const loose: Loose[] = [], slug = latest ? pluginSlug(id) : null, sources = { modrinth: this.source, plugins: auto?.plugins ?? this.plugins }
+    const plan = () => (slug === null ? addProject(sources, kind, server.version, id, mods, loose) : addPlugin(sources, kind, server.version, slug, mods, loose))
     const downloads = auto ? await within(this.limits.needsMs, auto.watch.signal, plan) : await plan()
     const stage = await realFolder(dir, [STAGE]), fresh: { entry: ModEntry; info: JarInfo; name: string; from: string }[] = []
     const load = auto && transfer(downloads, this.limits.quietMs, auto.watch)
@@ -456,9 +529,14 @@ export class ServerAddons implements AddonsPort {
         items = [...items.filter((item) => item.hash !== hash), { hash, file: baseOf(file), project }]
         changes = [...changes.filter((c) => !c.staged || c.from !== from), { staged: true, from, hash, to: file }]
       }
-      if (!auto) return this.commit(server, { items, changes }, idle)
-      const jars = (all: Found[]) => all.flatMap((f) => (isOn(f) && f.info ? [f.info] : []))
-      mustFit(jars(found), jars(await this.view(server, { items, changes })), server.version)
+      const then = await this.view(server, { items, changes }), jars = (all: Found[]) => all.flatMap((f) => (isOn(f) && f.info ? [f.info] : []))
+      mustAgree(loose, (entry) => then.find((f) => f.item?.project?.id === entry.id && f.hash === entry.hash)?.info)
+      if (!auto) {
+        const other = clash(jars(found), jars(then), server.version)
+        if (other) throw conflict(other.name)
+        return this.commit(server, { items, changes }, idle)
+      }
+      mustFit(jars(found), jars(then), server.version)
       await this.swap(server, manifest, { items, changes }, auto.watch.signal)
     })
   }

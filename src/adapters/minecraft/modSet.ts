@@ -19,6 +19,8 @@ export const installedSchema = catalogModSchema.extend({
   dependencies: z.array(dependencySchema),
   /** The settings files the author has described (MC World catalog). */
   config: z.array(configFileSchema).optional(),
+  /** The player keeps this version. */
+  pinned: z.boolean().optional(),
 })
 export type ModEntry = z.infer<typeof installedSchema>
 export type ModDownload = NonNullable<ReturnType<typeof jarFile>>
@@ -30,9 +32,16 @@ export const missing = (error: unknown): boolean => (error as NodeJS.ErrnoExcept
 export const unavailable = (): LauncherError => new LauncherError('MOD_UNAVAILABLE')
 export const conflict = (name: string): LauncherError => new LauncherError('MOD_DEPENDENCY', { params: { name } })
 
+/** Whether it is about this project. Which of its versions fit, only the JARs know: authors often name the version that was the newest then. */
 export function requires(dependency: ModDependency, entry: ModEntry): boolean {
-  return dependency.version_id ? dependency.version_id === entry.versionId : dependency.project_id === entry.id
+  return dependency.project_id ? dependency.project_id === entry.id : dependency.version_id === entry.versionId
 }
+/** An author names the version that does not get on with the mod, or all of them. */
+const excludes = (dependency: ModDependency, entry: ModEntry): boolean =>
+  dependency.version_id ? dependency.version_id === entry.versionId : dependency.project_id === entry.id
+
+/** `needer` names a version of `needed` on Modrinth, and another one is here: their JARs have to tell whether that is enough. */
+export interface Loose { needer: ModEntry; needed: ModEntry }
 
 export async function writeAtomic(file: string, contents: string | Uint8Array): Promise<void> {
   const temp = `${file}.${randomUUID()}.tmp`
@@ -46,12 +55,14 @@ export async function writeAtomic(file: string, contents: string | Uint8Array): 
 
 /**
  * Adds the project `id` and everything it requires to `mods`, turning on what is already there. Returns what has to be downloaded; nothing
- * is written. Throws when a required project has no file for this game or two of them do not work together.
+ * is written. Throws when a required project has no file for this game or two of them do not work together. `loose` gets what only the JARs can
+ * tell; without it another version than the named one is a conflict.
  */
-export async function addToSet(source: Modrinth, kind: SourceKind, gameVersion: string, id: string, mods: Map<string, ModEntry>): Promise<Map<ModEntry, ModDownload>> {
+export async function addToSet(source: Modrinth, kind: SourceKind, gameVersion: string, id: string, mods: Map<string, ModEntry>, loose?: Loose[]): Promise<Map<ModEntry, ModDownload>> {
   const visited = new Set<string>()
   const downloads = new Map<ModEntry, ModDownload>()
-  const visit = async (projectId?: string | null, versionId?: string | null, maybeForOthers = false): Promise<boolean> => {
+  /** The project, or null when only other loaders need it. */
+  const visit = async (projectId?: string | null, versionId?: string | null, maybeForOthers = false, needer?: ModEntry): Promise<string | null> => {
     const key = projectId ?? versionId
     if (!key || (!visited.has(key) && visited.size >= MAX_INSTALL)) throw unavailable()
     let existing = projectId ? mods.get(projectId) : [...mods.values()].find((item) => item.versionId === versionId)
@@ -59,15 +70,18 @@ export async function addToSet(source: Modrinth, kind: SourceKind, gameVersion: 
     if (!existing) {
       version = versionId ? await source.version(versionId) : await source.latest(key, gameVersion, kind)
       if (!version || (projectId && version.project_id !== projectId) || (versionId && version.id !== versionId) || !compatibleMod(version, gameVersion, kind)) {
-        if (maybeForOthers) return false
+        if (maybeForOthers) return null
         throw unavailable()
       }
       existing = mods.get(version.project_id)
     }
-    if (existing && versionId && existing.versionId !== versionId) throw conflict(existing.title)
+    if (existing && versionId && existing.versionId !== versionId) {
+      if (!loose || !needer) throw conflict(existing.title)
+      loose.push({ needer, needed: existing })
+    }
     const entryId = existing?.id ?? version?.project_id
     if (!entryId) throw unavailable()
-    if (visited.has(entryId)) return true
+    if (visited.has(entryId)) return entryId
     visited.add(entryId)
     let entry: ModEntry, others = false
     if (existing) {
@@ -85,16 +99,19 @@ export async function addToSet(source: Modrinth, kind: SourceKind, gameVersion: 
     }
     mods.set(entryId, entry)
     const needed: ModDependency[] = []
-    for (const dep of entry.dependencies) if (dep.dependency_type !== 'required' || await visit(dep.project_id, dep.version_id, others)) needed.push(dep)
+    for (const dep of entry.dependencies) {
+      const project = dep.dependency_type === 'required' ? await visit(dep.project_id, dep.version_id, others, entry) : dep.project_id
+      if (dep.dependency_type !== 'required' || project !== null) needed.push({ ...dep, project_id: project })
+    }
     entry.dependencies = needed
-    return true
+    return entryId
   }
 
   await visit(id)
   const enabled = [...mods.values()].filter((item) => item.enabled)
   for (const item of enabled) {
     const incompatible = enabled.find((other) => item.id !== other.id &&
-      item.dependencies.some((dep) => dep.dependency_type === 'incompatible' && requires(dep, other)))
+      item.dependencies.some((dep) => dep.dependency_type === 'incompatible' && excludes(dep, other)))
     if (incompatible) throw conflict(incompatible.title)
   }
   return downloads
@@ -113,20 +130,21 @@ export interface Download { entry: ModEntry; name: string; size: number; fetch(d
 /** Published versions never change, so the hash of the file says it all. */
 export const pluginVersionId = ({ file }: PluginVersion): string => `mcw${file.sha256.slice(0, 29)}`
 
-export async function addProject({ modrinth }: Sources, kind: SourceKind, gameVersion: string, id: string, mods: Map<string, ModEntry>): Promise<Download[]> {
-  return [...await addToSet(modrinth, kind, gameVersion, id, mods)].map(([entry, file]) => ({
-    entry, name: file.filename, size: file.size,
-    fetch: async (destination, { signal, onBytes } = {}) => { await modrinth.download(file, destination, signal, onBytes); return entry.hash },
-  }))
+export async function addProject({ modrinth }: Sources, kind: SourceKind, gameVersion: string, id: string, mods: Map<string, ModEntry>, loose?: Loose[]): Promise<Download[]> {
+  return [...await addToSet(modrinth, kind, gameVersion, id, mods, loose)].map(([entry, file]) => fromModrinth(modrinth, entry, file))
 }
+export const fromModrinth = (modrinth: Modrinth, entry: ModEntry, file: ModDownload): Download => ({
+  entry, name: file.filename, size: file.size,
+  fetch: async (destination, { signal, onBytes } = {}) => { await modrinth.download(file, destination, signal, onBytes); return entry.hash },
+})
 
 /** Adds or updates a plugin of MC World with what it requires from Modrinth. The `hash` of its entry is known only after `fetch`. */
-export async function addPlugin(sources: Sources, kind: PluginKind, gameVersion: string, slug: string, mods: Map<string, ModEntry>): Promise<Download[]> {
+export async function addPlugin(sources: Sources, kind: PluginKind, gameVersion: string, slug: string, mods: Map<string, ModEntry>, loose?: Loose[]): Promise<Download[]> {
   const { modrinth, plugins } = sources, id = pluginId(slug)
   if (!plugins) throw unavailable()
   const { plugin, version } = await plugins.find(slug, kind, gameVersion)
   const versionId = pluginVersionId(version), current = mods.get(id)
-  if (current?.versionId === versionId) return addProject(sources, kind, gameVersion, id, mods)
+  if (current?.versionId === versionId) return addProject(sources, kind, gameVersion, id, mods, loose)
   if (!current && mods.size >= MAX_MODS) throw unavailable()
   const needs = await Promise.all(version.dependencies.map(({ project }) => modrinth.resolve(project)))
   const entry: ModEntry = {
@@ -137,6 +155,6 @@ export async function addPlugin(sources: Sources, kind: PluginKind, gameVersion:
   }
   mods.set(id, entry)
   const downloads: Download[] = [{ entry, name: version.file.name, size: version.file.size, fetch: (destination, transfer) => plugins.download(version.file, destination, transfer) }]
-  if (entry.enabled) for (const project of needs) downloads.push(...await addProject(sources, kind, gameVersion, project, mods))
+  if (entry.enabled) for (const project of needs) downloads.push(...await addProject(sources, kind, gameVersion, project, mods, loose))
   return downloads
 }

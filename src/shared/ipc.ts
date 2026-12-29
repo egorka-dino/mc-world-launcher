@@ -8,7 +8,7 @@ import type { CatalogDetails, CatalogTranslation, CatalogTranslationRequest, Mod
 import type { ServerListState } from './servers'
 import { PLAYER_RE } from './linkActions'
 import { addonChangeSchema } from './addons'
-import type { AddonChange, AddonFileResult, ServerAddon } from './addons'
+import type { AddonChange, AddonFileResult, AddonUpdateResult, AddonUpdates, ServerAddon } from './addons'
 import { configListSchema, configReadSchema, configRestoreSchema, configSaveSchema } from './configs'
 import type { ConfigDocument, ConfigEntry, ConfigTarget } from './configs'
 import { pluginListSchema } from './plugins'
@@ -66,6 +66,7 @@ export const INVOKE_CHANNELS = [
   'mods:skipped',
   'mods:turnOn',
   'mods:turnOffBroken',
+  'mods:restorePrevious',
   'plugins:list',
   'configs:list',
   'configs:read',
@@ -122,6 +123,9 @@ export const INVOKE_CHANNELS = [
   'friends:addonChange',
   'friends:addonFile',
   'friends:addonFileAnyway',
+  'friends:addonUpdates',
+  'friends:renewAddons',
+  'friends:restoreCopy',
   'friends:playOwn',
   'friends:serverLog',
   'friends:openServerDir',
@@ -199,6 +203,9 @@ export const ipcPayloadSchemas = {
   // No path: the file comes out of the native dialog and nothing else.
   'friends:addonFile': ownServerPayload,
   'friends:addonFileAnyway': ownServerPayload,
+  'friends:addonUpdates': ownServerPayload,
+  'friends:renewAddons': ownServerPayload,
+  'friends:restoreCopy': ownServerPayload,
   'friends:playOwn': ownServerPayload,
   'friends:serverLog': ownServerPayload,
   'friends:openServerDir': ownServerPayload,
@@ -264,6 +271,8 @@ export interface LauncherBridge {
     turnOn(version: string, key: string): Promise<IpcResult<SkippedMod[]>>
     /** After MOD_FAILED: turns the named mod off. The main process knows which one it is. */
     turnOffBroken(): Promise<IpcResult<void>>
+    /** After UPDATE_FAILED: the mods get the versions they had before the latest update. */
+    restorePrevious(): Promise<IpcResult<void>>
   }
   /** The MC World catalog; null — it is not for this player, and nothing says so. Installed through `mods.change` and `friends.addonChange`. */
   plugins: { list(kind: PluginKind, version: string): Promise<IpcResult<McWorldPlugin[] | null>> }
@@ -370,6 +379,12 @@ export interface LauncherBridge {
     addonFile(id: string): Promise<IpcResult<AddonFileResult | null>>
     /** Adds the file of the latest question all the same. */
     addonFileAnyway(id: string): Promise<IpcResult<AddonFileResult>>
+    /** What has a newer release on Modrinth, and the copy there is to go back to. Without the internet — nothing newer. */
+    addonUpdates(id: string): Promise<IpcResult<AddonUpdates>>
+    /** Everything from Modrinth gets its newest release, after a copy of the world. A working server gets them at its next start. */
+    renewAddons(id: string): Promise<IpcResult<AddonUpdateResult>>
+    /** The world, the settings and the plugins or mods as they are in the copy; what is there now becomes the copy. */
+    restoreCopy(id: string): Promise<IpcResult<ServerAddon[]>>
     /** Joins the own server; one that does not work yet is started first and joined when it is ready. */
     playOwn(id: string): Promise<IpcResult<void>>
     serverLog(id: string): Promise<IpcResult<string[]>>

@@ -14,10 +14,12 @@ import { updatePackList } from './resourcePacks'
 import { jarFile, modHashSchema } from './modrinth'
 import type { Modrinth } from './modrinth'
 import { MAX_MODS, addPlugin, addProject, conflict, installedSchema, missing, requires, unavailable, writeAtomic } from './modSet'
-import type { ModEntry as Entry, PluginSource } from './modSet'
+import type { Loose, ModEntry as Entry, PluginSource } from './modSet'
 import { readJar } from '../hosting/jarInfo'
 import type { JarInfo } from '../hosting/jarInfo'
 import { UPDATE_LIMITS, mustFit, otherVersions, transfer, within } from './pluginUpdate'
+import { clash, filesOf, findUnits, mayUpdate, mustAgree, nameProjects, tryOn } from './modrinthUpdate'
+import type { Unit } from './modrinthUpdate'
 import type { ConfigOwner, UpdateWatch } from '@core/services/Addons'
 
 const packEntrySchema = catalogModSchema.extend({
@@ -36,6 +38,25 @@ const PACKS: Record<PackKind, { folder: string; manifest: string }> = {
 }
 /** Iris (https://modrinth.com/mod/iris) reads shader packs; it and its Sodium dependency are installed as ordinary catalog mods. */
 export const IRIS_ID = 'YL57xq9U'
+
+const HOUR = 3_600_000
+/** Modrinth is not asked at every start. */
+export const CHECK_EVERY = 6 * HOUR
+const CHECK_AGAIN = HOUR / 6
+/** How long the versions before the latest update are kept. */
+export const KEEP_PREVIOUS = 30 * 24 * HOUR
+const updatesSchema = z.object({
+  /** When to ask Modrinth again. */
+  next: z.number().catch(0),
+  /** The versions the player has gone back from. */
+  rejected: z.array(modIdSchema).catch([]),
+  /** The latest update; `fresh` — no game has started with it yet. Its earlier files are still here. */
+  previous: z.object({
+    at: z.number(), fresh: z.boolean(), items: z.array(z.object({ before: installedSchema.nullable(), after: installedSchema })),
+  }).optional().catch(undefined),
+})
+type Updates = z.infer<typeof updatesSchema>
+const MAX_REJECTED = 500
 
 function jarPath(dir: string, entry: Entry): string {
   return join(dir, `${entry.versionId}.jar`)
@@ -105,7 +126,9 @@ export class ModCatalog {
   private readonly names = new Map<string, Pick<ConfigOwner, 'ids' | 'name'>>()
 
   /** `shelf` — where the earlier versions go, as `<SHA-512>.jar`: a server may still work with one of them (JoinModFiles). */
-  constructor(private readonly root: string, private readonly source: Modrinth, private readonly plugins?: PluginSource, private readonly shelf?: string, private readonly limits = UPDATE_LIMITS) {}
+  constructor(private readonly root: string, private readonly source: Modrinth, private readonly plugins?: PluginSource, private readonly shelf?: string, private readonly limits = UPDATE_LIMITS, private readonly now: () => number = Date.now,
+    /** The hashes of the files in `mods/` that the player has turned off. */
+    private readonly turnedOff: (gameDir: string, version: string) => ReadonlySet<string> = () => new Set()) {}
 
   private base(gameDir: string): string {
     // Aliases of the same game folder should use the same set. Hashing also keeps the Windows paths short.
@@ -148,8 +171,10 @@ export class ModCatalog {
       supported: Object.hasOwn(SKIN_PINS.profiles, version),
       shaders: await own('shader'),
       resourcepacks: await own('resourcepack'),
-      items: [...mods.values()].map(({ id, title, description, icon, downloads, version, enabled }) =>
-        ({ id, title, description, icon, downloads, version, enabled })),
+      items: [...mods.values()].map((mod) => {
+        const { id, title, description, icon, downloads, version, enabled, pinned } = mod
+        return { id, title, description, icon, downloads, version, enabled, ...(pluginSlug(id) === null ? { pinned: pinned === true } : {}) }
+      }),
     }
   }
 
@@ -183,9 +208,15 @@ export class ModCatalog {
       }
       const mods = await this.read(dir)
       const current = mods.get(id)
-      if (action === 'install' || action === 'enable') {
+      if (action === 'pin' || action === 'unpin') {
+        if (!current || pluginSlug(id) !== null) throw unavailable()
+        mods.set(id, { ...current, pinned: action === 'pin' })
+        await writeAtomic(join(dir, 'installed.json'), JSON.stringify([...mods.values()]))
+        // What has been waiting comes with the next start.
+        if (action === 'unpin') await this.writeUpdates(dir, { ...await this.readUpdates(dir), next: 0 })
+      } else if (action === 'install' || action === 'enable') {
         if (action === 'enable' && !current) throw unavailable()
-        await this.install(dir, version, id, mods, action === 'install')
+        await this.install(gameDir, dir, version, id, mods, action === 'install')
       } else if (current) {
         const dependent = [...mods.values()].find((item) =>
           item.id !== id && item.enabled && item.dependencies.some((dep) => dep.dependency_type === 'required' && requires(dep, current)))
@@ -229,7 +260,7 @@ export class ModCatalog {
     const name = basename(file.filename)
     if (!packEntrySchema.shape.file.safeParse(name).success) throw unavailable()
     // A shader pack does nothing without Iris (and Sodium, its required dependency). Resource packs need no mods.
-    if (shaders) await this.install(dir, gameVersion, IRIS_ID, await this.read(dir))
+    if (shaders) await this.install(gameDir, dir, gameVersion, IRIS_ID, await this.read(dir))
     if (current?.versionId === version.id) {
       packs.set(id, { ...current, versions: [...new Set([...current.versions, gameVersion])] })
     } else {
@@ -262,8 +293,8 @@ export class ModCatalog {
   }
 
   /**
-   * Before a start of the game: the mods from the MC World catalog get the version that is first there now. Each of them changes together with
-   * what it requires, or stays as it was. Never rejects because of one of them.
+   * Before a start of the game: the mods from the MC World catalog get the version that is first there now, and those from Modrinth the newest
+   * release. They change together with what they require, or stay as they were. Never rejects because of one of them.
    */
   update(gameDir: string, version: string, watch: UpdateWatch): Promise<void> {
     const lock = this.base(gameDir), now = this.updating.get(lock)
@@ -276,25 +307,145 @@ export class ModCatalog {
   }
 
   private async updateAll(gameDir: string, version: string, watch: UpdateWatch): Promise<void> {
-    const dir = this.dir(gameDir, version)
-    const others = await otherVersions(this.plugins, 'mod', version, (await this.read(dir)).values(), this.limits, watch)
+    const dir = this.dir(gameDir, version), installed = await this.read(dir)
+    const [others, units] = await Promise.all([otherVersions(this.plugins, 'mod', version, installed.values(), this.limits, watch), this.askModrinth(dir, version, installed, watch)])
+    const parts = others.length + (units.length ? 1 : 0), part = (at: number) => ({ ...watch, progress: (fraction: number) => watch.progress((at + fraction) / parts) })
+    if (units.length) {
+      try {
+        await this.replace(gameDir, dir, version, units, part(0))
+      } catch (e) {
+        watch.failed('modrinth', e)
+        await this.askLater(dir, CHECK_AGAIN)
+      }
+    }
     for (const [at, { id, plugins }] of others.entries()) {
       try {
-        const part = { ...watch, progress: (fraction: number) => watch.progress((at + fraction) / others.length) }
-        await this.install(dir, version, id, await this.read(dir), true, { gameDir, plugins, watch: part })
+        await this.install(gameDir, dir, version, id, await this.read(dir), true, { plugins, watch: part(parts - others.length + at) })
       } catch (e) {
         watch.failed(id, e)
       }
     }
   }
 
+  // --- Modrinth -----------------------------------------------------------------------------------------------------
+
+  private async readUpdates(dir: string): Promise<Updates> {
+    const raw = await readFile(join(dir, 'updates.json'), 'utf8').then((text): unknown => JSON.parse(text), () => ({}))
+    return updatesSchema.safeParse(raw).data ?? { next: 0, rejected: [] }
+  }
+  private writeUpdates(dir: string, updates: Updates): Promise<void> {
+    return writeAtomic(join(dir, 'updates.json'), JSON.stringify({ ...updates, rejected: updates.rejected.slice(-MAX_REJECTED) }))
+  }
+  private async askLater(dir: string, wait: number): Promise<void> {
+    await this.writeUpdates(dir, { ...await this.readUpdates(dir), next: this.now() + wait }).catch(() => undefined)
+  }
+
+  private async askModrinth(dir: string, version: string, installed: ReadonlyMap<string, Entry>, watch: UpdateWatch): Promise<Unit[]> {
+    if (![...installed.values()].some(mayUpdate)) return []
+    try {
+      const updates = await this.readUpdates(dir), wait = updates.next - this.now()
+      // A clock that has been set back must not stop the updates.
+      if (wait > 0 && wait <= CHECK_EVERY) return []
+      if (updates.previous && this.now() - updates.previous.at > KEEP_PREVIOUS) delete updates.previous
+      const units = await findUnits(this.source, 'mod', version, installed, this.limits, watch, new Set(updates.rejected))
+      await this.writeUpdates(dir, { ...updates, next: this.now() + CHECK_EVERY })
+      await this.sweep(dir)
+      return units
+    } catch (e) {
+      watch.failed('modrinth', e)
+      await this.askLater(dir, CHECK_AGAIN)
+      return []
+    }
+  }
+
+  /** Every file has its own name here, so the list is the only thing that changes, and it changes at once. */
+  private async replace(gameDir: string, dir: string, version: string, units: readonly Unit[], watch: UpdateWatch): Promise<void> {
+    const mods = await this.read(dir), changing = new Set(units.map(({ current }) => current.id)), stage = randomUUID()
+    const load = transfer(filesOf(units), this.limits.quietMs, watch), temp = ({ entry }: { entry: Entry }) => `${jarPath(dir, entry)}.${stage}.tmp`
+    const now = (entry: Entry) => readFile(jarPath(dir, entry)).then((bytes) => readJar(bytes, 'server-mod'), () => null)
+    try {
+      const rest = [...mods.values()].filter(({ id }) => !changing.has(id)), off = await Promise.all(rest.filter((item) => !item.enabled).map(now))
+      const { taken, files } = await tryOn(units, 'server-mod', version, { path: temp, now, load, fixed: await this.jars(gameDir, dir, version, rest), off: off.filter((jar) => jar !== null) })
+      if (!taken.length) return
+      nameProjects(mods)
+      const items = files.map(({ entry }) => ({ before: mods.get(entry.id) ?? null, after: entry }))
+      for (const { after } of items) mods.set(after.id, after)
+      watch.signal?.throwIfAborted()
+      for (const file of files) await rename(temp(file), jarPath(dir, file.entry))
+      await this.writeUpdates(dir, { ...await this.readUpdates(dir), previous: { at: this.now(), fresh: true, items } })
+      await writeAtomic(join(dir, 'installed.json'), JSON.stringify([...mods.values()]))
+    } finally {
+      load.end()
+      await this.sweep(dir)
+    }
+  }
+
+  /** Only what is installed and what the player can go back to stays. */
+  private async sweep(dir: string): Promise<void> {
+    try {
+      const { previous } = await this.readUpdates(dir), kept = new Set([...(await this.read(dir)).values(), ...(previous?.items ?? []).flatMap(({ before }) => before ?? [])].map(({ versionId }) => `${versionId}.jar`))
+      for (const name of await readdir(dir)) if (/\.(?:jar|tmp)$/.test(name) && !kept.has(name)) await rm(join(dir, name), { force: true })
+    } catch {
+      // The next time.
+    }
+  }
+
+  /** Whether the game has not started since the latest update and can go back to what was before it. */
+  async restorable(gameDir: string, version: string): Promise<boolean> {
+    const dir = this.dir(gameDir, version), { previous } = await this.readUpdates(dir)
+    if (!previous?.fresh) return false
+    const mods = await this.read(dir), items = previous.items.filter(({ before, after }) => before && mods.get(after.id)?.versionId === after.versionId)
+    const there = await Promise.all(items.map(({ before }) => lstat(jarPath(dir, before!)).then((stat) => stat.isFile(), () => false)))
+    return items.length > 0 && there.every(Boolean)
+  }
+
+  /** The game works with the latest update. */
+  async approve(gameDir: string, version: string): Promise<void> {
+    const dir = this.dir(gameDir, version), updates = await this.readUpdates(dir)
+    if (updates.previous?.fresh) await this.writeUpdates(dir, { ...updates, previous: { ...updates.previous, fresh: false } })
+  }
+
+  /** Back to the versions before the latest update; those that have come with it are not taken again. */
+  async restore(gameDir: string, version: string): Promise<void> {
+    const dir = this.dir(gameDir, version), lock = this.base(gameDir)
+    if (this.changing.has(lock)) throw new LauncherError('ALREADY_RUNNING')
+    this.changing.add(lock)
+    try {
+      if (!(await this.restorable(gameDir, version))) throw unavailable()
+      const { previous, ...updates } = await this.readUpdates(dir), mods = await this.read(dir), added: Entry[] = []
+      for (const { before, after } of previous!.items) {
+        const current = mods.get(after.id)
+        // What the player has changed since then stays.
+        if (current?.versionId !== after.versionId) continue
+        if (before) mods.set(after.id, { ...before, enabled: current.enabled, ...(current.pinned === undefined ? {} : { pinned: current.pinned }) })
+        else added.push(current)
+      }
+      for (let left = -1; left !== added.length;) {
+        left = added.length
+        for (const one of [...added]) if (![...mods.values()].some((mod) => mod.id !== one.id && mod.dependencies.some((dep) => dep.dependency_type === 'required' && requires(dep, one)))) {
+          mods.delete(one.id)
+          added.splice(added.indexOf(one), 1)
+        }
+      }
+      const rejected = [...new Set([...updates.rejected, ...previous!.items.flatMap(({ before, after }) => (before ? after.versionId : []))])]
+      await this.writeUpdates(dir, { ...updates, rejected, previous })
+      await writeAtomic(join(dir, 'installed.json'), JSON.stringify([...mods.values()]))
+      await this.writeUpdates(dir, { ...updates, rejected })
+      await this.sweep(dir)
+    } finally {
+      this.changing.delete(lock)
+    }
+  }
+
   /** What the game would be started with. */
-  private async jars(gameDir: string, dir: string, mods: Iterable<Entry>): Promise<JarInfo[]> {
-    const folder = join(gameDir, 'mods'), names = await readdir(folder).catch(() => [] as string[])
-    const paths = [...[...mods].filter((item) => item.enabled).map((item) => jarPath(dir, item)), ...names.filter((name) => name.endsWith('.jar') && !name.startsWith('.')).map((name) => join(folder, name))]
+  private async jars(gameDir: string, dir: string, version: string, mods: Iterable<Entry>): Promise<JarInfo[]> {
+    const folder = join(gameDir, 'mods'), names = await readdir(folder).catch(() => [] as string[]), off = this.turnedOff(gameDir, version)
+    const own = names.filter((name) => name.endsWith('.jar') && !name.startsWith('.')).map((name) => ({ path: join(folder, name), own: true }))
     const jars: JarInfo[] = []
-    for (const path of paths) {
-      const info = await readFile(path).then((bytes) => readJar(bytes, 'server-mod'), () => null)
+    for (const { path, own: theirs } of [...[...mods].filter((item) => item.enabled).map((item) => ({ path: jarPath(dir, item), own: false })), ...own]) {
+      const bytes = await readFile(path).catch(() => null)
+      if (!bytes || (theirs && off.size && off.has(createHash('sha512').update(bytes).digest('hex')))) continue
+      const info = readJar(bytes, 'server-mod')
       if (info) jars.push(info)
     }
     return jars
@@ -316,9 +467,9 @@ export class ModCatalog {
   }
 
   /** `latest` — a plugin of MC World that is already here gets its newest version; `auto` — by itself, before a start. */
-  private async install(dir: string, gameVersion: string, id: string, mods: Map<string, Entry>, latest = false, auto?: { gameDir: string; plugins: PluginSource; watch: UpdateWatch }): Promise<void> {
-    const slug = latest ? pluginSlug(id) : null, sources = { modrinth: this.source, plugins: auto?.plugins ?? this.plugins }, before = mods.get(id), was = [...mods.values()]
-    const plan = () => (slug === null ? addProject(sources, 'mod', gameVersion, id, mods) : addPlugin(sources, 'mod', gameVersion, slug, mods))
+  private async install(gameDir: string, dir: string, gameVersion: string, id: string, mods: Map<string, Entry>, latest = false, auto?: { plugins: PluginSource; watch: UpdateWatch }): Promise<void> {
+    const slug = latest ? pluginSlug(id) : null, sources = { modrinth: this.source, plugins: auto?.plugins ?? this.plugins }, before = mods.get(id), was = [...mods.values()], loose: Loose[] = []
+    const plan = () => (slug === null ? addProject(sources, 'mod', gameVersion, id, mods, loose) : addPlugin(sources, 'mod', gameVersion, slug, mods, loose))
     const downloads = auto ? await within(this.limits.needsMs, auto.watch.signal, plan) : await plan()
     const load = auto && transfer(downloads, this.limits.quietMs, auto.watch)
     await mkdir(dir, { recursive: true })
@@ -334,7 +485,15 @@ export class ModCatalog {
         await rename(temp, jar)
         staged.push(jar)
       }
-      if (auto) mustFit(await this.jars(auto.gameDir, dir, was), await this.jars(auto.gameDir, dir, mods.values()), gameVersion)
+      const infos = new Map<Entry, JarInfo | null>()
+      for (const entry of new Set(loose.flatMap(({ needer, needed }) => [needer, needed]))) infos.set(entry, await readFile(jarPath(dir, entry)).then((bytes) => readJar(bytes, 'server-mod'), () => null))
+      mustAgree(loose, (entry) => infos.get(entry))
+      const then = await this.jars(gameDir, dir, gameVersion, was), jars = await this.jars(gameDir, dir, gameVersion, mods.values())
+      if (auto) mustFit(then, jars, gameVersion)
+      else {
+        const other = clash(then, jars, gameVersion)
+        if (other) throw conflict(other.name)
+      }
       const next = mods.get(id), replaced = before && before.versionId !== next?.versionId
       // Only what a server may need in the game too.
       if (replaced && next?.friends) await this.putOnShelf(jarPath(dir, before), before.hash)

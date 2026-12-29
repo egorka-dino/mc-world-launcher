@@ -171,6 +171,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'mods:skipped': guarded('mods:skipped', (p: { version: string }) => d.mods.skipped(p.version)),
     'mods:turnOn': guarded('mods:turnOn', (p: { version: string; key: string }) => d.mods.turnOn(p.version, p.key)),
     'mods:turnOffBroken': plain(() => notWhileUpdating(() => d.mods.turnOffBroken())),
+    'mods:restorePrevious': plain(() => notWhileUpdating(() => d.mods.restorePrevious())),
     'plugins:list': guarded('plugins:list', (p: { kind: PluginKind; version: string }) => d.plugins.list(p)),
     'configs:list': guarded('configs:list', (p: { target: ConfigTarget }) => d.configs.list(p.target)),
     'configs:read': guarded('configs:read', (p: { target: ConfigTarget; path: string }) => d.configs.read(p.target, p.path)),
@@ -245,6 +246,9 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       return picked === null ? null : notWhileUpdating(() => d.friends.addAddon(p.id, picked))
     }),
     'friends:addonFileAnyway': guarded('friends:addonFileAnyway', (p: { id: string }) => notWhileUpdating(() => d.friends.addAskedAddon(p.id))),
+    'friends:addonUpdates': guarded('friends:addonUpdates', (p: { id: string }) => d.friends.addonUpdates(p.id)),
+    'friends:renewAddons': guarded('friends:renewAddons', (p: { id: string }) => notWhileUpdating(() => d.friends.renewAddons(p.id))),
+    'friends:restoreCopy': guarded('friends:restoreCopy', (p: { id: string }) => notWhileUpdating(() => d.friends.restoreCopy(p.id))),
     'friends:playOwn': guarded('friends:playOwn', (p: { id: string }) => notWhileUpdating(() => d.friends.playOwn(p.id))),
     'friends:serverLog': guarded('friends:serverLog', (p: { id: string }) => d.friends.serverLog(p.id)),
     'friends:openServerDir': guarded('friends:openServerDir', async (p: { id: string }) => {

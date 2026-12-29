@@ -4,8 +4,9 @@ import type { PluginKind } from '@shared/plugins'
 import type { UpdateWatch } from '@core/services/Addons'
 import { BUILT_IN } from '../hosting/jarInfo'
 import type { JarInfo } from '../hosting/jarInfo'
-import { wrongGame } from '../hosting/gameVersions'
+import { suits, tooNew, wrongGame } from '../hosting/gameVersions'
 import { fits } from './joinMods'
+import { SKIN_PINS } from '@shared/skins'
 import { pluginVersionId } from './modSet'
 import type { Download, ModEntry, PluginSource } from './modSet'
 
@@ -63,27 +64,43 @@ export function transfer(downloads: readonly Download[], quietMs: number, watch:
   }
 }
 
+/** `of` cannot work: it needs `with`, does not get on with it, or is there twice. */
+export interface Trouble { of: string; with: string; text: string }
+
 /** What would not let these work together, as far as their JARs tell. */
-function troubles(jars: readonly JarInfo[]): Set<string> {
-  const found = new Set<string>()
+function troubles(jars: readonly JarInfo[]): Trouble[] {
+  const found: Trouble[] = [], add = (of: string, how: string, other: string) => found.push({ of, with: other, text: `${of} ${how} ${other}` })
   for (const jar of jars) {
-    const [name] = jar.ids
-    if (jars.some((other) => other !== jar && other.ids[0] === name)) found.add(`${name} twice`)
+    const name = jar.ids[0]!
+    if (jars.some((other) => other !== jar && other.ids[0] === name)) add(name, 'is there twice as', name)
     for (const need of jar.needs) {
       const id = need.toLowerCase()
       if (BUILT_IN.has(id)) continue
-      const there = jars.filter((other) => other.ids.includes(id))
-      if (there.length ? !there.some((other) => fits(other.version, jar.ranges[id])) : !jars.some((other) => other.inside.includes(id))) found.add(`${name} needs ${id}`)
+      const there = jars.flatMap((other) => [...(other.ids.includes(id) ? [other.version] : []), ...(Object.hasOwn(other.carried, id) ? other.carried[id]! : [])])
+      if (!there.some((version) => fits(version, jar.ranges[id]))) add(name, 'needs', id)
+    }
+    // The same Fabric for the game and for servers.
+    if (!fits(SKIN_PINS.fabricLoader, jar.ranges['fabricloader'])) add(name, 'needs', 'fabricloader')
+    for (const [id, versions] of Object.entries(jar.breaks)) {
+      if (!BUILT_IN.has(id) && jars.some((other) => other !== jar && other.ids.includes(id) && suits(other.version, versions) === true)) add(name, 'breaks', id)
     }
   }
   return found
 }
 
+/** The troubles of `after` that `before` does not have. */
+export function freshTroubles(before: readonly JarInfo[], after: readonly JarInfo[], game: string): Trouble[] {
+  // What is for another Minecraft does not work anyway, so it gets in nobody's way.
+  const other = (jar: JarInfo) => wrongGame(jar, game) || tooNew(jar, game)
+  const all = (jars: readonly JarInfo[]): Trouble[] => [
+    ...jars.filter(other).map(({ ids }) => ({ of: ids[0]!, with: 'minecraft', text: `${ids[0]} needs minecraft` })), ...troubles(jars.filter((jar) => !other(jar))),
+  ]
+  const known = new Set(all(before).map(({ text }) => text))
+  return all(after).filter(({ text }) => !known.has(text))
+}
+
 /** A set that works now with this Minecraft stays when the new one would have a trouble that was not there before. */
 export function mustFit(before: readonly JarInfo[], after: readonly JarInfo[], game: string): void {
-  // What is for another Minecraft does not work anyway, so it gets in nobody's way.
-  const wrong = (jars: readonly JarInfo[]) => jars.filter((jar) => wrongGame(jar, game)), works = (jars: readonly JarInfo[]) => jars.filter((jar) => !wrongGame(jar, game))
-  const known = new Set([...troubles(works(before)), ...wrong(before).map(({ ids }) => `${ids[0]} needs minecraft`)])
-  const fresh = [...wrong(after).map(({ ids }) => `${ids[0]} needs minecraft`), ...troubles(works(after))].find((trouble) => !known.has(trouble))
-  if (fresh) throw new LauncherError('MOD_DEPENDENCY', { params: { name: fresh.split(' ')[0]! }, details: fresh })
+  const [fresh] = freshTroubles(before, after, game)
+  if (fresh) throw new LauncherError('MOD_DEPENDENCY', { params: { name: fresh.of }, details: fresh.text })
 }

@@ -1,12 +1,12 @@
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { LauncherError, isLauncherError, publicError, toPublicError } from '@shared/errors'
-import type { ErrorCode } from '@shared/errors'
+import type { ErrorCode, PublicError } from '@shared/errors'
 import { PLAYER_RE } from '@shared/linkActions'
 import { COORDINATOR_URL, HOSTED_FEATURES, MAX_HOSTED_SERVERS, describePath, hostedConfigSchema } from '@shared/friends'
 import type { FriendConnection, FriendServer, FriendsState, HostedConfig, HostedFeature, HostedPeer, HostedServerState, PathInfo } from '@shared/friends'
 import { addonKind } from '@shared/addons'
-import type { AddonChange, AddonFileResult, AddonMismatch, ServerAddon } from '@shared/addons'
+import type { AddonChange, AddonFileResult, AddonMismatch, AddonUpdateResult, AddonUpdates, ServerAddon } from '@shared/addons'
 import type { Unsubscribe } from '@shared/ipc'
 import type { LinkServer } from '@shared/linkProtocol'
 import { normalizeInviteCode } from '@shared/p2pProtocol'
@@ -14,14 +14,14 @@ import type { CoordinatorError, CreateRoomRequest, CreateRoomResponse, RoomInfo,
 import type { NetCommand, NetEvent } from '@shared/netWorker'
 import type { JoinTarget } from '@shared/servers'
 import { readFriendMods, writeFriendMods } from '@shared/friendMods'
-import type { FriendMod, FriendModsState, JoinMods } from '@shared/friendMods'
+import type { FriendMod, FriendModsState, JoinMods, OwnServerMod } from '@shared/friendMods'
 import type { KeyValueStore, Logger } from '../ports'
 import type { AddonMove, AddonServer, AddonsPort, ConfigPlace, UpdateWatch } from './Addons'
 import { isOperator, readOperators, rememberOperators, writeOperator } from './Operators'
 import { levelName } from './HostedServer'
 import type { HostedServerController } from './HostedServer'
 import { MobSupport } from './MobSupport'
-import type { ChangingServer, MobSupportState, ServerCopy } from './MobSupport'
+import type { ChangingServer, CopyPlace, MobSupportState, ServerCopy } from './MobSupport'
 import type { JoinModsPort } from './JoinMods'
 import { modsError } from './MissingMods'
 
@@ -90,6 +90,10 @@ interface SavedHosted extends ChangingServer {
   owner?: string | null
   /** The nickname of the host that the launcher itself made an operator. One that was in ops.json before is not written here. */
   operator?: string | null
+  /** The owner wants the newer plugins or mods from Modrinth, and the server was working. */
+  renew?: boolean
+  /** The world is being brought back from this copy. While it is here, no server may open the world. */
+  restoring?: { level: string; copy: CopyPlace } | undefined
 }
 const featuresOf = (s: SavedHosted): HostedFeature[] => HOSTED_FEATURES.filter((f) => s.features?.includes(f))
 type SavedFriend = Pick<FriendServer, 'code' | 'name' | 'version' | 'type' | 'hostNickname'>
@@ -152,10 +156,14 @@ export class FriendsService {
   private readonly addonsSeen = new Map<string, { count: number; pending: boolean }>()
   /** The servers whose plugins or mods are being changed now. */
   private readonly addonsBusy = new Set<string>()
+  /** The servers whose world is being copied or brought back now. */
+  private readonly worldBusy = new Set<string>()
+  /** Why the latest start has not brought the newer plugins or mods. */
+  private readonly renewErrors = new Map<string, PublicError>()
   /** The working server has not read its new settings yet. */
   private readonly configsChanged = new Set<string>()
-  /** The mods from the MC World catalog the active server works with. */
-  private running: Promise<FriendMod[]> = Promise.resolve([])
+  /** The mods from the catalogs the active server works with. */
+  private running: Promise<OwnServerMod[]> = Promise.resolve([])
   /** What did not let the active server start, by its log. */
   private culprit: { file: string; title: string } | null = null
 
@@ -272,7 +280,7 @@ export class FriendsService {
   private addonsSummary(saved: SavedHosted, running: boolean, active: boolean): HostedServerState['addons'] {
     if (!addonKind(saved)) return null
     const seen = this.addonsSeen.get(saved.id)
-    return { count: seen?.count ?? 0, restart: running && (seen?.pending === true || this.configsChanged.has(saved.id)), busy: this.addonsBusy.has(saved.id), ...(active && this.culprit ? { culprit: this.culprit } : {}) }
+    return { count: seen?.count ?? 0, restart: running && (seen?.pending === true || this.configsChanged.has(saved.id)), busy: this.addonsBusy.has(saved.id), ...(running && saved.renew ? { updateWaits: true } : {}), ...(this.renewErrors.has(saved.id) ? { updateError: this.renewErrors.get(saved.id) } : {}), ...(active && this.culprit ? { culprit: this.culprit } : {}) }
   }
 
   private addonServer(id: string): AddonServer | null {
@@ -295,7 +303,127 @@ export class FriendsService {
     await this.d.addons.update(server, { progress, failed, signal }).catch((e: unknown) => failed('all', e))
     // Nothing is left here, unless even the way back has failed: then the update has to be finished.
     await this.d.addons.settle(server)
+    if (this.saved(id).renew && !signal.aborted) {
+      this.renewErrors.delete(id)
+      try {
+        const { kept } = await this.renew(id, server, { progress, failed, signal })
+        if (kept.length) this.d.logger.info('some plugins of a server stay as they were', { kept })
+        this.patch(id, { renew: false })
+      } catch (e) {
+        // Called off: the next start does it.
+        if (!signal.aborted) {
+          this.patch(id, { renew: false })
+          this.renewErrors.set(id, toPublicError(e))
+          failed('modrinth', e)
+        }
+      }
+      await this.d.addons.settle(server)
+    }
     void this.lookAtAddons(id).catch(() => undefined)
+  }
+
+  // --- newer versions from Modrinth and the way back --------------------------------------------------------------
+
+  /** The copy is made only when there is something to change. */
+  private renew(id: string, server: AddonServer, watch: UpdateWatch): Promise<{ kept: string[] }> {
+    return this.d.addons.renew(server, async () => this.d.copy.save(server.dir, await this.level(id), server.kind), watch)
+  }
+
+  private async level(id: string): Promise<string> { return levelName(await this.d.server.properties(join(this.d.serversDir, id))) }
+
+  /** Without the internet there is simply nothing to offer. */
+  async addonUpdates(id: string): Promise<AddonUpdates> {
+    const server = this.addonServer(id)
+    if (!server) throw new LauncherError('INVALID_INPUT', { details: 'this server has no plugins' })
+    const [titles, copy] = await Promise.all([
+      this.d.addons.newer(server).catch((e: unknown) => { this.d.logger.warn('could not ask for newer plugins', { error: String(e) }); return [] }),
+      this.level(id).then((level) => this.d.copy.latest(server.dir, level)).catch(() => null),
+    ])
+    return { titles, copy: copy?.madeAt ?? null }
+  }
+
+  /** Everything from Modrinth gets a newer version; a working server is not touched until its next start. */
+  async renewAddons(id: string): Promise<AddonUpdateResult> {
+    const server = this.addonServer(id)
+    if (!server) throw new LauncherError('INVALID_INPUT', { details: 'this server has no plugins' })
+    this.renewErrors.delete(id)
+    if (this.free(id) && !this.idle(id)) {
+      this.patch(id, { renew: true })
+      this.publish()
+      return { list: await this.d.addons.list(server), kept: [], waiting: true }
+    }
+    let kept: string[] = []
+    await this.withWorld(id, async () => {
+      await this.d.addons.settle(server)
+      const failed = (plugin: string, e: unknown) => this.d.logger.warn('a plugin of a server was not updated', { plugin, error: toPublicError(e).code, details: toPublicError(e).details })
+      ;({ kept } = await this.renew(id, server, { progress: () => undefined, failed }))
+      this.patch(id, { renew: false })
+    })
+    return { list: await this.addons(id), kept, waiting: false }
+  }
+
+  /** The world, the settings and the plugins as they are in the copy. What was there until now becomes the copy, so nothing is lost. */
+  async restoreCopy(id: string): Promise<ServerAddon[]> {
+    const server = this.addonServer(id)
+    if (!server) throw new LauncherError('INVALID_INPUT', { details: 'this server has no plugins' })
+    await this.withWorld(id, async () => {
+      await this.d.addons.settle(server)
+      const level = await this.level(id), copy = await this.d.copy.latest(server.dir, level)
+      if (!copy) throw new LauncherError('INVALID_INPUT', { details: 'there is no copy' })
+      await this.d.copy.save(server.dir, level, server.kind, copy)
+      this.patch(id, { restoring: { level, copy: { name: copy.name, id: copy.id } } })
+      await this.finishRestoring(id)
+    })
+    this.renewErrors.delete(id)
+    return this.addons(id)
+  }
+
+  /** May be repeated after any failure: the copy goes away only at the very end. */
+  private async finishRestoring(id: string): Promise<void> {
+    const { restoring, name, config } = this.saved(id), dir = join(this.d.serversDir, id)
+    if (!restoring) return
+    await this.d.copy.restore(dir, restoring.level, restoring.copy, true)
+    // The settings of the server in the launcher are newer than the copy.
+    await this.d.server.updateConfig(dir, name, config)
+    this.patch(id, { restoring: undefined, renew: false })
+    await this.d.copy.drop(dir, restoring.copy).catch((e: unknown) => this.d.logger.warn('could not remove the old copy of a world', { error: String(e) }))
+    this.d.logger.info('a server was brought back from its copy')
+  }
+
+  /** Nothing else is going on with the files or the world of this server. */
+  private free(id: string): boolean {
+    const { change, restoring } = this.saved(id)
+    return !this.addonsBusy.has(id) && !this.worldBusy.has(id) && this.mobs.busy !== id && !change && !restoring
+  }
+
+  /** While `work` goes on, the server cannot start and nobody else changes its files. */
+  private async withWorld(id: string, work: () => Promise<void>): Promise<void> {
+    if (this.closing) throw new LauncherError('CANCELLED')
+    if (!this.free(id) || !this.idle(id)) throw new LauncherError('SERVER_BUSY')
+    this.addonsBusy.add(id)
+    this.worldBusy.add(id)
+    this.publish()
+    try {
+      await work()
+    } finally {
+      this.addonsBusy.delete(id)
+      this.worldBusy.delete(id)
+      this.publish()
+    }
+  }
+
+  /** What the previous launcher has not finished: a world half brought back, a copy half made. */
+  private async tidy(id: string): Promise<void> {
+    const { change, restoring } = this.saved(id)
+    if (restoring) await this.withRestoring(id)
+    if (!change && this.free(id)) await this.d.copy.tidy(join(this.d.serversDir, id))
+  }
+  private readonly returning = new Map<string, Promise<void>>()
+  /** Before any start: no server opens a world that is only half back. */
+  private withRestoring(id: string): Promise<void> {
+    const work = this.returning.get(id) ?? this.finishRestoring(id).finally(() => { this.returning.delete(id); this.publish() })
+    this.returning.set(id, work)
+    return work
   }
 
   /** Looks at the folder again: the owner may have changed it too. */
@@ -375,7 +503,7 @@ export class FriendsService {
     if (!server) throw new LauncherError('INVALID_INPUT', { details: 'this server cannot have plugins' })
     if (this.closing) throw new LauncherError('CANCELLED')
     // While support of mobs is being added, and until the world is back after a failure, the list of the plugins is a part of the way back.
-    if (this.addonsBusy.has(id) || this.mobs.busy === id || this.saved(id).change) throw new LauncherError('SERVER_BUSY')
+    if (!this.free(id)) throw new LauncherError('SERVER_BUSY')
     this.addonsBusy.add(id)
     this.publish()
     try {
@@ -404,7 +532,7 @@ export class FriendsService {
 
   /** Changes a settings file. A working server learns about it at its next start, and only the owner decides when that is. */
   async editConfigs<T extends { revision: string }>(id: string, revision: string, work: (place: ConfigPlace) => Promise<T>): Promise<T> {
-    if (this.mobs.busy === id || this.saved(id).change) throw new LauncherError('SERVER_BUSY')
+    if (this.mobs.busy === id || this.worldBusy.has(id) || this.saved(id).change || this.saved(id).restoring) throw new LauncherError('SERVER_BUSY')
     const result = await work(await this.configs(id))
     if (result.revision !== revision && !this.idle(id)) {
       this.configsChanged.add(id)
@@ -512,6 +640,7 @@ export class FriendsService {
 
   async updateServer(id: string, config: HostedConfig): Promise<FriendsState> {
     const saved = this.saved(id)
+    if (this.worldBusy.has(id) || saved.restoring) throw new LauncherError('SERVER_BUSY')
     if (this.mobs.busy === id || (this.active === id && (this.asking() || this.d.server.isActive()))) throw new LauncherError('ALREADY_RUNNING')
     // The version and type are fixed: an existing world must not be opened by an older or different server.
     const next = { ...config, version: saved.config.version, type: saved.config.type }
@@ -557,6 +686,7 @@ export class FriendsService {
     // One at a time: two servers would share the memory meant for one.
     if (this.asking() || this.d.server.isActive()) throw new LauncherError('ALREADY_RUNNING')
     if (this.closing) throw new LauncherError('CANCELLED')
+    if (this.worldBusy.has(id)) throw new LauncherError('SERVER_BUSY')
     this.d.beforeStart?.()
     const launch = { asking: true, cancelled: false }
     this.launch = launch
@@ -566,6 +696,7 @@ export class FriendsService {
     this.publish()
     try {
       if (first) await first()
+      if (saved.restoring) await this.withRestoring(id)
       // Everything the owner has decided about the plugins and mods meanwhile, as a whole.
       await this.settleAddons(id)
       await this.ensureRoom(id)
@@ -626,7 +757,7 @@ export class FriendsService {
   enableMobs(id: string, then: 'running' | 'stopped', evenWithPlayers: boolean): MobSupportState {
     this.saved(id)
     if (this.closing) throw new LauncherError('CANCELLED')
-    if (this.addonsBusy.has(id) || this.asking() || (this.d.server.isActive() && this.active !== id)) throw new LauncherError('ALREADY_RUNNING')
+    if (this.addonsBusy.has(id) || this.saved(id).restoring || this.asking() || (this.d.server.isActive() && this.active !== id)) throw new LauncherError('ALREADY_RUNNING')
     this.d.beforeStart?.()
     return this.mobs.enable(id, then, evenWithPlayers)
   }
@@ -634,6 +765,7 @@ export class FriendsService {
   /** Once after the launch: puts back the worlds that the previous launcher left half changed. */
   recover(): void {
     this.mobs.recover()
+    for (const { id } of this.savedServers()) void this.tidy(id).catch((e: unknown) => this.d.logger.error('could not finish the copy of a world', { error: String(e) }))
     void this.lookAtAllAddons()
   }
 

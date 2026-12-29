@@ -10,6 +10,8 @@ import { readLimited } from '../http/readLimited'
 
 const API = 'https://api.modrinth.com/v2'
 const CDN = 'https://cdn.modrinth.com'
+/** `details` of a failure that is an answer: there is no such thing. */
+export const NOT_THERE = 'Modrinth HTTP 404'
 const MAX_FILE = 256 * 1024 * 1024
 const headers = { 'User-Agent': 'egorka-dino/mc-world-launcher (https://github.com/egorka-dino/mc-world-launcher)' }
 const cdnUrl = (value: string): boolean => {
@@ -174,6 +176,30 @@ export class Modrinth {
     return found
   }
 
+  /**
+   * The newest releases for this place of the projects these files are of, one question for all of them. Several per file when the project has
+   * separate files for Paper and Spigot: the best first.
+   */
+  async newest(hashes: readonly string[], gameVersion: string, kind: SourceKind): Promise<Map<string, ModVersion[]>> {
+    const found = new Map<string, ModVersion[]>()
+    if (!hashes.length) return found
+    const answers = await Promise.all(LOADERS[kind].map((loader) => this.json('/version_files/update', z.record(z.string(), z.unknown()), {
+      hashes, algorithm: 'sha512', loaders: [loader], game_versions: [gameVersion], version_types: ['release'],
+    })))
+    for (const answer of answers) for (const hash of hashes) {
+      const version = versionSchema.safeParse(answer[hash]).data
+      if (version?.version_type === 'release' && compatibleMod(version, gameVersion, kind) && jarFile(version)) found.set(hash, [...(found.get(hash) ?? []), version])
+    }
+    return found
+  }
+
+  /** When these files were published. */
+  async published(hashes: readonly string[]): Promise<Map<string, number>> {
+    if (!hashes.length) return new Map()
+    const answer = await this.json('/version_files', z.record(z.string(), z.unknown()), { hashes, algorithm: 'sha512' })
+    return new Map(hashes.flatMap((hash) => { const version = versionSchema.safeParse(answer[hash]).data; return version ? [[hash, Date.parse(version.date_published)] as const] : [] }))
+  }
+
   /** The projects that do not work in the game, only on a server. */
   async serverOnly(ids: readonly string[]): Promise<Set<string>> {
     if (!ids.length) return new Set()
@@ -181,7 +207,8 @@ export class Modrinth {
     return new Set(projects.filter((one) => one.client_side === 'unsupported').map((one) => one.id))
   }
 
-  async latest(id: string, gameVersion: string, kind: SourceKind = 'mod'): Promise<ModVersion | undefined> {
+  /** `release` — nothing that is still being tested. */
+  async latest(id: string, gameVersion: string, kind: SourceKind = 'mod', release = false): Promise<ModVersion | undefined> {
     const loaders = LOADERS[kind]
     const params = new URLSearchParams({ ...(loaders.length ? { loaders: JSON.stringify(loaders) } : {}), game_versions: JSON.stringify([gameVersion]) })
     const versions = await this.json(`/project/${id}/version?${params}`, z.array(versionSchema))
@@ -189,7 +216,7 @@ export class Modrinth {
     // A project may have a file of its own for Paper beside the one for Spigot.
     const rank = (version: ModVersion) => loaders.findIndex((loader) => version.loaders.includes(loader))
     return versions
-      .filter((version) => version.project_id === id && compatibleMod(version, gameVersion, kind) && jarFile(version, isJar(kind) ? '.jar' : '.zip'))
+      .filter((version) => version.project_id === id && (!release || version.version_type === 'release') && compatibleMod(version, gameVersion, kind) && jarFile(version, isJar(kind) ? '.jar' : '.zip'))
       .sort((a, b) => priority[a.version_type] - priority[b.version_type] || rank(a) - rank(b) || Date.parse(b.date_published) - Date.parse(a.date_published))[0]
   }
 

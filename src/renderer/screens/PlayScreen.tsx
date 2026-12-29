@@ -233,6 +233,7 @@ export default function PlayScreen({
     if (!error) return
     if (settingsErrors.has(error.code)) onSettings()
     else if (error.code === 'MOD_FAILED') void perform(bridge.mods.turnOffBroken)
+    else if (error.code === 'UPDATE_FAILED') void perform(bridge.mods.restorePrevious)
     else if (nicknameErrors.has(error.code)) onNeedNickname(draft)
     else if (error.code === 'GAME_DIR_FORBIDDEN') {
       void perform(async () => {
@@ -255,6 +256,7 @@ export default function PlayScreen({
       nicknameErrors.has(error.code) ||
       error.code === 'GAME_DIR_FORBIDDEN' ||
       error.code === 'MOD_FAILED' ||
+      error.code === 'UPDATE_FAILED' ||
       (!lifecycleError && !emptyManifest) ||
       (state?.kind === 'error' && !state.retry)),
   )

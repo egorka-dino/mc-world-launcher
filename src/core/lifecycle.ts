@@ -94,7 +94,7 @@ export function reduce(state: GameState, event: GameEvent): Transition {
       if (state.kind === 'running' || state.kind === 'launching') {
         if (event.code === 0) return ok({ kind: 'idle', install: 'installed' })
         const params = event.code === null ? undefined : { code: event.code }
-        const error = event.mod === undefined ? publicError('GAME_CRASHED', params) : publicError('MOD_FAILED', { name: event.mod })
+        const error = event.updated ? publicError('UPDATE_FAILED', params) : event.mod === undefined ? publicError('GAME_CRASHED', params) : publicError('MOD_FAILED', { name: event.mod })
         if (event.code === null) error.details = 'The game process ended without an exit code'
         return ok({ kind: 'error', error, retry: event.retryable === false ? null : 'play' })
       }

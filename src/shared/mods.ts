@@ -39,7 +39,8 @@ export const catalogTranslationSchema = z.discriminatedUnion('field', [
 export const modChangeSchema = modListSchema.extend({
   kind: catalogKindSchema,
   id: projectIdSchema,
-  action: z.enum(['install', 'enable', 'disable', 'remove']),
+  /** `pin` — the player keeps the version that is installed. */
+  action: z.enum(['install', 'enable', 'disable', 'remove', 'pin', 'unpin']),
 }).strict()
 
 export type CatalogKind = z.infer<typeof catalogKindSchema>
@@ -84,6 +85,7 @@ export interface SkippedMod {
 }
 export const skippedOnSchema = modListSchema.extend({ key: z.string().regex(/^[a-f0-9]{128}$/) }).strict()
 export interface ModPage { items: CatalogMod[]; next: number | null }
-export interface InstalledMod extends CatalogMod { version: string; enabled: boolean }
+/** `pinned` — undefined when there is nothing to pin: only a mod from Modrinth has a version to keep. */
+export interface InstalledMod extends CatalogMod { version: string; enabled: boolean; pinned?: boolean }
 /** `supported` is about Fabric (mods, shaders); resource packs do not depend on a loader and work on any version. */
 export interface ModList { supported: boolean; items: InstalledMod[]; shaders: InstalledMod[]; resourcepacks: InstalledMod[] }
