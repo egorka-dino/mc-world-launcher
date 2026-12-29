@@ -1,6 +1,6 @@
 ---
 verified: 2026-12-29
-source: egorka-dino/mc-world-launcher@90c1a95eb5dbb3460e29d12f34532b0106a5da49
+source: egorka-dino/mc-world-launcher@6147f44cd3c9fb6bf8226672a24ad67a56ca1982
 ---
 
 # Как установить, выключить или удалить мод?
