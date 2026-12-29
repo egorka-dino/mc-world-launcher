@@ -1,6 +1,6 @@
 ---
 verified: 2026-12-29
-source: egorka-dino/mc-world-launcher@6147f44cd3c9fb6bf8226672a24ad67a56ca1982
+source: egorka-dino/mc-world-launcher@1411db807352535542ad820289520a37ab063484
 ---
 
 # Частые вопросы про MC World Launcher
