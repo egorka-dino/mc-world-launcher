@@ -1,6 +1,6 @@
 ---
 verified: 2026-12-29
-source: egorka-dino/mc-world-launcher@ce7543a2c9c9099aa4ddfa616e56dd3d53639a64
+source: egorka-dino/mc-world-launcher@d5173ab68f7686b081d4839269ddd78d73ba46d7
 ---
 
 # Где найти миры и как поменять папку игры?
