@@ -15,6 +15,7 @@ import { invoke } from '../bridge'
 import { ErrorLine } from '../components/ErrorLine'
 import { HostedServerDialog, typeLabel } from '../components/HostedServerDialog'
 import { HostedStatus, activeHosted, friendStatus, hostedPlay, hostedPower, hostedTile, isHostedBusy } from '../components/HostedParts'
+import { FriendModsIcon, FriendModsNote, preparesMods } from '../components/ServerMods'
 import { PlayerHead } from '../components/PlayerHead'
 import { StatusIcon } from '../components/Status'
 import { ActionMenu, MenuItem } from '../components/ui/ActionMenu'
@@ -300,7 +301,8 @@ function SiteLink({ state }: { state: FriendsState['link'] }) {
   return <StatusIcon icon={Globe} tone={tone[state]} size={16} label={t(`friends.link.${state}`)} />
 }
 
-function FriendRow({ friend, disabled, onPlay, onForget, onDisconnect }: {
+function FriendRow({ bridge, friend, disabled, onPlay, onForget, onDisconnect }: {
+  bridge: LauncherBridge
   friend: FriendServer
   disabled: boolean
   onPlay(): void
@@ -327,6 +329,7 @@ function FriendRow({ friend, disabled, onPlay, onForget, onDisconnect }: {
           {c.state === 'connected' && (
             <StatusIcon icon={Link2} tone="ok" size={13} label={`${t('friends.connected')}${c.path ? ` · ${describePath(c.path)}` : ''}`} />
           )}
+          <FriendModsIcon friend={friend} />
         </div>
       </div>
       <div className="col-start-3 flex items-center">
@@ -342,6 +345,7 @@ function FriendRow({ friend, disabled, onPlay, onForget, onDisconnect }: {
       <Button className="server-play" title={t('friends.playOn', { name: friend.name })} aria-label={t('friends.playOn', { name: friend.name })} disabled={disabled || c.state === 'connecting'} onClick={onPlay}>
         <Play size={15} strokeWidth={1.8} aria-hidden />
       </Button>
+      <FriendModsNote bridge={bridge} friend={friend} locked={disabled} onPlay={onPlay} />
       {c.state === 'failed' && (
         <div className="server-note">
           <ErrorLine error={c.reason && !c.error.details ? { ...c.error, details: c.reason } : c.error} />
@@ -430,8 +434,9 @@ export function FriendsScreen({ bridge, friends, gameLocked, onNeedNickname }: {
             {friends.friends.map((friend) => (
               <FriendRow
                 key={friend.code}
+                bridge={bridge}
                 friend={friend}
-                disabled={gameLocked}
+                disabled={gameLocked || friends.friends.some(preparesMods)}
                 onPlay={() => void perform(() => bridge.friends.play(friend.code))}
                 onForget={() => void perform(() => bridge.friends.forget(friend.code))}
                 onDisconnect={() => void perform(() => bridge.friends.disconnect(friend.code))}

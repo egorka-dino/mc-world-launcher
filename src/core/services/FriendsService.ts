@@ -13,6 +13,8 @@ import { normalizeInviteCode } from '@shared/p2pProtocol'
 import type { CoordinatorError, CreateRoomRequest, CreateRoomResponse, RoomInfo, ServerType, TicketRequest, TicketResponse } from '@shared/p2pProtocol'
 import type { NetCommand, NetEvent } from '@shared/netWorker'
 import type { JoinTarget } from '@shared/servers'
+import { readFriendMods, writeFriendMods } from '@shared/friendMods'
+import type { FriendMod, FriendModsState, JoinMods } from '@shared/friendMods'
 import type { KeyValueStore, Logger } from '../ports'
 import type { AddonMove, AddonServer, AddonsPort, ConfigPlace } from './Addons'
 import { isOperator, readOperators, rememberOperators, writeOperator } from './Operators'
@@ -20,6 +22,8 @@ import { levelName } from './HostedServer'
 import type { HostedServerController } from './HostedServer'
 import { MobSupport } from './MobSupport'
 import type { ChangingServer, MobSupportState, ServerCopy } from './MobSupport'
+import type { JoinModsPort } from './JoinMods'
+import { modsError } from './MissingMods'
 
 export class CoordinatorFailure extends Error {
   constructor(readonly status: number, readonly code: CoordinatorError | 'network') {
@@ -56,7 +60,9 @@ export interface FriendsDeps {
   /** Runs `use` with the selected MC World account's access token; null when no account is selected. */
   withAccountToken<T>(use: (token: string) => Promise<T>): Promise<T> | null
   /** Starts the game and joins the server at `target` (installs that version first when needed). */
-  play(target: JoinTarget, version: string): Promise<void>
+  play(target: JoinTarget, version: string, mods: JoinMods): Promise<void>
+  /** The mods a friend's server needs in this game. */
+  mods: Pick<JoinModsPort, 'compare' | 'install'>
   /** Notified whenever the game stops running. */
   onGameStopped(cb: () => void): Unsubscribe
   /** Throws when no server may start now (the launcher is installing its update). */
@@ -121,6 +127,10 @@ export class FriendsService {
   private readonly online = new Map<string, boolean | null>()
   private readonly connections = new Map<string, FriendConnection>()
   private readonly pending = new Map<number, { resolve: (v: { port: number; path: PathInfo | null }) => void; reject: (e: unknown) => void }>()
+  private readonly asked = new Map<number, (mods: string | null) => void>()
+  private readonly joinMods = new Map<string, FriendModsState>()
+  /** The friend's server that Play is getting ready. */
+  private preparing: { code: string; abort: AbortController } | null = null
   private nextId = 1
   private hostError: HostedServerState['error']
   /** The latest start. A stop, a removal and the end of the launcher call it off, wherever it is. */
@@ -228,7 +238,7 @@ export class FriendsService {
       }
     })
     const friends = this.savedFriends().map((f): FriendServer => ({
-      ...f, online: this.online.get(f.code) ?? null, connection: this.connections.get(f.code) ?? { state: 'idle' },
+      ...f, online: this.online.get(f.code) ?? null, connection: this.connections.get(f.code) ?? { state: 'idle' }, mods: this.joinMods.get(f.code),
     }))
     return { servers, friends, link: this.link, nickname: this.d.nickname() }
   }
@@ -548,10 +558,23 @@ export class FriendsService {
     this.d.logger.info('friends room going online', { code: saved.code })
     this.guarded = this.d.nickname()
     void this.d.net.send({ t: 'host-start', coordinatorUrl: this.url, code: saved.code!, hostToken: saved.hostToken!, serverPort: port, serverDir: join(this.d.serversDir, id), hostNickname: this.guarded, mobPack: featuresOf(saved).includes('mobs'), onlyCandidates: this.d.onlyCandidates })
+    void this.tellMods(id, saved.code!)
     this.followNickname()
     if (this.awaited !== id) return
     this.awaited = null
     void this.join(id, port).catch((e: unknown) => this.d.logger.warn('could not join the own server after its start', { error: String(e) }))
+  }
+
+  /** Friends' launchers ask for the mods before they start the game. */
+  private async tellMods(id: string, code: string): Promise<void> {
+    let mods: string | null = null
+    try {
+      const server = this.addonServer(id), list = server && await this.d.addons.forFriends(server)
+      if (list) mods = writeFriendMods(list)
+    } catch (e) {
+      this.d.logger.warn('could not make the list of mods for friends', { error: String(e) })
+    }
+    if (this.active === id && !this.launch?.cancelled) await this.d.net.send({ t: 'host-mods', code, mods }).catch(() => undefined)
   }
 
   /** The server whose support of mobs is being added now. */
@@ -639,7 +662,7 @@ export class FriendsService {
 
   private join(id: string, port: number): Promise<void> {
     this.playingOn = null
-    return this.d.play({ host: '127.0.0.1', port }, this.saved(id).config.version)
+    return this.d.play({ host: '127.0.0.1', port }, this.saved(id).config.version, { key: `own:${id}`, mods: [] })
   }
 
   // --- friends' servers -------------------------------------------------------------------------------------------
@@ -719,23 +742,96 @@ export class FriendsService {
     }
   }
 
+  /** What the host says the game needs; null — an older launcher that says nothing. */
+  private async askMods(code: string, signal: AbortSignal): Promise<FriendMod[] | null> {
+    const id = this.nextId++
+    const text = await new Promise<string | null>((resolve, reject) => {
+      this.asked.set(id, resolve)
+      signal.addEventListener('abort', () => resolve(null), { once: true })
+      void this.d.net.send({ t: 'guest-mods', id, code }).catch(reject)
+    }).finally(() => this.asked.delete(id))
+    return text === null ? null : readFriendMods(text)
+  }
+
+  private setMods(code: string, mods: FriendModsState | null): void {
+    if (mods) this.joinMods.set(code, mods)
+    else if (!this.joinMods.delete(code)) return
+    this.publish()
+  }
+
+  /**
+   * Puts in place what the server needs; null — not now: the state says why. `without` — the mods Modrinth does not know and the player goes
+   * without.
+   */
+  private async prepareMods({ code, version, type }: SavedFriend, without: readonly string[], signal: AbortSignal): Promise<FriendMod[] | null> {
+    if (type !== 'fabric') return []
+    this.setMods(code, { state: 'checking' })
+    try {
+      const list = await this.askMods(code, signal)
+      signal.throwIfAborted()
+      if (!list) {
+        this.setMods(code, null)
+        return []
+      }
+      const { unknown } = await this.d.mods.compare(version, list)
+      signal.throwIfAborted()
+      if (unknown.some((mod) => !without.includes(mod.id))) {
+        this.setMods(code, { state: 'unknown', mods: unknown.map(({ id, name }) => ({ id, name })) })
+        return null
+      }
+      const mods = list.filter((mod) => !unknown.includes(mod)), { add, replaced } = await this.d.mods.compare(version, mods)
+      let shown = -1
+      await this.d.mods.install(add, (done, total) => {
+        const percent = Math.floor((done / Math.max(total, 1)) * 100)
+        if (percent === shown || signal.aborted) return
+        shown = percent
+        this.setMods(code, { state: 'installing', done, total })
+      }, signal)
+      signal.throwIfAborted()
+      this.d.logger.info('mods for the server of a friend are ready', { code, added: add.map((mod) => `${mod.id} ${mod.version}`), replaced, without })
+      this.setMods(code, { state: 'ready', replaced })
+      return mods
+    } catch (e) {
+      if (signal.aborted) this.setMods(code, null)
+      else {
+        const error = modsError(e)
+        this.d.logger.warn('could not get the mods for the server of a friend', { code, error: error.code, details: error.details })
+        this.setMods(code, { state: 'failed', error })
+      }
+      return null
+    }
+  }
+
   disconnect(code: string): void {
+    if (this.preparing?.code === code) this.preparing.abort.abort()
+    this.setMods(code, null)
     if (!this.connections.has(code)) return
     this.connections.delete(code)
     void this.d.net.send({ t: 'guest-close', code })
     this.publish()
   }
 
-  async playFriend(code: string): Promise<void> {
+  async playFriend(code: string, without: readonly string[] = []): Promise<void> {
     const friend = this.savedFriends().find((f) => f.code === code)
     if (!friend) throw new LauncherError('INVITE_NOT_FOUND')
-    const port = await this.connect(code)
-    this.playingOn = code
+    if (this.preparing) throw new LauncherError('ALREADY_RUNNING')
+    const abort = new AbortController()
+    this.preparing = { code, abort }
     try {
-      await this.d.play({ host: '127.0.0.1', port }, friend.version)
-    } catch (e) {
-      this.playingOn = null
-      throw e
+      await this.connect(code)
+      if (abort.signal.aborted) return
+      const mods = await this.prepareMods(friend, without, abort.signal)
+      if (!mods) return
+      // Still the same connection, or a new one when it was lost during a long download.
+      const port = await this.connect(code)
+      if (abort.signal.aborted) return
+      this.playingOn = code
+      await this.d.play({ host: '127.0.0.1', port }, friend.version, { key: `friend:${code}`, mods }).catch((e: unknown) => {
+        this.playingOn = null
+        throw e
+      })
+    } finally {
+      this.preparing = null
     }
   }
 
@@ -772,6 +868,10 @@ export class FriendsService {
     if (e.t === 'guest-failed') {
       const code: ErrorCode = e.kind === 'host-left' ? 'HOST_OFFLINE' : e.kind === 'coordinator' ? 'FRIENDS_OFFLINE' : e.vpn ? 'P2P_VPN' : 'P2P_FAILED'
       this.pending.get(e.id)?.reject(new LauncherError(code, { details: e.reason }))
+      return
+    }
+    if (e.t === 'guest-mods') {
+      this.asked.get(e.id)?.(e.mods)
       return
     }
     if (e.t === 'guest-lost') {

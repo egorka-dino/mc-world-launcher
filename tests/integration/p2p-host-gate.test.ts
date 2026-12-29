@@ -3,9 +3,10 @@ import type { AddressInfo, Server, Socket } from 'node:net'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { offlineUuid } from '../../src/core/offlineUuid'
 import { refuseNickname } from '../../src/core/services/Operators'
+import { GuestAgent } from '../../src/adapters/p2p/guestAgent'
 import { HostAgent } from '../../src/adapters/p2p/hostAgent'
 import { handshakePacket, loginStartPacket } from '../../src/adapters/p2p/mcHandshake'
 import type { PeerLike, SocketLike } from '../../src/adapters/p2p/rtc'
@@ -69,7 +70,8 @@ async function setup(mobPack = false, who: Who = {}) {
     guest.send(bytes)
     return { guest, host }
   }
-  return { agent, accepted, received, open, ws, dir }
+  const channel = (host: FakeChannel) => peers[0]!.ondatachannel?.({ channel: host })
+  return { agent, accepted, received, open, channel, ws, dir }
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -207,5 +209,68 @@ describe('host gate', () => {
     await wait(20)
     expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual({ t: 'signal', peer: 'p1', data: { sdp: { type: 'answer', sdp: 'v=0' } } })
     agent.stop()
+  })
+})
+
+describe('the list of mods', () => {
+  const ask = async (label = 'mods') => {
+    const s = await setup()
+    const [guest, host] = FakeChannel.pair(label), got: number[] = []
+    let closed = false
+    guest.onmessage = (ev) => got.push(...new Uint8Array(ev.data as ArrayBuffer))
+    guest.onclose = () => { closed = true }
+    s.channel(host)
+    return { agent: s.agent, got, closed: () => closed }
+  }
+
+  it('waits for the list and goes with its length first', async () => {
+    const a = await ask(), text = JSON.stringify({ v: 1, mods: ['ж'.repeat(20_000)] }), bytes = Buffer.from(text)
+    await wait(20)
+    expect([a.got.length, a.closed()]).toEqual([0, false])
+    a.agent.setMods(text)
+    await vi.waitFor(() => expect(a.got).toHaveLength(bytes.length + 4))
+    expect(Buffer.from(a.got).readUInt32BE(0)).toBe(bytes.length)
+    expect(Buffer.from(a.got.slice(4)).toString()).toBe(text)
+  })
+
+  it('closes the channel when there is no list, as an older launcher does with a channel it does not know', async () => {
+    const none = await ask(), unknown = await ask('something')
+    none.agent.setMods(null)
+    await vi.waitFor(() => expect([none.closed(), unknown.closed()]).toEqual([true, true]))
+  })
+})
+
+describe('the friend asks for the list of mods', () => {
+  async function guest(answer: (ch: FakeChannel) => void) {
+    const ws = new FakeWs(), made: { onopen: ((ev: unknown) => void) | null }[] = []
+    const pc = { ...fakePeer(), createDataChannel: (label: string) => {
+      const [mine, theirs] = FakeChannel.pair(label)
+      made.push(mine)
+      if (label === 'mods') setTimeout(() => answer(theirs), 5)
+      return mine
+    } }
+    const agent = new GuestAgent({
+      coordinatorUrl: 'https://coordinator.test', code: 'ABCDEFGH', ticket: 't', peer: () => pc, socket: () => ws, log: { info: () => undefined, warn: () => undefined }, onLost: () => undefined,
+      listen: async (cb) => { const s = createServer(cb); servers.push(s); await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r())); return s },
+    })
+    const connected = agent.connect()
+    ws.onmessage?.({ data: JSON.stringify({ t: 'welcome', peer: 'p' }) })
+    await vi.waitFor(() => expect(made).toHaveLength(1))
+    made[0]!.onopen?.({})
+    await connected
+    return agent
+  }
+  const length = (n: number) => { const view = new DataView(new ArrayBuffer(4)); view.setUint32(0, n); return view }
+
+  it('puts the pieces together', async () => {
+    const bytes = Buffer.from('{"имя":"длинное"}')
+    const agent = await guest((ch) => { ch.send(length(bytes.length)); ch.send(bytes.subarray(0, 5)); ch.send(bytes.subarray(5)) })
+    expect(await agent.mods()).toBe(bytes.toString())
+  })
+
+  it('gets nothing from an older launcher, a silent one and one that sends too much', async () => {
+    expect(await (await guest((ch) => ch.close())).mods()).toBeNull()
+    expect(await (await guest(() => undefined)).mods(30)).toBeNull()
+    expect(await (await guest((ch) => ch.send(length(2 ** 31)))).mods()).toBeNull()
   })
 })

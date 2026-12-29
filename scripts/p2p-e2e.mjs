@@ -5,10 +5,13 @@
 //
 //   pnpm exec electron-vite build --mode e2e
 //   node scripts/p2p-e2e.mjs [--version 26.3] [--type paper|vanilla|fabric] [--only srflx] [--keep]
+//   node scripts/p2p-e2e.mjs --type fabric --version 26.4 --mods [--shots <folder>]
 //
+// `--mods` puts Xaero's Minimap on the Fabric server and starts real Minecraft clients: a friend without any mods, a friend with another
+// version of Fabric API in `mods/`, and the host, whose game is refused first and then gets the mods from the banner.
 // `--only srflx` makes every launcher offer only its STUN (public) candidates, so the path must go through the NAT.
 import { spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -24,6 +27,9 @@ const only = opt('only', '')
 const keep = args.includes('--keep')
 // Also start real Minecraft clients: the host plays on its own server and both guests join through their launchers.
 const clients = args.includes('--clients')
+const withMods = args.includes('--mods')
+const shots = opt('shots', '')
+if (withMods && type !== 'fabric') throw new Error('--mods needs --type fabric')
 const realGame = join(homedir(), 'Library/Application Support/MC World Launcher/game')
 const electron = resolve('node_modules/.bin/electron')
 const main = resolve('out/main/index.js')
@@ -64,6 +70,14 @@ async function launch(name, port) {
       const msg = await new Promise((r) => waiting.set(myId, r))
       if (msg.result?.exceptionDetails) throw new Error(`${name}: ${JSON.stringify(msg.result.exceptionDetails).slice(0, 400)}`)
       return msg.result?.result?.value
+    }
+    inst.shot = async (file) => {
+      if (!shots) return
+      const myId = ++id
+      ws.send(JSON.stringify({ id: myId, method: 'Page.captureScreenshot', params: { format: 'png' } }))
+      const msg = await new Promise((r) => waiting.set(myId, r))
+      mkdirSync(shots, { recursive: true })
+      if (msg.result?.data) writeFileSync(join(shots, file), Buffer.from(msg.result.data, 'base64'))
     }
     // wait for the bridge
     for (let k = 0; k < 40 && !(await inst.eval('return !!window.launcher?.friends')); k++) await sleep(250)
@@ -114,6 +128,91 @@ async function login(port, protocol, name) {
   return r // 0x03 Set Compression or 0x02 Login Success: the server accepted the login start
 }
 
+// --- the mods of the server in real games ------------------------------------------------------------------------------
+const gameLog = (inst) => { try { return readFileSync(join(inst.userData, 'game', 'logs', 'latest.log'), 'utf8') } catch { return '' } }
+async function until(what, ms, check) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) { const value = await check(); if (value) return value }
+  throw new Error(`waited too long: ${what}`)
+}
+/** What the previous game wrote must not be taken for the next one. */
+const forgetLog = (inst) => rmSync(join(inst.userData, 'game', 'logs', 'latest.log'), { force: true })
+/** The mods of the running game, as Fabric Loader lists them. */
+const loaded = (inst) => gameLog(inst).split('\n').flatMap((line) => /^\s+- (xaerominimap|fabric-api|customskinloader|custom-skin-loader) (\S+)/.exec(line)?.slice(1, 3).join(' ') ?? [])
+async function stopGame(inst) {
+  await call(inst, 'game.stop()')
+  await until(`${inst.name} stops the game`, 40_000, async () => !['running', 'launching', 'stopping'].includes((await call(inst, 'game.state()')).kind))
+}
+async function playWithMods([host, g1, g2], id, code, names, own) {
+  // `0.169.5` of Fabric API: the server has a later one.
+  const mods = join(g2.userData, 'game', 'mods'), old = 'fabric-api-0.169.5+26.4.1.jar'
+  mkdirSync(mods, { recursive: true })
+  const bytes = Buffer.from(await (await fetch(`https://cdn.modrinth.com/data/P7dR8mSH/versions/tqkeSlzt/${encodeURIComponent(old)}`)).arrayBuffer())
+  writeFileSync(join(mods, old), bytes)
+  const joins = async (name) => (await call(host, `friends.serverLog(${id})`)).filter((l) => l.includes(`${name} joined the game`)).length
+  const states = new Map()
+  let watching = true
+  const watch = (async () => {
+    for (; watching; await sleep(60)) for (const g of [g1, g2]) {
+      const { mods: now } = (await call(g, 'friends.state()')).friends[0], seen = states.get(g.name) ?? []
+      states.set(g.name, seen)
+      if (now && seen.at(-1)?.state !== now.state) { seen.push(now); if (shots) await g.shot(`${g.name}-${now.state}.png`) }
+    }
+  })()
+  for (const g of [g1, g2]) await g.eval(`[...document.querySelectorAll('nav button, nav a')].find((b) => /Друзья/.test(b.textContent + b.ariaLabel))?.click()`)
+  const t0 = Date.now()
+  await Promise.all([g1, g2].map((g) => call(g, `friends.play(${JSON.stringify(code)})`)))
+  await until('both friends join', 240_000, async () => (await joins(names.guest1)) && (await joins(names.guest2)))
+  watching = false
+  await watch
+  await sleep(4000)
+  for (const g of [g1, g2]) step(`${g.name} is on the server`, {
+    seconds: Math.round((Date.now() - t0) / 1000), states: states.get(g.name), loaded: loaded(g), refused: /unknown remote registry/.test(gameLog(g)), folder: readdirSync(join(g.userData, 'game', 'mods')),
+  })
+  if (!readFileSync(join(mods, old)).equals(bytes)) throw new Error('the own mod of the player was changed')
+  await Promise.all([g1, g2].map(stopGame))
+
+  // The same friend plays alone: nothing of the server is in that game.
+  await call(g1, `settings.update({ selectedVersion: ${JSON.stringify(version)} })`)
+  forgetLog(g1)
+  await sleep(1000)
+  await until('the check of the version', 60_000, async () => (await call(g1, 'game.state()')).kind === 'idle')
+  await call(g1, 'game.primary()')
+  await until('a game without a server', 120_000, () => /Sound engine started/.test(gameLog(g1)))
+  const alone = loaded(g1)
+  step('guest1 plays alone', { loaded: alone })
+  if (alone.some((mod) => mod.startsWith('xaero'))) throw new Error('the mods of the server got into another game')
+  await stopGame(g1)
+
+  // The host has no list: the refusal and the banner. First a game in Russian with Fabric API alone, then one without any mods.
+  const refusal = async (what) => {
+    forgetLog(host)
+    await call(host, `friends.playOwn(${id})`)
+    const refused = await until('the refusal', 90_000, async () => { const s = await call(host, 'missingMods.state()'); return s?.status === 'ready' && s })
+    step(`the host is refused ${what}`, { refused, joined: await joins(names.host), said: gameLog(host).split('\n').filter((l) => /disconnected with reason/.test(l)) })
+  }
+  const hostMods = join(host.userData, 'game', 'mods'), options = join(host.userData, 'game', 'options.txt')
+  mkdirSync(hostMods, { recursive: true })
+  writeFileSync(join(hostMods, old), bytes)
+  writeFileSync(options, `${readFileSync(options, 'utf8')}lang:ru_ru\n`)
+  await refusal('with Fabric API, in Russian')
+  await stopGame(host)
+  await call(host, 'missingMods.dismiss()')
+  rmSync(join(hostMods, old))
+  await refusal('without mods')
+  await host.shot('host-refused.png')
+  await call(host, 'missingMods.install()')
+  step('the host installed the mods', { state: await call(host, 'missingMods.state()') })
+  await host.shot('host-installed.png')
+  await stopGame(host)
+  forgetLog(host)
+  const before = await joins(names.host)
+  await call(host, `friends.playOwn(${id})`)
+  await until('the host joins', 180_000, async () => (await joins(names.host)) > before)
+  await sleep(4000)
+  step('the host is on the server', { loaded: loaded(host), refused: /unknown remote registry/.test(gameLog(host)), running: (await own()).status })
+  await stopGame(host)
+}
+
 // --- the run ----------------------------------------------------------------------------------------------------------
 const report = { version, type, only: only || 'all', steps: [] }
 const step = (name, data) => { report.steps.push({ name, ...data }); log(name, JSON.stringify(data)) }
@@ -127,6 +226,10 @@ try {
   await call(host, `friends.create('E2E', ${JSON.stringify({ version, type, gameMode: 'creative', difficulty: 'peaceful', pvp: false, maxPlayers: 8 })}, true)`)
   const own = async () => (await call(host, 'friends.state()')).servers[0]
   const id = JSON.stringify((await own()).id)
+  if (withMods) {
+    await call(host, `friends.addonChange(${id}, { action: 'install', project: '1bokaNcj' })`)
+    step('mods on the server', { files: readdirSync(join(host.userData, 'servers', JSON.parse(id), 'mods')) })
+  }
   await call(host, `friends.start(${id})`)
   let code = null
   const startT = Date.now()
@@ -180,7 +283,7 @@ try {
     const p2p = join(inst.userData, 'logs', 'p2p.jsonl')
     if (existsSync(p2p)) step(`p2p.jsonl ${inst.name}`, { lines: readFileSync(p2p, 'utf8').trim().split('\n').map((x) => JSON.parse(x)) })
   }
-  if (clients) {
+  if (clients || withMods) {
     // Each instance gets an APFS clone of this Mac's installed game (instant, copy-on-write): nothing is downloaded twice
     // and the real game folder is never touched.
     for (const inst of [host, g1, g2]) {
@@ -194,6 +297,9 @@ try {
       await call(inst, `settings.update(${JSON.stringify({ gameDir, memoryMb: 2048 })})`)
     }
     step('game folders cloned', {})
+  }
+  if (withMods) await playWithMods([host, g1, g2], id, code, names, own)
+  if (clients) {
     await call(host, `friends.playOwn(${id})`)
     await call(g1, `friends.play(${JSON.stringify(code)})`)
     await call(g2, `friends.play(${JSON.stringify(code)})`)
@@ -220,9 +326,11 @@ try {
   // The host gets the rights back on joining under it, which nobody does here.
   const ops = () => JSON.parse(readFileSync(join(host.userData, 'servers', JSON.parse(id), 'ops.json'), 'utf8')).map((e) => e.name)
   const opsBefore = ops()
+  // After a real game the launcher has closed the connection.
+  const again = await call(g2, `friends.connect(${JSON.stringify(code)})`)
   await call(host, `session.setNickname(${JSON.stringify(names.guest2)})`)
   for (let i = 0; i < 20 && ops().length; i++) await sleep(500)
-  const taken = await login(ports[1], protocol, names.guest2).then(describeLogin, (e) => `closed (${e.message})`)
+  const taken = await login(again, protocol, names.guest2).then(describeLogin, (e) => `closed (${e.message})`)
   step('the host took the nickname of guest2', { opsBefore, opsAfter: ops(), guest2: taken })
   if (opsBefore.join() !== names.host || ops().length) throw new Error('ops.json does not follow the nickname of the host')
   if (!taken.startsWith('disconnect: {"text":"Это ник хозяина')) throw new Error('a friend was not refused under the nickname of the host')
@@ -239,6 +347,7 @@ try {
     if (existsSync(f)) console.log(`--- ${inst.name} launcher.log (tail)\n${readFileSync(f, 'utf8').split('\n').slice(-40).join('\n')}`)
   }
 } finally {
+  if (clients || withMods) await Promise.all(instances.map((inst) => Promise.race([call(inst, 'game.stop()').catch(() => undefined), sleep(5000)])))
   for (const inst of instances) inst.child.kill()
   await sleep(1000)
   if (!keep) for (const inst of instances) rmSync(inst.userData, { recursive: true, force: true })

@@ -3,7 +3,8 @@ import type { FromGuest, SignalData, ToGuest } from '@shared/p2pProtocol'
 import { STUN_SERVERS, describePath } from '@shared/p2pProtocol'
 import type { PathInfo } from '@shared/friends'
 import { iceFailureReason, selectedPath } from './diagnose'
-import { pipe } from './pipe'
+import { MAX_FRIEND_MODS_BYTES } from '@shared/friendMods'
+import { pipe, toBytes } from './pipe'
 import { LocalCandidates, RemoteCandidates } from './candidates'
 import type { NetDiagnostics } from './candidates'
 import type { ChannelLike, NetLog, PeerFactory, PeerLike, SocketFactory, SocketLike } from './rtc'
@@ -192,6 +193,41 @@ export class GuestAgent {
     if (!('candidate' in data)) return
     if (data.candidate) this.remote.add(data.candidate.candidate)
     await pc.addIceCandidate(data.candidate).catch((e: unknown) => this.o.log.warn('p2p guest: bad remote candidate', { error: String(e) }))
+  }
+
+  /** The host's list of mods for friends, as it came. null — an older launcher closes the channel it does not know. */
+  mods(timeoutMs = 45_000): Promise<string | null> {
+    const pc = this.pc
+    if (!pc || this.closed) return Promise.resolve(null)
+    return new Promise((resolve) => {
+      const ch = pc.createDataChannel('mods', { ordered: true }), parts: Uint8Array[] = []
+      ch.binaryType = 'arraybuffer'
+      this.channels.add(ch)
+      let size = 0, length = -1
+      const finish = (text: string | null, why?: string) => {
+        clearTimeout(timer)
+        ch.onclose = null
+        ch.onmessage = null
+        this.channels.delete(ch)
+        ch.close()
+        this.o.log.info('p2p guest: mods of the server', { code: this.o.code, answer: why ?? `${size} bytes` })
+        resolve(text)
+      }
+      const timer = setTimeout(() => finish(null, 'no answer'), timeoutMs)
+      ch.onclose = () => finish(null, 'no list')
+      ch.onmessage = (ev) => {
+        const bytes = toBytes(ev.data)
+        if (!bytes) return
+        if (length < 0) {
+          length = bytes.length === 4 ? new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0) : Infinity
+          if (length > MAX_FRIEND_MODS_BYTES) finish(null, 'too long')
+          return
+        }
+        parts.push(bytes)
+        size += bytes.length
+        if (size >= length) finish(size === length ? Buffer.concat(parts).toString('utf8') : null)
+      }
+    })
   }
 
   /** One TCP connection of the local game: a new data channel to the host. */

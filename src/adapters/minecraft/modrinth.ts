@@ -67,7 +67,7 @@ const versionSchema = z.object({
 })
 export type ModDependency = z.infer<typeof dependencySchema>
 export type ModVersion = z.infer<typeof versionSchema>
-type ModFile = z.infer<typeof fileSchema>
+export type ModFile = z.infer<typeof fileSchema>
 
 function project(id: string, value: z.infer<typeof projectSchema>, kind?: SourceKind): CatalogMod {
   return {
@@ -105,8 +105,11 @@ export function jarFile(version: ModVersion, extension = '.jar'): ModFile | unde
 export class Modrinth {
   constructor(private readonly request: typeof fetch = fetch) {}
 
-  private async json<T>(path: string, schema: z.ZodType<T>): Promise<T> {
-    const response = await this.request(API + path, { headers, redirect: 'error', signal: AbortSignal.timeout(15_000) })
+  private async json<T>(path: string, schema: z.ZodType<T>, body?: object): Promise<T> {
+    const response = await this.request(API + path, {
+      headers: body ? { ...headers, 'Content-Type': 'application/json' } : headers, redirect: 'error', signal: AbortSignal.timeout(15_000),
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+    })
     if (!response.ok) {
       await response.body?.cancel()
       throw new LauncherError('DOWNLOAD_FAILED', { details: `Modrinth HTTP ${response.status}` })
@@ -158,6 +161,26 @@ export class Modrinth {
     return this.json(`/version/${id}`, versionSchema)
   }
 
+  /** The Fabric files with exactly these SHA-512; a file Modrinth does not know is not there. */
+  async byHash(hashes: readonly string[]): Promise<Map<string, { version: ModVersion; file: ModFile }>> {
+    const found = new Map<string, { version: ModVersion; file: ModFile }>()
+    if (!hashes.length) return found
+    const answer = await this.json('/version_files', z.record(z.string(), z.unknown()), { hashes, algorithm: 'sha512' })
+    for (const hash of hashes) {
+      const version = versionSchema.safeParse(answer[hash]).data
+      const file = version?.files.find((one) => one.hashes.sha512 === hash && cdnUrl(one.url) && one.size <= MAX_FILE)
+      if (version?.loaders.includes('fabric') && file) found.set(hash, { version, file })
+    }
+    return found
+  }
+
+  /** The projects that do not work in the game, only on a server. */
+  async serverOnly(ids: readonly string[]): Promise<Set<string>> {
+    if (!ids.length) return new Set()
+    const projects = await this.json(`/projects?${new URLSearchParams({ ids: JSON.stringify(ids) })}`, z.array(z.object({ id: modIdSchema, client_side: z.string().nullish() })))
+    return new Set(projects.filter((one) => one.client_side === 'unsupported').map((one) => one.id))
+  }
+
   async latest(id: string, gameVersion: string, kind: SourceKind = 'mod'): Promise<ModVersion | undefined> {
     const loaders = LOADERS[kind]
     const params = new URLSearchParams({ ...(loaders.length ? { loaders: JSON.stringify(loaders) } : {}), game_versions: JSON.stringify([gameVersion]) })
@@ -170,8 +193,9 @@ export class Modrinth {
       .sort((a, b) => priority[a.version_type] - priority[b.version_type] || rank(a) - rank(b) || Date.parse(b.date_published) - Date.parse(a.date_published))[0]
   }
 
-  async download(file: ModFile, destination: string): Promise<void> {
-    const signal = AbortSignal.timeout(120_000)
+  /** `onBytes` — how many more have come. */
+  async download(file: ModFile, destination: string, cancel?: AbortSignal, onBytes?: (count: number) => void): Promise<void> {
+    const timeout = AbortSignal.timeout(120_000), signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout
     const response = await this.request(file.url, { headers, redirect: 'error', signal })
     if (!response.ok || !response.body) {
       await response.body?.cancel()
@@ -184,6 +208,7 @@ export class Modrinth {
         size += chunk.length
         if (size > file.size) return callback(new LauncherError('CHECKSUM_MISMATCH'))
         hash.update(chunk)
+        onBytes?.(chunk.length)
         callback(null, chunk)
       },
     })

@@ -28,11 +28,12 @@ import { FriendsScreen } from './FriendsScreen'
 import type { FriendsState } from '@shared/friends'
 import type { ExternalServersState } from '@shared/externalServers'
 import { ExternalServers } from '../components/ExternalServers'
+import { MissingModsBanner, UnknownModsDialog } from '../components/ServerMods'
 import { LocalServers } from '../components/LocalServers'
 import { Navigation } from '../components/Navigation'
 import type { Destination } from '../components/Navigation'
 import { UpdateBanner, updateBannerState } from '../components/UpdateBanner'
-import { useFriendsPolling, usePlayerNames } from '../hooks/useLauncher'
+import { useFriendsPolling, useMissingMods, usePlayerNames } from '../hooks/useLauncher'
 import { useAccountHead } from '../hooks/useAccountHead'
 import { t } from '../i18n/t'
 
@@ -258,6 +259,8 @@ export default function PlayScreen({
   const noVersions = Boolean(versions && versions.items.length === 0)
   const showLog = Boolean(logScreen)
   const banner = updateBannerState(update)
+  const missingMods = useMissingMods(bridge)
+  const undecided = friends?.friends.find((friend) => friend.mods?.state === 'unknown')
   const releaseIds = releases?.items.map((item) => item.id)
   useFriendsPolling(bridge, !showLog && (destination === 'friends' || tab === 'local'))
 
@@ -325,6 +328,7 @@ export default function PlayScreen({
           </ServersPanel>
         )}
       </div>
+      {undecided && <UnknownModsDialog bridge={bridge} friend={undecided} onPlay={(without) => launch(() => bridge.friends.play(undecided.code, without))} />}
       {activeAccount && accountBlocked && (
         <AccountNotice
           id={noticeId}
@@ -351,6 +355,8 @@ export default function PlayScreen({
               : undefined
           }
         />
+      ) : missingMods ? (
+        <MissingModsBanner bridge={bridge} missing={missingMods} />
       ) : cached ? (
         <OfflineBanner />
       ) : (

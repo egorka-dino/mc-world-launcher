@@ -3,6 +3,7 @@ import type { ErrorCode } from '@shared/errors'
 import type { AppInfo, IpcResult, LauncherBridge, Unsubscribe } from '@shared/ipc'
 import type { GameState, InstallStatus } from '@shared/lifecycle'
 import type { ExternalServersState } from '@shared/externalServers'
+import type { MissingModsState } from '@shared/friendMods'
 import type { FriendsState } from '@shared/friends'
 import type { ServerListState } from '@shared/servers'
 import type { SessionSummary } from '@shared/session'
@@ -190,6 +191,11 @@ export function useFriendsPolling(bridge: LauncherBridge, shown: boolean) {
   useEffect(() => {
     if (shown) return startPolling(() => invoke(bridge.friends.refresh), documentPollerEnv(), FRIENDS_STATUS_INTERVAL_MS)
   }, [bridge, shown])
+}
+
+/** The mods a server has refused the game without. */
+export function useMissingMods(bridge: LauncherBridge) {
+  return useBridgeValue<MissingModsState | null>(bridge.missingMods.state, bridge.on.missingMods).value
 }
 
 /** Third-party servers: the state from main, kept current by its pushes. */

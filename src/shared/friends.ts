@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { AddonsSummary } from './addons'
 import type { PublicError } from './errors'
+import type { FriendModsState } from './friendMods'
 import { NICKNAME_RE, normalizeInviteCode } from './p2pProtocol'
 import type { PathInfo, ServerType } from './p2pProtocol'
 import { SUPPORTED_VERSIONS } from './versions'
@@ -126,6 +127,8 @@ export interface FriendServer {
   /** null = not checked yet / coordinator unreachable. */
   online: boolean | null
   connection: FriendConnection
+  /** The mods for this server, from the press of Play until the game ends. */
+  mods?: FriendModsState | undefined
 }
 
 export interface FriendsState {

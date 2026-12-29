@@ -65,6 +65,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
       change: async () => ({ supported: true, items: [], shaders: [], resourcepacks: [] }),
     },
     plugins: { list: async () => null },
+    missingMods: { state: () => null, install: vi.fn(), dismiss: vi.fn() } as never,
     configs: { list: async () => [], read: vi.fn(), save: vi.fn(), restore: vi.fn() },
     versions: { list: spies.list, getMeta: vi.fn() } as unknown as VersionService,
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
@@ -419,6 +420,7 @@ describe('preload bridge', () => {
     await b.friends.start('srv'); await b.friends.stop('srv'); await b.friends.remove('srv'); await b.friends.site('srv', true); await b.friends.operator('srv', 'Alex', true); await b.friends.playOwn('srv'); await b.friends.serverLog('srv')
     await b.friends.openServerDir('srv'); await b.friends.add('P9MXR4TA'); await b.friends.forget('P9MXR4TA'); await b.friends.refresh()
     await b.friends.connect('P9MXR4TA'); await b.friends.play('P9MXR4TA'); await b.friends.disconnect('P9MXR4TA')
+    await b.missingMods.state(); await b.missingMods.install(); await b.missingMods.dismiss()
     await b.external.state(); await b.external.refresh(true); await b.external.add('play.example.com'); await b.external.play('play.example.com')
     await b.external.update('play.example.com', 'Мой', null); await b.external.remove('play.example.com')
   }
@@ -437,7 +439,7 @@ describe('preload bridge', () => {
     expect(payload['game:playServer']).toEqual({ serverId: 'srv-1' })
     expect(payload['game:primary']).toBeUndefined()
     expect(payload['friends:create']).toEqual({ name: 'Мир', config: expect.objectContaining({ version: '26.3' }), acceptEula: true })
-    expect(payload['friends:play']).toEqual({ code: 'P9MXR4TA' })
+    expect(payload['friends:play']).toEqual({ code: 'P9MXR4TA', without: [] })
     expect(payload['wardrobe:list']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'skins', cursor: null })
     expect(payload['wardrobe:texture']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', revision: 3 })
     expect(payload['wardrobe:select']).toEqual({ accountId: '336edf2f-5440-3042-a4c9-f112227e3de9', kind: 'capes', id: null, previousId: '7c9e6679-7425-40de-944b-e07fc1f90ae7' })
@@ -445,7 +447,7 @@ describe('preload bridge', () => {
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'configs', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'mods', 'on', 'plugins', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'configs', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'missingMods', 'mods', 'on', 'plugins', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 
@@ -453,7 +455,7 @@ describe('preload bridge', () => {
     const { ipc, listeners } = fakeIpc()
     const b = createBridge(ipc)
     const got: unknown[] = []
-    const offs = [b.on.resume(() => got.push('resume')), b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world')), b.on.friendsState((s) => got.push(s)), b.on.friendsOpen(() => got.push('friends')), b.on.externalState((s) => got.push(s))]
+    const offs = [b.on.resume(() => got.push('resume')), b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world')), b.on.friendsState((s) => got.push(s)), b.on.friendsOpen(() => got.push('friends')), b.on.externalState((s) => got.push(s)), b.on.missingMods((s) => got.push(s))]
     expect([...listeners.keys()].sort()).toEqual([...PUSH_CHANNELS].sort())
     for (const l of listeners.get('game:log')!) l({}, ['a'] as never)
     expect(got).toEqual([['a']])

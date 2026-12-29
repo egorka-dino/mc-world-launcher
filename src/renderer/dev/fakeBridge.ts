@@ -1,3 +1,4 @@
+import type { MissingModsState } from '@shared/friendMods'
 import { ERROR_CODES, publicError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { ipcPayloadSchemas } from '@shared/ipc'
@@ -91,6 +92,14 @@ const launcherLog = [
 export function createFakeBridge(initial: GameState = { kind: 'idle', install: 'missing' }) {
   const fakeFriends = createFakeFriends(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('friends'))
   const fakeExternal = createFakeExternal(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('external'))
+  // `?missing=found|unknown`: a server has just refused the game without its mods.
+  const missing = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('missing')
+  let missingMods: MissingModsState | null = missing ? { mods: [{ id: 'xaerominimap', title: missing === 'found' ? "Xaero's Minimap" : null }], status: 'ready' } : null
+  const missingListeners = new Set<(state: MissingModsState | null) => void>()
+  const setMissingMods = (next: MissingModsState | null) => {
+    missingMods = next
+    for (const cb of missingListeners) cb(next)
+  }
   let game = initial
   let install = game.kind === 'idle' ? game.install : 'missing'
   let missingJava = false
@@ -436,7 +445,26 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     },
     friends: fakeFriends.friends,
     external: fakeExternal.external,
+    missingMods: {
+      state: async () => ok(missingMods),
+      install: async () => {
+        for (const progress of [0.2, 0.6, 1]) {
+          setMissingMods({ mods: missingMods!.mods, status: 'installing', progress })
+          await new Promise((resolve) => setTimeout(resolve, 400))
+        }
+        setMissingMods({ mods: missingMods!.mods, status: 'installed' })
+        return ok(undefined)
+      },
+      dismiss: async () => {
+        setMissingMods(null)
+        return ok(undefined)
+      },
+    },
     on: {
+      missingMods: (cb) => {
+        missingListeners.add(cb)
+        return () => missingListeners.delete(cb)
+      },
       resume: () => () => undefined,
       externalState: fakeExternal.subscribe,
       friendsState: fakeFriends.subscribe,

@@ -6,12 +6,14 @@ import type { AddonChange, ServerAddon } from '@shared/addons'
 import { LauncherError, isLauncherError } from '@shared/errors'
 import { pluginSlug } from '@shared/mods'
 import type { AddonKind } from '@shared/mods'
+import { MAX_FRIEND_MODS, friendModSchema } from '@shared/friendMods'
+import type { FriendMod } from '@shared/friendMods'
 import type { AddonMove, AddonServer, AddonsPort, ConfigOwner } from '@core/services/Addons'
 import { MAX_MODS, addPlugin, addProject, conflict, installedSchema, missing as absent, requires, unavailable, writeAtomic } from '../minecraft/modSet'
 import type { ModEntry, PluginSource } from '../minecraft/modSet'
 import { modHashSchema } from '../minecraft/modrinth'
 import type { Modrinth } from '../minecraft/modrinth'
-import { readJar } from './jarInfo'
+import { BUILT_IN, readJar } from './jarInfo'
 import type { JarInfo } from './jarInfo'
 import { isHeld, patiently, realFolder as plainFolder } from './ownServerFiles'
 import { MOB_PLUGINS, PLUGINS, mobPluginOf } from './paperServer'
@@ -25,8 +27,6 @@ const MAX_FILE = 256 * 1024 * 1024
 /** Fabric and Paper load only `.jar`; the others are turned off. `.2.disabled` — the name was taken (see `putAside`). */
 const ON = /\.jar$/, OFF = /\.jar(?:\.\d+)?\.disabled$/
 const DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i
-/** Part of the server or of Fabric itself. */
-const BUILT_IN = new Set(['minecraft', 'java', 'fabricloader', 'fabric-loader', 'mixinextras'])
 
 /** Never leads out of a folder, whoever has written the manifest. */
 const nameSchema = z.string().min(1).max(255).refine((name) => !/[\\/:\0]/.test(name) && name !== '.' && name !== '..')
@@ -155,6 +155,33 @@ export class ServerAddons implements AddonsPort {
   async owners(server: AddonServer): Promise<ConfigOwner[]> {
     const found = await this.locked(server.dir, async () => this.view(server, await this.manifest(server.dir)))
     return found.map((f) => ({ key: f.file, ids: f.info?.ids ?? [], name: f.info?.name ?? '', enabled: isOn(f), locked: server.mobs && pinnedOf(f) !== undefined, files: f.item?.project?.config }))
+  }
+
+  /**
+   * Everything that works in the game too, whether Modrinth calls it required for the game or not: a mod may add things to the registries, and
+   * then nobody gets in without it. Only what is certainly for the server alone stays out, unless one of the others cannot start without it.
+   */
+  async forFriends(server: AddonServer): Promise<FriendMod[] | null> {
+    if (server.kind !== 'server-mod') return null
+    const found = await this.locked(server.dir, async () => this.view(server, await this.manifest(server.dir)))
+    const on = found.flatMap((f) => (isOn(f) && f.info && !f.info.client && !f.info.server ? [{ ...f, info: f.info }] : []))
+    // Without Modrinth the list is only longer than it has to be.
+    const known = await this.source.byHash(on.map((f) => f.hash)).catch(() => new Map<string, never>())
+    const alone = await this.source.serverOnly([...new Set([...known.values()].map(({ version }) => version.project_id))]).catch(() => new Set<string>())
+    const serverOnly = (f: Found): boolean => {
+      const project = f.item?.project, version = known.get(f.hash)?.version
+      return version ? alone.has(version.project_id) : project !== undefined && pluginSlug(project.id) !== null && project.friends !== true
+    }
+    const needed = new Set(on.filter((f) => !serverOnly(f)))
+    // A set grows while it is walked, so the needs of the needs come too.
+    for (const f of needed) for (const id of f.info.needs) {
+      if (![...needed].some((other) => answersTo(other.info, id))) for (const other of on) if (answersTo(other.info, id)) needed.add(other)
+    }
+    return [...needed].flatMap((f) => {
+      const version = known.get(f.hash)?.version
+      const mod = friendModSchema.safeParse({ id: f.info.ids[0], name: f.info.name, version: f.info.version, sha512: f.hash, project: version?.project_id ?? null, versionId: version?.id ?? null })
+      return mod.success ? [mod.data] : []
+    }).slice(0, MAX_FRIEND_MODS)
   }
 
   private missing(one: Found, on: Found[]): string[] {

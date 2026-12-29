@@ -36,7 +36,7 @@ const addon = (mod: CatalogMod, patch: Partial<ServerAddon> = {}): ServerAddon =
 const fromLauncher = (title: string, version: string): ServerAddon => ({ file: `${title}.jar`, id: null, title, description: '', icon: null, version, enabled: true, source: 'launcher', friends: false, missing: [] })
 
 /**
- * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed|crashed|rows` picks a start state;
+ * `pnpm dev:ui` stand-in for the friends servers. `?friends=empty|host|running|failed|crashed|rows|mods|mods-failed|mods-unknown|mods-replaced` picks a start state;
  * buttons then walk through the real sequence (create → prepare → start → friends connect).
  */
 export function createFakeFriends(scenario: string | null): { friends: LauncherBridge['friends']; subscribe: LauncherBridge['on']['friendsState'] } {
@@ -59,6 +59,15 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
       ],
       friends: [],
     }
+  }
+  if (scenario?.startsWith('mods')) {
+    const mods = {
+      mods: { state: 'installing' as const, done: 2_900_000, total: 4_600_000 },
+      'mods-failed': { state: 'failed' as const, error: publicError('SERVER_MODS_FAILED') },
+      'mods-unknown': { state: 'unknown' as const, mods: [{ id: 'castle_blocks', name: 'Castle Blocks' }, { id: 'our-mobs', name: 'Наши мобы' }] },
+      'mods-replaced': { state: 'ready' as const, replaced: ['Fabric API'] },
+    }[scenario]
+    state = { ...state, friends: state.friends.map((f, i) => (i === 0 ? { ...f, connection: { state: 'connected' as const, port: 51234 }, mods } : f)) }
   }
   if (scenario === 'host' || scenario === 'crashed') state = { ...state, servers: [hosted({}), mobs, old] }
   if (scenario === 'running' || scenario === 'failed') {
@@ -194,7 +203,7 @@ export function createFakeFriends(scenario: string | null): { friends: LauncherB
       return r.ok ? ok(undefined) : r
     },
     disconnect: async (code) => {
-      setFriend(code, { connection: { state: 'idle' } })
+      setFriend(code, { connection: { state: 'idle' }, mods: undefined })
       return ok(undefined)
     },
   }

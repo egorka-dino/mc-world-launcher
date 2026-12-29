@@ -21,12 +21,13 @@ export function createNetWorker(
     info: (msg, data) => emit({ t: 'log', level: 'info', msg, data }),
     warn: (msg, data) => emit({ t: 'log', level: 'warn', msg, data }),
   }
-  let host: HostAgent | null = null
+  let host: HostAgent | null = null, hostCode = ''
   const guests = new Map<string, GuestAgent>()
 
   return (cmd) => {
     if (cmd.t === 'host-start') {
       host?.stop()
+      hostCode = cmd.code
       host = new HostAgent({
         coordinatorUrl: cmd.coordinatorUrl, code: cmd.code, hostToken: cmd.hostToken, serverPort: cmd.serverPort, mobPack: cmd.mobPack,
         peer: rtc.peer, socket: rtc.socket, log, onlyCandidates: cmd.onlyCandidates, diag,
@@ -37,6 +38,8 @@ export function createNetWorker(
       host.start()
     } else if (cmd.t === 'host-nickname') {
       host?.setHostNickname(cmd.nickname)
+    } else if (cmd.t === 'host-mods') {
+      if (hostCode === cmd.code) host?.setMods(cmd.mods)
     } else if (cmd.t === 'host-stop') {
       host?.stop()
       host = null
@@ -66,6 +69,11 @@ export function createNetWorker(
           })
         },
       )
+    } else if (cmd.t === 'guest-mods') {
+      const answer = (mods: string | null) => emit({ t: 'guest-mods', id: cmd.id, mods })
+      const guest = guests.get(cmd.code)
+      if (guest) guest.mods().then(answer, () => answer(null))
+      else answer(null)
     } else if (cmd.t === 'guest-close') {
       guests.get(cmd.code)?.close()
       guests.delete(cmd.code)

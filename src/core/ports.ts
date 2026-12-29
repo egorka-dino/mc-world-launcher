@@ -150,6 +150,8 @@ export interface LaunchRequest {
   server?: JoinTarget | undefined
   seedWorld?: SeedWorld
   fabricModsFile?: string
+  /** Instead of `mods/` in the game folder, for this launch only. */
+  fabricModsFolder?: string
 }
 
 export interface GameProcessHandle {

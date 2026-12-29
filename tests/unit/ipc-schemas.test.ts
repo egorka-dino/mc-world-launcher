@@ -45,7 +45,7 @@ const valid: Record<IpcPayloadChannel, unknown> = {
   'friends:add': { code: 'https://example.workers.dev/j/ABCD-EFGH' },
   'friends:forget': { code: 'ABCDEFGH' },
   'friends:connect': { code: 'ABCDEFGH' },
-  'friends:play': { code: 'ABCDEFGH' },
+  'friends:play': { code: 'ABCDEFGH', without: ['castle_blocks'] },
   'friends:disconnect': { code: 'ABCDEFGH' },
   'external:refresh': { force: false },
   'external:add': { address: 'Play.Example.com:25565' },
