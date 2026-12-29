@@ -297,7 +297,7 @@ Right `Sheet`, 560 px (full width < 900 px). Title "Журнал". Tabs: **Иг�
 │            Папка игры                                                 │
 │            [~/Library/Application Support/MC World Launcher/game]     │
 │            [Изменить…] [Открыть папку]                                │
-│            Миры и скриншоты хранятся здесь. Лаунчер их не удаляет.    │
+│            Миры и скриншоты хранятся здесь.                          │
 │            ────────────────────────────────────────                   │
 │            Версии                                                     │
 │            [ ○] Показывать непроверенные версии                       │
@@ -443,7 +443,7 @@ Skins are chosen on the MC-World site; the launcher only shows them. No setting,
 | `settings.javaOk` | Java {major} · {arch} подходит | Java {major} · {arch} works |
 | `settings.choose` | Выбрать… | Choose… |
 | `settings.gameDir` | Папка игры | Game folder |
-| `settings.gameDirHint` | Миры и скриншоты хранятся здесь. Лаунчер их не удаляет. | Worlds and screenshots live here. The launcher never deletes them. |
+| `settings.gameDirHint` | Миры и скриншоты хранятся здесь. | Worlds and screenshots live here. |
 | `settings.change` | Изменить… | Change… |
 | `settings.openFolder` | Открыть папку | Open folder |
 | `settings.versions` | Версии | Versions |

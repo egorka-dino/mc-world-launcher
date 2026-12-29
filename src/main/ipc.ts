@@ -3,7 +3,7 @@ import type { ZodType } from 'zod'
 import { LauncherError, toPublicError } from '@shared/errors'
 import type { PublicError } from '@shared/errors'
 import { INVOKE_CHANNELS, ipcPayloadSchemas } from '@shared/ipc'
-import type { AppInfo, InvokeChannel, IpcPayloadChannel, IpcResult } from '@shared/ipc'
+import type { AppInfo, InvokeChannel, IpcPayload, IpcPayloadChannel, IpcResult } from '@shared/ipc'
 import type { SettingsPatch } from '@shared/settings'
 import type { ResourcePackChoice } from '@shared/resourcePacks'
 import type { SeedWorld, SeedWorldLink } from '@shared/seedWorld'
@@ -21,6 +21,7 @@ import type { AddonChange } from '@shared/addons'
 import type { ConfigTarget } from '@shared/configs'
 import type { PluginKind } from '@shared/plugins'
 import type { CatalogTranslationRequest, ModChange, ModDetailsRequest, ModSearch } from '@shared/mods'
+import type { Screenshots } from './screenshots'
 
 /** What the handlers need from the host (native dialogs, opening folders): faked in tests, Electron in production. */
 export interface PlatformApi {
@@ -49,6 +50,7 @@ export interface IpcDeps {
   diagnostics: DiagnosticsService
   update: UpdateController
   platform: PlatformApi
+  screenshots: Pick<Screenshots, 'list' | 'image' | 'copy' | 'reveal' | 'trash' | 'openFolder'>
   redact: (text: string) => string
   /** Remember a Java the player chose in the native dialog (the only way a custom Java becomes runnable). */
   approveJava: (path: string) => void
@@ -211,6 +213,12 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       await mkdir(dir, { recursive: true })
       await d.platform.openPath(dir)
     }),
+    'screenshots:list': plain(() => d.screenshots.list()),
+    'screenshots:image': guarded('screenshots:image', ({ id, size }: IpcPayload<'screenshots:image'>) => d.screenshots.image(id, size)),
+    'screenshots:copy': guarded('screenshots:copy', ({ id }: IpcPayload<'screenshots:copy'>) => d.screenshots.copy(id)),
+    'screenshots:reveal': guarded('screenshots:reveal', ({ id }: IpcPayload<'screenshots:reveal'>) => d.screenshots.reveal(id)),
+    'screenshots:trash': guarded('screenshots:trash', ({ id }: IpcPayload<'screenshots:trash'>) => d.screenshots.trash(id)),
+    'screenshots:openFolder': plain(() => d.screenshots.openFolder()),
     'diag:collect': plain(() => d.diagnostics.collect(d.controller.state())),
     'update:state': plain(() => d.update.state()),
     'update:check': plain(() => d.update.check()),

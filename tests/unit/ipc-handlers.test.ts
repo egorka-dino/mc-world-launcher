@@ -71,6 +71,14 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     java: { detect: vi.fn(async () => []), validateCustom: spies.validateCustom } as unknown as JavaService,
     servers: { state: () => EMPTY_SERVER_LIST_STATE, refresh: spies.serversRefresh, refreshStatuses: spies.serversRefreshStatuses, find: () => undefined, onChange: () => () => undefined, syncGameDir: async () => undefined, reservedAddresses: () => [] } as ServerService,
     platform: { pickJava: async () => '/x/java', pickGameDir: async () => null, pickAddon: async () => null, openPath: spies.openPath },
+    screenshots: {
+      list: async () => [],
+      image: vi.fn(),
+      copy: vi.fn(),
+      reveal: vi.fn(),
+      trash: vi.fn(),
+      openFolder: vi.fn(),
+    },
     update: {
       state: () => ({ kind: 'idle' }),
       check: spies.updateCheck,
@@ -373,6 +381,20 @@ describe('update channels', () => {
   })
 })
 
+describe('screenshot IPC', () => {
+  it('refuses paths in place of or alongside IDs', async () => {
+    const { d, handlers } = deps()
+    const id = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
+    for (const payload of [{ id: '../secret.png' }, { id, path: '../secret.png' }]) {
+      expect(await handlers['screenshots:trash'](payload)).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
+    }
+    expect(await handlers['screenshots:image']({ id, size: 'full', path: '../secret.png' }))
+      .toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
+    expect(d.screenshots.trash).not.toHaveBeenCalled()
+    expect(d.screenshots.image).not.toHaveBeenCalled()
+  })
+})
+
 describe('preload bridge', () => {
   function fakeIpc() {
     const calls: [string, unknown[]][] = []
@@ -411,6 +433,8 @@ describe('preload bridge', () => {
     const item = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
     await b.wardrobe.list(account, 'skins', null); await b.wardrobe.texture(account, 'capes', item, 3)
     await b.wardrobe.select(account, 'capes', null, item)
+    await b.screenshots.list(); await b.screenshots.image(item, 'thumbnail'); await b.screenshots.openFolder()
+    await b.screenshots.copy(item); await b.screenshots.reveal(item); await b.screenshots.trash(item)
     const cfg = { version: '26.3', type: 'vanilla', gameMode: 'survival', difficulty: 'normal', pvp: true, maxPlayers: 8 } as const
     await b.friends.state(); await b.friends.create('Мир', cfg, true); await b.friends.update('srv', cfg)
     await b.friends.restart('srv-1')
@@ -434,6 +458,7 @@ describe('preload bridge', () => {
     expect(payload['plugins:list']).toEqual({ kind: 'server-mod', version: '26.3' })
     expect(payload['configs:save']).toEqual({ target: { kind: 'server', id: 'srv-1' }, path: 'config/a.yml', revision: 'r', text: 'a: 1', force: false })
     expect(payload['java:validate']).toEqual({ path: '/x' })
+    expect(payload['screenshots:image']).toEqual({ id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', size: 'thumbnail' })
     expect(payload['versions:list']).toEqual({ includeUnverified: false })
     expect(payload['diag:recentLog']).toEqual({ lines: 5 })
     expect(payload['game:playServer']).toEqual({ serverId: 'srv-1' })
@@ -447,7 +472,7 @@ describe('preload bridge', () => {
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'configs', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'missingMods', 'mods', 'on', 'plugins', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'configs', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'missingMods', 'mods', 'on', 'plugins', 'screenshots', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 

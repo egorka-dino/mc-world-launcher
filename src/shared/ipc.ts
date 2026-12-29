@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { PublicError } from './errors'
+import type { Screenshot, ScreenshotSize } from './screenshots'
 import type { JavaProbe } from './java'
 import type { GameState } from './lifecycle'
 import { catalogTranslationSchema, modChangeSchema, modDetailsSchema, modListSchema, modSearchSchema } from './mods'
@@ -91,6 +92,12 @@ export const INVOKE_CHANNELS = [
   'dialog:pickGameDir',
   'shell:openGameDir',
   'shell:openLogsDir',
+  'screenshots:list',
+  'screenshots:image',
+  'screenshots:copy',
+  'screenshots:reveal',
+  'screenshots:trash',
+  'screenshots:openFolder',
   'diag:collect',
   'diag:recentLog',
   'update:state',
@@ -140,6 +147,7 @@ export const MAX_LOG_LINES = 2000
 /** A server this launcher created: the id is only looked up in its own list. */
 const ownServerPayload = z.object({ id: z.string().regex(/^[A-Za-z0-9-]{1,64}$/) }).strict()
 const friendCodePayload = z.object({ code: z.string().regex(/^[2-9A-HJKMNP-Z]{8}$/) }).strict()
+const screenshotPayload = z.object({ id: z.uuid() }).strict()
 
 /** Payload schemas, strict (unknown keys rejected). Channels not listed here take no payload. */
 export const ipcPayloadSchemas = {
@@ -165,6 +173,10 @@ export const ipcPayloadSchemas = {
   'wardrobe:list': wardrobeListPayloadSchema,
   'wardrobe:texture': wardrobeTexturePayloadSchema,
   'wardrobe:select': wardrobeSelectPayloadSchema,
+  'screenshots:image': screenshotPayload.extend({ size: z.enum(['thumbnail', 'full']) }),
+  'screenshots:copy': screenshotPayload,
+  'screenshots:reveal': screenshotPayload,
+  'screenshots:trash': screenshotPayload,
   'java:validate': z.object({ path: absolutePathSchema }).strict(),
   'friends:create': createServerSchema,
   'friends:update': ownServerPayload.extend({ config: hostedConfigSchema }).strict(),
@@ -296,6 +308,14 @@ export interface LauncherBridge {
   shell: {
     openGameDir(): Promise<IpcResult<void>>
     openLogsDir(): Promise<IpcResult<void>>
+  }
+  screenshots: {
+    list(): Promise<IpcResult<Screenshot[]>>
+    image(id: string, size: ScreenshotSize): Promise<IpcResult<string>>
+    copy(id: string): Promise<IpcResult<void>>
+    reveal(id: string): Promise<IpcResult<void>>
+    trash(id: string): Promise<IpcResult<void>>
+    openFolder(): Promise<IpcResult<void>>
   }
   diag: {
     /** Redacted diagnostics report; the renderer copies it with `navigator.clipboard`. */

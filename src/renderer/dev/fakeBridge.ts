@@ -423,6 +423,14 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
     },
     dialog: { pickJava: async () => ok(java.path), pickGameDir: async () => ok(gameDir + '-test') },
     shell: { openGameDir: async () => ok(undefined), openLogsDir: async () => ok(undefined) },
+    screenshots: {
+      list: async () => ok([]),
+      image: async () => fail('SCREENSHOT_MISSING'),
+      copy: async () => fail('SCREENSHOT_MISSING'),
+      reveal: async () => fail('SCREENSHOT_MISSING'),
+      trash: async () => fail('SCREENSHOT_MISSING'),
+      openFolder: async () => ok(undefined),
+    },
     diag: {
       collect: async () => ok([...launcherLog, ...gameLog].join('\n')),
       recentLog: async (request) => {
