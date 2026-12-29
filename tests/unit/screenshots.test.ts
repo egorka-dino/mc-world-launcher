@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -192,5 +192,55 @@ describe('screenshots', () => {
     expect(await readFile(join(root, 'trashed.png'))).toEqual(png)
     await expect(screenshots.copy(item!.id)).rejects.toMatchObject({ code: 'SCREENSHOT_MISSING' })
     expect(await screenshots.list()).toEqual([])
+  })
+
+  // macOS records "last used" in the file's attributes when another app opens it. Only ctime moves.
+  async function touchMetadata(path: string) {
+    const before = (await stat(path)).ctimeMs
+    do {
+      await new Promise(done => setTimeout(done, 10))
+      await chmod(path, 0o444)
+      await chmod(path, 0o644)
+    } while ((await stat(path)).ctimeMs === before)
+  }
+
+  it('keeps every action working after sharing changes only the file metadata', async () => {
+    const { root, folder, f, screenshots } = await fixture()
+    await screenshots.openFolder()
+    const path = join(folder, '2026-12-13_20.15.13.png')
+    await writeFile(path, png)
+    const [item] = await screenshots.list()
+    await screenshots.image(item!.id, 'full')
+    f.shareTelegram.mockImplementation(async () => {
+      await touchMetadata(path)
+      return 'shared' as const
+    })
+    await screenshots.shareTelegram(item!.id)
+    await screenshots.copy(item!.id)
+    screenshots.reveal(item!.id)
+    await screenshots.shareTelegram(item!.id)
+    expect(await screenshots.list()).toEqual([item])
+    await screenshots.trash(item!.id)
+    expect(f.copy).toHaveBeenCalledWith(png)
+    expect(f.reveal).toHaveBeenCalledWith(path)
+    expect(await readFile(join(root, 'trashed.png'))).toEqual(png)
+  })
+
+  it.each(['rewritten', 'deleted'])('refuses a screenshot that was %s after listing', async change => {
+    const { folder, f, screenshots } = await fixture()
+    await screenshots.openFolder()
+    const path = join(folder, 'file.png')
+    await writeFile(path, png)
+    await utimes(path, 0, 0)
+    const [item] = await screenshots.list()
+    if (change === 'deleted') await rm(path)
+    else await writeFile(path, Buffer.alloc(png.length))
+    for (const action of [
+      () => screenshots.copy(item!.id),
+      async () => screenshots.reveal(item!.id),
+      () => screenshots.shareTelegram(item!.id),
+      () => screenshots.trash(item!.id),
+    ]) await expect(action()).rejects.toMatchObject({ code: 'SCREENSHOT_MISSING' })
+    expect(f.trash).not.toHaveBeenCalled()
   })
 })

@@ -36,7 +36,8 @@ interface Item extends Screenshot {
 }
 
 const fileKey = (stat: Stats) => [stat.dev, stat.ino, stat.birthtimeMs].join(':')
-const version = (stat: Stats) => [fileKey(stat), stat.size, stat.mtimeMs, stat.ctimeMs].join(':')
+// No ctime: macOS changes it by writing "last used" attributes when another app opens the file.
+const version = (stat: Stats) => [fileKey(stat), stat.size, stat.mtimeMs].join(':')
 const missing = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
 const stale = () => new LauncherError('SCREENSHOT_MISSING')
 const broken = () => new LauncherError('SCREENSHOT_UNREADABLE')
