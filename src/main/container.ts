@@ -44,6 +44,8 @@ import { SERVERS_URL } from '@shared/servers'
 import { createRedactor } from '@shared/redact'
 import type { ResourcePackChoice, ResourcePackSetId } from '@shared/resourcePacks'
 import type { UpdateState } from '@shared/update'
+import { JoinModFiles } from '@adapters/minecraft/joinMods'
+import { MissingMods } from '@core/services/MissingMods'
 import { ModCatalog } from '@adapters/minecraft/modCatalog'
 import { appendFileSync } from 'node:fs'
 import { HttpCoordinator } from '@adapters/p2p/coordinatorClient'
@@ -134,6 +136,8 @@ export interface Container {
   friends: FriendsService
   /** Third-party servers. */
   external: ExternalServers
+  /** The mods a server has refused the game without. */
+  missingMods: MissingMods
   /** The connection to the MC World site; it does nothing until `start`. */
   link: LauncherLink
 }
@@ -263,6 +267,7 @@ export function createContainer(input: ContainerInput): Container {
   const modrinth = new Modrinth()
   const plugins = new PluginService({ accounts, api: siteApi, download: (file, destination) => downloadRelease(input.releaseFetch ?? fetch, file, destination), logger })
   const mods = new ModCatalog(join(paths.userData, 'catalog-mods'), modrinth, plugins)
+  const joinMods = new JoinModFiles(join(paths.userData, 'server-mods'), mods, modrinth, () => guardedSettings.get().gameDir)
   const translations = new CatalogTranslations(input.store, new McWorldCatalogTranslator(input.siteOrigin))
   const resourcePacks = new ResourcePacks(logger, input.siteOrigin)
   const loadResourcePacks = async (selected?: ResourcePackSetId) => {
@@ -306,13 +311,15 @@ export function createContainer(input: ContainerInput): Container {
     },
     // The game folder is re-checked (guardedSettings) before Fabric and the skin mod are written into it.
     skins: {
-      prepare: async (versionId) => {
+      prepare: async (versionId, server) => {
         const { gameDir } = guardedSettings.get()
         const catalog = await mods.prepare(gameDir, versionId)
         const profile = await skins.prepare(versionId, gameDir)
-        if (!catalog) return profile
-        if (profile.versionId !== catalog.fabricId) throw new LauncherError('MOD_UNAVAILABLE')
-        return { versionId: profile.versionId, modsFile: catalog.modsFile }
+        // After the skin mod: it is one of the files in `mods/`.
+        const needed = (server && await joinMods.prepare(versionId, server, missingMods.modsFor(server.key, versionId))) ?? catalog
+        if (!needed) return profile
+        if (profile.versionId !== needed.fabricId) throw new LauncherError('MOD_UNAVAILABLE')
+        return { ...needed, versionId: profile.versionId }
       },
     },
     resourcePacks: {
@@ -322,6 +329,8 @@ export function createContainer(input: ContainerInput): Container {
       },
     },
   })
+  const missingMods: MissingMods = new MissingMods({ store: input.store, files: joinMods, joined: () => controller.joined(), logger })
+  diagnostics.onGameLine((_stream, line) => missingMods.gameLine(line))
   const gameActive = () => ['launching', 'running', 'stopping'].includes(controller.state().kind)
   const external: ExternalServers = new ExternalServers({
     store: input.store,
@@ -375,13 +384,14 @@ export function createContainer(input: ContainerInput): Container {
     serversDir: join(paths.userData, 'servers'),
     copy: serverCopy,
     addons: new ServerAddons(modrinth, undefined, plugins),
+    mods: joinMods,
     nickname: () => session.get().nickname,
     account: () => accounts?.signedIn?.key ?? null,
     withAccountToken: (use) => {
       const id = accounts?.selected
       return accounts && id ? accounts.forSelected(id, use) : null
     },
-    play: (target, version) => controller.playAt(target, version),
+    play: (target, version, needed) => controller.playAt(target, version, needed),
     onGameStopped: (cb) => {
       let running = false
       return controller.subscribe((s) => {
@@ -480,6 +490,7 @@ export function createContainer(input: ContainerInput): Container {
     approveJava: (path) => approvedJava.approve(path),
     friends,
     external,
+    missingMods,
     link,
   }
 }

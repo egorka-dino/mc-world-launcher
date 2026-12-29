@@ -64,6 +64,7 @@ export class LaunchServiceImpl implements LaunchService {
         ...(req.server ? { server: req.server } : {}),
         ...(req.seedWorld ? { seedWorld: req.seedWorld } : {}),
         ...(req.fabricModsFile ? { fabricModsFile: req.fabricModsFile } : {}),
+        ...(req.fabricModsFolder ? { fabricModsFolder: req.fabricModsFolder } : {}),
       })
       this.track(handle)
       void this.remember(handle, req.versionId, req.java.path, gameDir)

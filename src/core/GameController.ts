@@ -3,8 +3,9 @@ import type { ErrorCode, ErrorParams, PublicError } from '@shared/errors'
 import type { Unsubscribe } from '@shared/ipc'
 import { INITIAL_GAME_STATE } from '@shared/lifecycle'
 import type { GameEvent, GameState, InstallProgress, InstallStatus, RetryAction } from '@shared/lifecycle'
-import { DEFAULT_MINECRAFT_PORT, minecraftVersionOf } from '@shared/servers'
+import { DEFAULT_MINECRAFT_PORT, minecraftVersionOf, serverAddress } from '@shared/servers'
 import type { JoinTarget, LauncherServer } from '@shared/servers'
+import type { JoinMods } from '@shared/friendMods'
 import { SEED_WORLD_VERSION, seedWorldSchema } from '@shared/seedWorld'
 import type { SeedWorld } from '@shared/seedWorld'
 import type { Clock, GameProcessHandle, Logger } from './ports'
@@ -47,7 +48,7 @@ export interface GameControllerDeps {
   /** MC-World servers (item #61): look one up for quick play, and write the list into the game folder's servers.dat. */
   servers?: ServerJoin | undefined
   /** MC-World skins (ARCHITECTURE §16): Fabric + skin mod for the version; returns the version id to start. Setup failures fall back to vanilla (they do not reject). */
-  skins?: { prepare(versionId: string): Promise<{ versionId: string; modsFile?: string }> } | undefined
+  skins?: { prepare(versionId: string, join?: JoinMods): Promise<{ versionId: string; modsFile?: string; modsFolder?: string }> } | undefined
   resourcePacks?: { prepare(versionId: string): Promise<void> } | undefined
   /** Whether a version can be started or installed (a release in the manifest, or already installed). Server play uses it. */
   versionAvailable?: ((id: string) => Promise<boolean>) | undefined
@@ -75,6 +76,10 @@ export class GameControllerImpl implements GameController {
   private watched: { version: string; gameDir: string; java: string }
   /** Server of the last play request; kept for "Повторить"/"Играть" after an error, replaced by every new request. */
   private join: JoinTarget | undefined
+  /** What this server needs in the game; goes and stays together with `join`. */
+  private joinMods: JoinMods | undefined
+  /** The version of the latest started game. */
+  private launched: string | undefined
   private seedWorld: SeedWorld | undefined
   private wake: AbortController | undefined
   /**
@@ -101,6 +106,11 @@ export class GameControllerImpl implements GameController {
   /** Where the current or the latest game was told to connect. */
   joinTarget(): JoinTarget | undefined {
     return this.join
+  }
+
+  /** The server of the current or the latest game, and the version of that game. */
+  joined(): { target: JoinTarget | undefined; mods: JoinMods | undefined; version: string | undefined } {
+    return { target: this.join, mods: this.joinMods, version: this.launched }
   }
 
   subscribe(cb: (state: GameState) => void): Unsubscribe {
@@ -135,6 +145,7 @@ export class GameControllerImpl implements GameController {
     if (!seedWorldSchema.safeParse(world).success || world.version !== SEED_WORLD_VERSION) throw new LauncherError('INVALID_INPUT')
     if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
     this.join = undefined
+    this.joinMods = undefined
     this.playVersion = undefined
     this.seedWorld = world
     this.accept('PLAY_WORLD')
@@ -168,14 +179,15 @@ export class GameControllerImpl implements GameController {
 
   /**
    * Start the game and join `target` (a friend's server through the launcher's local port, or the player's own hosted server).
-   * The game runs `version`; the selected version is not changed for it.
+   * The game runs `version`; the selected version is not changed for it. `mods` — what this server needs, for this game only.
    */
-  async playAt(target: JoinTarget, version: string): Promise<void> {
+  async playAt(target: JoinTarget, version: string, mods?: JoinMods): Promise<void> {
     if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
-    if (version === this.d.settings.get().selectedVersion) return this.play(target)
+    await this.checked()
+    if (version === this.d.settings.get().selectedVersion) return this.play(target, undefined, mods)
     const available = (await this.d.versionAvailable?.(version).catch(() => false)) ?? false
     if (!available) throw new LauncherError('INVALID_INPUT', { details: `version ${version} is not available` })
-    this.play(target, version)
+    this.play(target, version, mods)
   }
 
   /** The server's Minecraft version when it differs from the selected one and can be installed; otherwise none (selected). */
@@ -191,9 +203,10 @@ export class GameControllerImpl implements GameController {
     this.wake?.abort()
   }
 
-  private play(target: JoinTarget | undefined, version?: string): void {
+  private play(target: JoinTarget | undefined, version?: string, mods?: JoinMods): void {
     if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
     this.join = target
+    this.joinMods = mods ?? (target && { key: serverAddress({ address: target.host, port: target.port }), mods: [] })
     this.playVersion = version
     if (this.fakeError) {
       const code = this.fakeError
@@ -244,6 +257,21 @@ export class GameControllerImpl implements GameController {
   private isBusy(): boolean {
     return this.wake !== undefined || ['installing', 'launching', 'running', 'stopping'].includes(this.current.kind) ||
       (this.current.kind === 'checking' && this.current.thenPlay)
+  }
+
+  /**
+   * The end of a check that is under way. The player pressed Play long ago, before the download of the server's mods, and a check starts by
+   * itself when the window gets the focus: without waiting the game would not start and nothing would tell why.
+   */
+  private checked(): Promise<void> {
+    if (this.current.kind !== 'checking') return Promise.resolve()
+    return new Promise((resolve) => {
+      const off = this.subscribe((state) => {
+        if (state.kind === 'checking') return
+        off()
+        resolve()
+      })
+    })
   }
 
   /** Feed a user request to the reducer; a rejection (busy) throws ALREADY_RUNNING, the state stays as it is. */
@@ -387,15 +415,17 @@ export class GameControllerImpl implements GameController {
       const java = await this.d.java.ensure(id, () => undefined, new AbortController().signal)
       if (!world && this.d.servers) await this.d.servers.syncGameDir().catch((e: unknown) => this.d.logger.warn('could not update servers.dat', { error: e instanceof Error ? e.message : String(e) }))
       const session = world ? offlineLaunchSession('Player') : await this.d.session.launchSession()
-      const profile = !world && this.d.skins ? await this.d.skins.prepare(id) : { versionId: id }
+      const profile = !world && this.d.skins ? await this.d.skins.prepare(id, this.joinMods) : { versionId: id }
       await this.d.resourcePacks?.prepare(id).catch((error: unknown) =>
         this.d.logger.warn('could not apply MC World resource pack', { error: error instanceof Error ? error.message : String(error) }))
       this.d.diagnostics.startGameLog(id)
+      this.launched = id
       const server = this.join
       const handle = await this.d.launch.start({
         versionId: profile.versionId, java, session, server,
         ...(world ? { seedWorld: world } : {}),
         ...(profile.modsFile ? { fabricModsFile: profile.modsFile } : {}),
+        ...(profile.modsFolder ? { fabricModsFolder: profile.modsFolder } : {}),
       })
       if (server) this.d.logger.info('joining a server on start', { server: `${server.host}:${server.port}` })
       this.dispatch({ type: 'STARTED', pid: handle.pid, startedAt: this.d.clock.now() })

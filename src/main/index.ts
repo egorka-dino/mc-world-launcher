@@ -194,6 +194,7 @@ function registerIpc(c: Container, update: UpdateService): void {
     approveJava: c.approveJava,
     friends: c.friends,
     external: c.external,
+    missingMods: c.missingMods,
     takeSeedWorldLink: () => {
       const link = seedWorldLink
       seedWorldLink = null
@@ -251,6 +252,7 @@ function wirePushes(c: Container, win: BrowserWindow): void {
     c.servers.onChange((s) => send('servers:state', s)),
     c.friends.onChange((s) => send('friends:state', s)),
     c.external.onChange((s) => send('external:state', s)),
+    c.missingMods.onChange((s) => send('missing:state', s)),
     ...(updateService ? [updateService.subscribe((s) => send('update:state', s))] : []),
   ]
   const batcher = createLogBatcher((lines) => send('game:log', lines))

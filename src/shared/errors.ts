@@ -56,6 +56,7 @@ export const ERROR_CODES = [
   'CONFIG_UNREADABLE',
   'SERVER_ADDRESS_INVALID',
   'SERVER_EXISTS',
+  'SERVER_MODS_FAILED',
   'UNKNOWN',
 ] as const
 
@@ -133,6 +134,7 @@ export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   CONFIG_UNREADABLE: 'The settings file cannot be opened',
   SERVER_ADDRESS_INVALID: 'The text is not a server address',
   SERVER_EXISTS: 'The server is already in the list',
+  SERVER_MODS_FAILED: 'The mods of the server could not be installed',
   UNKNOWN: 'Unexpected error',
 }
 

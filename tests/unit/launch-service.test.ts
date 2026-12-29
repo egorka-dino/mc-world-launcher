@@ -42,6 +42,9 @@ describe('buildLaunchOptions', () => {
     expect(buildLaunchOptions(lr, 'win32').extraExecOption).toMatchObject({ detached: true, windowsHide: true })
   })
   it('never asks for more minimum memory than the maximum', () => {
+    expect(buildLaunchOptions(lr)).not.toHaveProperty('extraJVMArgs')
+    expect(buildLaunchOptions({ ...lr, fabricModsFile: '/m/join.txt' }).extraJVMArgs).toEqual(['-Dfabric.addMods=@/m/join.txt'])
+    expect(buildLaunchOptions({ ...lr, fabricModsFile: '/m/join.txt', fabricModsFolder: '/m/none' }).extraJVMArgs).toEqual(['-Dfabric.addMods=@/m/join.txt', '-Dfabric.modsFolder=/m/none'])
     expect(buildLaunchOptions({ ...lr, memoryMb: 512 })).toMatchObject({ minMemory: 512, maxMemory: 512 })
   })
   it('joins a server with --quickPlayMultiplayer when the version supports it, --server/--port otherwise', () => {

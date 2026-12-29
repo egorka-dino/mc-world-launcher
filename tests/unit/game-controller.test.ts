@@ -389,6 +389,16 @@ describe('GameController: MC-World servers', () => {
     await expect(c.playAt(target, '1.21.11')).rejects.toMatchObject({ code: 'ALREADY_RUNNING' })
   })
 
+  it('playAt is not lost when it comes during a check: the window gets the focus while the mods are downloaded', async () => {
+    const { c } = withServers()
+    await ready(c)
+    await c.refresh()
+    expect(c.state()).toMatchObject({ kind: 'checking', thenPlay: false })
+    await c.playAt({ host: 'play.example.com', port: 25570 }, '1.21.1'); await c.settled()
+    expect(c.state().kind).toBe('running')
+    expect(launch.startCalls).toBe(1)
+  })
+
   it('an unknown server id is refused without starting anything', async () => {
     const { c } = withServers()
     await ready(c)
@@ -480,7 +490,7 @@ describe('GameController: MC-World skins', () => {
     await ready(c)
     await c.primary()
     await c.settled()
-    expect(prepare).toHaveBeenCalledWith('1.21.1')
+    expect(prepare).toHaveBeenCalledWith('1.21.1', undefined)
     expect(launch.requests[0]?.versionId).toBe('fabric-loader-0.20.1-1.21.1')
     expect(diagnostics.started).toEqual(['1.21.1'])
     expect(c.state().kind).toBe('running')

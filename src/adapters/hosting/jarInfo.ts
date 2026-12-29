@@ -13,9 +13,16 @@ export interface JarInfo {
   description: string
   /** What it cannot start without, as it is written there. */
   needs: string[]
+  /** The versions of `needs` it agrees to, as Fabric writes them; any of the texts is enough. Empty for plugins. */
+  ranges: Record<string, string[]>
   /** A mod that only the game loads: a server does not even look at it. */
   client: boolean
+  /** A mod that only a server loads. */
+  server: boolean
 }
+
+/** Part of the server or of Fabric itself. */
+export const BUILT_IN = new Set(['minecraft', 'java', 'fabricloader', 'fabric-loader', 'mixinextras'])
 
 const MAX_ENTRY = 64 * 1024 * 1024, MAX_META = 1024 * 1024
 const MAX_INSIDE = 512, MAX_INSIDE_BYTES = 256 * 1024 * 1024
@@ -77,7 +84,7 @@ function plugin(read: (name: string, limit: number) => Buffer | null): JarInfo |
   const needs = own ? Object.entries(server).filter(([, how]) => !isData(how) || how['required'] !== false).map(([id]) => id) : words(data['depend'])
   return {
     ids: [name, ...words(data['provides'])].map((id) => id.toLowerCase()), inside: [], name, version: line(data['version'], 40),
-    description: line(data['description'], 300), needs, client: false,
+    description: line(data['description'], 300), needs, ranges: {}, client: false, server: false,
   }
 }
 
@@ -100,7 +107,7 @@ function mod(read: (name: string, limit: number) => Buffer | null): JarInfo | nu
   const data = json(read('fabric.mod.json', MAX_META))
   const id = text(data?.['id'])
   if (!data || !/^[a-z][a-z0-9_-]{1,63}$/i.test(id)) return null
-  const inside: string[] = []
+  const inside: string[] = [], depends = isData(data['depends']) ? data['depends'] : {}
   const queue = [{ data, read }]
   let bytes = 0
   while (queue.length && inside.length < MAX_INSIDE) {
@@ -116,7 +123,8 @@ function mod(read: (name: string, limit: number) => Buffer | null): JarInfo | nu
   }
   return {
     ids: [id, ...words(data['provides'])].map((name) => name.toLowerCase()), inside, name: line(data['name'], 80) || id, version: line(data['version'], 40),
-    description: line(data['description'], 300), needs: isData(data['depends']) ? Object.keys(data['depends']) : [], client: data['environment'] === 'client',
+    description: line(data['description'], 300), needs: Object.keys(depends), ranges: Object.fromEntries(Object.entries(depends).map(([name, range]) => [name.toLowerCase(), words(range)])),
+    client: data['environment'] === 'client', server: data['environment'] === 'server',
   }
 }
 

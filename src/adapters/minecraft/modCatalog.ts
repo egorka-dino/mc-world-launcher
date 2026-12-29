@@ -87,6 +87,15 @@ async function setOptionsPack(gameDir: string, file: string, enabled: boolean): 
   }
 }
 
+/** Writes the list for `fabric.addMods`; returns how the game has to be told about it. */
+export async function writeModsFile(gameDir: string, list: string, paths: readonly string[]): Promise<string> {
+  // Fabric reads an @file line by line. Only the list's path goes through the platform path-list parser.
+  const modsFile = list.includes(delimiter) ? relative(gameDir, list) : list
+  if (!modsFile || modsFile.includes(delimiter) || paths.some((path) => /[\r\n]/.test(path))) throw unavailable()
+  await writeAtomic(list, paths.join('\n') + '\n')
+  return modsFile
+}
+
 /** The installed manifest is committed only after all required JARs have been verified and staged. */
 export class ModCatalog {
   private readonly changing = new Set<string>()
@@ -273,6 +282,12 @@ export class ModCatalog {
     }
   }
 
+  /** The JARs a game of this version gets from the catalog, before anybody has checked them. */
+  async enabledFiles(gameDir: string, version: string): Promise<string[]> {
+    const dir = this.dir(gameDir, version)
+    return [...(await this.read(dir)).values()].filter((item) => item.enabled).map((item) => jarPath(dir, item))
+  }
+
   async prepare(gameDir: string, version: string): Promise<{ fabricId: string; modsFile: string } | undefined> {
     const dir = this.dir(gameDir, version)
     if (this.changing.has(this.base(gameDir))) throw new LauncherError('ALREADY_RUNNING')
@@ -293,11 +308,6 @@ export class ModCatalog {
       if (hash.digest('hex') !== item.hash) throw unavailable()
       paths.push(file)
     }
-    const list = join(dir, 'enabled.txt')
-    // Fabric reads an @file line by line. Only the list's path goes through the platform path-list parser.
-    const modsFile = list.includes(delimiter) ? relative(gameDir, list) : list
-    if (!modsFile || modsFile.includes(delimiter)) throw unavailable()
-    await writeAtomic(list, paths.join('\n') + '\n')
-    return { fabricId: fabric.id, modsFile }
+    return { fabricId: fabric.id, modsFile: await writeModsFile(gameDir, join(dir, 'enabled.txt'), paths) }
   }
 }

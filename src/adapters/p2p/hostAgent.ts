@@ -6,7 +6,7 @@ import type { HostedPeer } from '@shared/friends'
 import type { NicknameRefusal } from '@core/services/Operators'
 import { inspectHandshake, loginDisconnectPacket } from './mcHandshake'
 import { iceFailureReason, selectedPath } from './diagnose'
-import { pipe, toBytes } from './pipe'
+import { CHUNK_BYTES, pipe, toBytes } from './pipe'
 import { LocalCandidates, RemoteCandidates } from './candidates'
 import type { NetDiagnostics } from './candidates'
 import type { ChannelLike, NetLog, PeerFactory, PeerLike, SocketFactory, SocketLike } from './rtc'
@@ -71,6 +71,9 @@ export class HostAgent {
   private readonly peers = new Map<string, PeerState>()
 
   private hostNickname: string | null
+  /** The list of mods for friends; undefined — still being made. */
+  private mods: string | null | undefined
+  private readonly asking = new Set<ChannelLike>()
 
   constructor(private readonly o: HostAgentOptions) {
     this.hostNickname = o.hostNickname
@@ -83,6 +86,22 @@ export class HostAgent {
       if (p.info.nickname.toLowerCase() !== nickname?.toLowerCase()) continue
       for (const ch of p.channels) ch.close()
     }
+  }
+
+  setMods(mods: string | null): void {
+    this.mods = mods
+    for (const ch of this.asking) this.tellMods(ch)
+    this.asking.clear()
+  }
+
+  /** The length of the text in four bytes, then the text in pieces. Without a list the channel just closes, as in a launcher that knows nothing about it. */
+  private tellMods(ch: ChannelLike): void {
+    if (ch.readyState !== 'open') return
+    if (typeof this.mods !== 'string') return ch.close()
+    const bytes = new TextEncoder().encode(this.mods), length = new DataView(new ArrayBuffer(4))
+    length.setUint32(0, bytes.length)
+    ch.send(length)
+    for (let at = 0; at < bytes.length; at += CHUNK_BYTES) ch.send(bytes.slice(at, at + CHUNK_BYTES))
   }
 
   start(): void {
@@ -261,12 +280,22 @@ export class HostAgent {
     await state.pc.addIceCandidate(data.candidate).catch((e: unknown) => this.o.log.warn('p2p host: bad remote candidate', { error: String(e) }))
   }
 
-  /** `ctl` proves the path; every `mc` channel is one Minecraft TCP connection of the friend's game. */
+  /** `ctl` proves the path; `mods` asks for the list of mods; every `mc` channel is one Minecraft TCP connection of the friend's game. */
   private channel(state: PeerState, ch: ChannelLike): void {
     ch.binaryType = 'arraybuffer'
     if (ch.label === 'ctl') return
-    if (ch.label !== 'mc' || state.channels.size >= (this.o.maxChannelsPerPeer ?? 8)) return ch.close()
+    if ((ch.label !== 'mc' && ch.label !== 'mods') || state.channels.size >= (this.o.maxChannelsPerPeer ?? 8)) return ch.close()
     state.channels.add(ch)
+    if (ch.label === 'mods') {
+      ch.onclose = () => {
+        state.channels.delete(ch)
+        this.asking.delete(ch)
+      }
+      const answer = () => (this.mods === undefined ? void this.asking.add(ch) : this.tellMods(ch))
+      if (ch.readyState === 'open') answer()
+      else ch.onopen = answer
+      return
+    }
     const received: Uint8Array[] = []
     let total = 0
     let verdictReached = false

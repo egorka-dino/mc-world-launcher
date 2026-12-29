@@ -1,6 +1,7 @@
 import type { AddonChange, ServerAddon } from '@shared/addons'
 import type { ConfigFile } from '@shared/configs'
 import type { AddonKind } from '@shared/mods'
+import type { FriendMod } from '@shared/friendMods'
 
 /** What the plugins and mods of a server depend on. */
 export interface AddonServer {
@@ -36,6 +37,8 @@ export type AddonMove = [from: string, to: string | null]
 export interface AddonsPort {
   list(server: AddonServer): Promise<ServerAddon[]>
   owners(server: AddonServer): Promise<ConfigOwner[]>
+  /** The mods a friend's game needs to get in; null — such a server asks nothing of the game. */
+  forFriends(server: AddonServer): Promise<FriendMod[] | null>
   /** `idle` — whether the files may be touched at this moment. */
   change(server: AddonServer, change: AddonChange, idle: () => boolean): Promise<void>
   /** A JAR the owner has chosen on this computer. */

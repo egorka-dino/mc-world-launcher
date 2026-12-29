@@ -111,7 +111,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       forget: (code) => call('friends:forget', { code }),
       refresh: () => call('friends:refresh'),
       connect: (code) => call('friends:connect', { code }),
-      play: (code) => call('friends:play', { code }),
+      play: (code, without = []) => call('friends:play', { code, without }),
       disconnect: (code) => call('friends:disconnect', { code }),
     },
     external: {
@@ -122,7 +122,13 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       remove: (address) => call('external:remove', { address }),
       play: (address) => call('external:play', { address }),
     },
+    missingMods: {
+      state: () => call('missing:state'),
+      install: () => call('missing:install'),
+      dismiss: () => call('missing:dismiss'),
+    },
     on: {
+      missingMods: (cb) => subscribe('missing:state', cb),
       resume: (cb) => subscribe('app:resume', cb),
       externalState: (cb) => subscribe('external:state', cb),
       friendsState: (cb) => subscribe('friends:state', cb),

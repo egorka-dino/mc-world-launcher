@@ -16,6 +16,8 @@ import { createServerSchema, hostedConfigSchema } from './friends'
 import type { FriendsState, HostedConfig } from './friends'
 import { externalAddSchema, externalRefreshSchema, externalTargetSchema, externalUpdateSchema } from './externalServers'
 import type { ExternalServersState } from './externalServers'
+import { MAX_FRIEND_MODS } from './friendMods'
+import type { MissingModsState } from './friendMods'
 import type { SessionSummary } from './session'
 import { seedWorldSchema } from './seedWorld'
 import type { SeedWorld, SeedWorldLink } from './seedWorld'
@@ -123,11 +125,14 @@ export const INVOKE_CHANNELS = [
   'external:update',
   'external:remove',
   'external:play',
+  'missing:state',
+  'missing:install',
+  'missing:dismiss',
 ] as const
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
 
 /** Push channels (main → renderer). */
-export const PUSH_CHANNELS = ['app:resume', 'game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link', 'friends:state', 'friends:open', 'external:state'] as const
+export const PUSH_CHANNELS = ['app:resume', 'game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link', 'friends:state', 'friends:open', 'external:state', 'missing:state'] as const
 export type PushChannel = (typeof PUSH_CHANNELS)[number]
 
 export const MAX_LOG_LINES = 2000
@@ -179,7 +184,7 @@ export const ipcPayloadSchemas = {
   'friends:add': z.object({ code: z.string().min(1).max(300) }).strict(),
   'friends:forget': friendCodePayload,
   'friends:connect': friendCodePayload,
-  'friends:play': friendCodePayload,
+  'friends:play': friendCodePayload.extend({ without: z.array(z.string().min(1).max(64)).max(MAX_FRIEND_MODS) }).strict(),
   'friends:disconnect': friendCodePayload,
   'external:refresh': externalRefreshSchema,
   'external:add': externalAddSchema,
@@ -337,7 +342,11 @@ export interface LauncherBridge {
     refresh(): Promise<IpcResult<FriendsState>>
     /** Direct connection only (no game): resolves with the localhost port. Used by tests and diagnostics. */
     connect(code: string): Promise<IpcResult<number>>
-    play(code: string): Promise<IpcResult<void>>
+    /**
+     * Gets the mods of the server first; the friend's state tells how it goes. `without` — the ids of the mods Modrinth does not know and the
+     * player has agreed to go without.
+     */
+    play(code: string, without?: string[]): Promise<IpcResult<void>>
     disconnect(code: string): Promise<IpcResult<void>>
   }
   /** Third-party servers: added here or already in the game's Multiplayer list. */
@@ -352,7 +361,14 @@ export interface LauncherBridge {
     remove(address: string): Promise<IpcResult<ExternalServersState>>
     play(address: string): Promise<IpcResult<void>>
   }
+  /** The mods a server has refused the game without; null — nothing to tell. */
+  missingMods: {
+    state(): Promise<IpcResult<MissingModsState | null>>
+    install(): Promise<IpcResult<void>>
+    dismiss(): Promise<IpcResult<void>>
+  }
   on: {
+    missingMods(cb: (state: MissingModsState | null) => void): Unsubscribe
     resume(cb: () => void): Unsubscribe
     externalState(cb: (state: ExternalServersState) => void): Unsubscribe
     friendsState(cb: (state: FriendsState) => void): Unsubscribe

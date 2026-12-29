@@ -9,6 +9,7 @@ import { errorCopy, t } from '../i18n/t'
 import { ErrorLine } from './ErrorLine'
 import { typeLabel } from './HostedServerDialog'
 import { HostedStatus, activeHosted, friendStatus, hostedPlay, hostedPower, hostedTile } from './HostedParts'
+import { FriendModsIcon, FriendModsNote, preparesMods } from './ServerMods'
 import { StatusIcon } from './Status'
 import { AddField } from './ui/AddField'
 import { Button } from './ui/Button'
@@ -53,7 +54,7 @@ function OwnRow({ bridge, hosted, other, locked, onPower, onPlay }: {
   )
 }
 
-function FriendRow({ friend, locked, onPlay }: { friend: FriendServer; locked: boolean; onPlay(): void }) {
+function FriendRow({ bridge, friend, locked, onPlay }: { bridge: LauncherBridge; friend: FriendServer; locked: boolean; onPlay(): void }) {
   const { connection } = friend, status = friendStatus(friend)
   const label = t('friends.playOn', { name: friend.name })
   return (
@@ -70,11 +71,13 @@ function FriendRow({ friend, locked, onPlay }: { friend: FriendServer; locked: b
           {connection.state === 'connecting' && <StatusIcon icon={LoaderCircle} spin tone="busy" size={13} label={t('friends.connecting')} />}
           {connection.state === 'connected' && <StatusIcon icon={Link2} tone="ok" size={13} label={t('friends.connected')} />}
           {connection.state === 'failed' && <StatusIcon icon={CircleAlert} tone="error" size={13} label={errorCopy(connection.error).title} />}
+          <FriendModsIcon friend={friend} />
         </div>
       </div>
       <Button className="server-play" title={label} aria-label={label} disabled={locked || connection.state === 'connecting'} onClick={onPlay}>
         <Play size={15} strokeWidth={1.8} aria-hidden />
       </Button>
+      <FriendModsNote bridge={bridge} friend={friend} locked={locked} onPlay={onPlay} />
     </li>
   )
 }
@@ -136,7 +139,7 @@ export function LocalServers({ bridge, friends, locked, onLaunch, onCreate }: {
         {friends.friends.length > 0 && (
           <ul>
             {friends.friends.map((friend) => (
-              <FriendRow key={friend.code} friend={friend} locked={locked} onPlay={() => onLaunch(() => bridge.friends.play(friend.code))} />
+              <FriendRow key={friend.code} bridge={bridge} friend={friend} locked={locked || friends.friends.some(preparesMods)} onPlay={() => onLaunch(() => bridge.friends.play(friend.code))} />
             ))}
           </ul>
         )}
