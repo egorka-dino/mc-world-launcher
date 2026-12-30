@@ -32,8 +32,10 @@ async function open({ tab = 'world', friends = 'rows', external = 'list', nickna
   const fakeFriends = createFakeFriends(friends), fakeExternal = createFakeExternal(external)
   const bridge = { ...base, friends: fakeFriends.friends, external: fakeExternal.external }
   const spies = {
-    update: vi.spyOn(bridge.settings, 'update'), playOwn: vi.spyOn(bridge.friends, 'playOwn'), playFriend: vi.spyOn(bridge.friends, 'play'),
-    start: vi.spyOn(bridge.friends, 'start'), refreshFriends: vi.spyOn(bridge.friends, 'refresh'), refresh: vi.spyOn(bridge.external, 'refresh'),
+    update: vi.spyOn(bridge.settings, 'update'),
+    // The fake ones take seconds: they would end after the test file, when there is no window any more.
+    playOwn: vi.spyOn(bridge.friends, 'playOwn').mockResolvedValue({ ok: true, value: undefined }), playFriend: vi.spyOn(bridge.friends, 'play').mockResolvedValue({ ok: true, value: undefined }),
+    start: vi.spyOn(bridge.friends, 'start').mockImplementation(() => bridge.friends.state()), refreshFriends: vi.spyOn(bridge.friends, 'refresh'), refresh: vi.spyOn(bridge.external, 'refresh'),
     play: vi.spyOn(bridge.external, 'play').mockResolvedValue({ ok: true, value: undefined }), onNeedNickname: vi.fn(), onNavigate: vi.fn(), refreshServers: vi.fn(),
   }
   const settings = await base.settings.get(), friendsState = await bridge.friends.state(), externalState = await bridge.external.state()
