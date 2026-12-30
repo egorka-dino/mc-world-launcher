@@ -9,6 +9,8 @@ export function isAllowedExternalUrl(raw: string): boolean {
     const url = new URL(raw)
     if (url.protocol !== 'https:' || url.username || url.password) return false
     return EXTERNAL_HOST_ALLOW_LIST.includes(url.hostname) ||
+      // «Поделиться в Telegram» of a server: the player chooses the chat there.
+      (url.origin === 'https://t.me' && url.pathname === '/share/url') ||
       // The code of the plugins of MC World.
       (url.origin === 'https://github.com' && /^\/egorka-dino\/[\w.-]+\/?$/.test(url.pathname)) ||
       // The Minecraft EULA, linked from "Создать сервер" (friends servers).

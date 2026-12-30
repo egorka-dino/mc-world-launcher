@@ -11,12 +11,14 @@ import { SUPPORTED_VERSIONS } from './versions'
  * direct WebRTC connection introduced by the free coordinator (coordinator/).
  */
 
-/** The deployed coordinator (a separate free Cloudflare Worker, see coordinator/README.md). */
+/** The deployed coordinator (a separate free Cloudflare Worker, see coordinator/README.md). The launcher talks to it here. */
 export const COORDINATOR_URL = 'https://mcwl-coordinator.mcworld.workers.dev'
+/** The same Worker under its custom domain: the origin of the links people copy. Links with the address above keep working. */
+export const SHARE_ORIGIN = 'https://join.mcworld.egorka.fun'
 export { STUN_SERVERS, describePath } from './p2pProtocol'
 export type { PathInfo } from './p2pProtocol'
 
-export const shareLink = (code: string, origin = COORDINATOR_URL): string => `${origin}/j/${code}`
+export const shareLink = (code: string, origin = SHARE_ORIGIN): string => `${origin}/j/${code}`
 
 export const GAME_MODES = ['survival', 'creative', 'adventure'] as const
 export const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'] as const

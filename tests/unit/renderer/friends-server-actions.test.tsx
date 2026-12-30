@@ -41,6 +41,7 @@ it('keeps the code, add-ons, power, play and actions in the same order on every 
     const row = within(screen.getByRole('listitem', { name: server }))
     const addon = row.getByRole<HTMLButtonElement>('button', { name: label })
     expect(row.getAllByRole('button')).toEqual([
+      row.getByRole('button', { name: 'Поделиться' }),
       row.getByRole('button', { name: code }),
       addon,
       row.getByRole('button', { name: 'Запустить сервер' }),
@@ -63,10 +64,10 @@ it('navigates and dismisses the menu with keyboard or outside click', async () =
   const menu = within(screen.getByRole('menu'))
   const access = menu.getByRole('menuitemcheckbox', { checked: true })
   const remove = menu.getByRole('menuitem', { name: 'Убрать сервер' })
-  expect(document.activeElement).toBe(menu.getByRole('menuitem', { name: 'Скопировать ссылку на вход' }))
+  expect(document.activeElement).toBe(access)
   await user.keyboard('{ArrowUp}')
   expect(document.activeElement).toBe(remove)
-  await user.keyboard('{ArrowDown}{ArrowDown}')
+  await user.keyboard('{ArrowDown}')
   expect(document.activeElement).toBe(access)
   await user.keyboard('{ArrowDown}')
   expect(document.activeElement).toBe(menu.getByRole('menuitem', { name: 'Настройки сервера' }))
@@ -77,7 +78,7 @@ it('navigates and dismisses the menu with keyboard or outside click', async () =
   expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Убрать сервер' }))
   await user.keyboard('{Tab}')
   expect(screen.queryByRole('menu')).toBeNull()
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'W3KD-8NQZ' }))
+  expect(document.activeElement).toBe(within(screen.getByRole('listitem', { name: 'Бумажный сервер' })).getByRole('button', { name: 'Поделиться' }))
   await user.click(trigger)
   await user.click(screen.getByRole('heading', { name: 'Друзья' }))
   expect(screen.queryByRole('menu')).toBeNull()

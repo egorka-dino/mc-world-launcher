@@ -40,6 +40,8 @@ describe('mainWindowOptions', () => {
 describe('isAllowedExternalUrl', () => {
   it('allows only https URLs on the allow-list', () => {
     expect(isAllowedExternalUrl('https://mc-world.egorka.fun/')).toBe(true)
+    expect(isAllowedExternalUrl('https://t.me/share/url?url=https%3A%2F%2Fjoin.mcworld.egorka.fun%2Fj%2FABCDEFGH&text=Server')).toBe(true)
+    for (const raw of ['https://t.me/', 'https://t.me/someone', 'https://t.me.evil.example/share/url', 'tg://msg_url?url=x']) expect(isAllowedExternalUrl(raw), raw).toBe(false)
     expect(isAllowedExternalUrl('http://mc-world.egorka.fun/')).toBe(false)
     expect(isAllowedExternalUrl('https://evil.example/')).toBe(false)
     expect(isAllowedExternalUrl('https://mc-world.egorka.fun.evil.example/')).toBe(false)

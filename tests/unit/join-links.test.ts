@@ -3,6 +3,7 @@ import worker from '../../coordinator/src/index'
 import { JoinLinks } from '../../src/core/services/JoinLinks'
 import type { JoinLinksDeps } from '../../src/core/services/JoinLinks'
 import { LauncherError } from '../../src/shared/errors'
+import { SHARE_ORIGIN, shareLink } from '@shared/friends'
 import { externalJoin, friendJoin, joinLauncherUrl, joinPageUrl, readJoinPage, readJoinUrl, worldJoin } from '../../src/shared/joinLinks'
 import type { JoinLink } from '../../src/shared/joinLinks'
 import type { GameState } from '../../src/shared/lifecycle'
@@ -11,6 +12,19 @@ import { EMPTY_SERVER_LIST_STATE } from '../../src/shared/servers'
 
 const ORIGIN = 'https://coordinator.example'
 const LINKS: JoinLink[] = [{ kind: 'friend', code: 'ABCDEFGH' }, { kind: 'world', id: '1xY5LNIIVCy4zxt7' }, { kind: 'external', address: 'play.example.com:25570' }]
+
+describe('the two addresses of the coordinator', () => {
+  const origins = [SHARE_ORIGIN, 'https://mcwl-coordinator.mcworld.workers.dev']
+
+  it('new invitations use the custom domain', () => {
+    expect(shareLink('ABCDEFGH')).toBe('https://join.mcworld.egorka.fun/j/ABCDEFGH')
+  })
+
+  it.each(origins)('%s: invitations and join pages are read', (origin) => {
+    expect(normalizeInviteCode(shareLink('ABCDEFGH', origin))).toBe('ABCDEFGH')
+    for (const link of LINKS) expect(readJoinPage(new URL(joinPageUrl(link, origin)))).toEqual(link)
+  })
+})
 
 describe('the address of a join link', () => {
   it.each(LINKS)('$kind comes back the same from the page and from the launcher link', (link) => {

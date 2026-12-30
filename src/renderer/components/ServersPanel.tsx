@@ -7,7 +7,7 @@ import { SERVERS_TABS } from '@shared/settings'
 import type { ServersTab } from '@shared/settings'
 import type { LauncherServer, ServerJoinState, ServerListState, ServerStatus } from '@shared/servers'
 import { t } from '../i18n/t'
-import { JoinLinkMenu } from './JoinLinkMenu'
+import { ShareMenu, directUrl } from './ShareMenu'
 import { PlayerHead } from './PlayerHead'
 import { Status, StatusIcon } from './Status'
 import { Button, IconButton } from './ui/Button'
@@ -218,7 +218,7 @@ function ServerRow({
               onRetry={onRefreshNames}
             />
           )}
-          {link && <JoinLinkMenu name={server.name} link={link} />}
+          {link && <ShareMenu name={server.name} url={directUrl(link)} />}
         </div>
       )}
       <Button
