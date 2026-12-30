@@ -13,7 +13,7 @@ import { createFakeExternal } from '@renderer/dev/fakeExternal'
 import { createFakeFriends } from '@renderer/dev/fakeFriends'
 import PlayScreen from '@renderer/screens/PlayScreen'
 
-const HOME = 'https://mcwl-coordinator.mcworld.workers.dev'
+const HOME = 'https://join.mcworld.egorka.fun'
 const WORLD: JoinLink = { kind: 'world', id: 'w1' }
 const idle: GameState = { kind: 'idle', install: 'installed' }
 const steve: SessionSummary = { nickname: 'Steve', uuid: 'u' }

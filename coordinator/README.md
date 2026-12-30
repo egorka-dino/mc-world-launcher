@@ -1,13 +1,16 @@
 # Coordinator
 
 Introduces a host launcher and its friends' launchers so they can connect directly over WebRTC. It never carries game
-traffic. Free Cloudflare features only: one Worker on `workers.dev` and one SQLite-backed Durable Object per room with
+traffic. Free Cloudflare features only: one Worker on `workers.dev` and a custom domain, and one SQLite-backed Durable Object per room with
 hibernatable WebSockets.
 
 ```sh
 cd coordinator
-npx wrangler deploy        # deploys mcwl-coordinator to <account>.workers.dev
+npx wrangler deploy        # deploys mcwl-coordinator to <account>.workers.dev and join.mcworld.egorka.fun
 ```
+
+One Worker answers on two hosts. `join.mcworld.egorka.fun` (a Workers Custom Domain) is the origin of the links people copy
+(`SHARE_ORIGIN`). `workers.dev` stays on: the launcher's API uses it (`COORDINATOR_URL`), and so do old links and installed launchers.
 
 Deploy it before the launcher release that copies new links: the pages come from this Worker.
 

@@ -1,10 +1,12 @@
 # MC World friends coordinator (experimental). Free tier only: Workers + SQLite-backed Durable Objects with hibernatable
-# WebSockets, served on workers.dev. No routes, no custom domain, no paid features.
+# WebSockets, no paid features. New links people share go to the custom domain; workers.dev stays on for the launcher's API and for links
+# and launchers that are already out there.
 name = "mcwl-coordinator"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
 preview_urls = false
+routes = [{ pattern = "join.mcworld.egorka.fun", custom_domain = true }]
 
 [[durable_objects.bindings]]
 name = "ROOMS"
