@@ -19,6 +19,8 @@ import { externalAddSchema, externalRefreshSchema, externalTargetSchema, externa
 import type { ExternalServersState } from './externalServers'
 import { MAX_FRIEND_MODS } from './friendMods'
 import type { MissingModsState } from './friendMods'
+import { externalJoin, worldJoin } from './joinLinks'
+import type { JoinLink } from './joinLinks'
 import type { SessionSummary } from './session'
 import { seedWorldSchema } from './seedWorld'
 import type { SeedWorld, SeedWorldLink } from './seedWorld'
@@ -87,6 +89,8 @@ export const INVOKE_CHANNELS = [
   'game:playServer',
   'world:takeLink',
   'world:play',
+  'join:takeLink',
+  'join:play',
   'servers:state',
   'servers:refresh',
   'servers:refreshStatuses',
@@ -153,7 +157,7 @@ export const INVOKE_CHANNELS = [
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number]
 
 /** Push channels (main → renderer). */
-export const PUSH_CHANNELS = ['app:resume', 'game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link', 'friends:state', 'friends:open', 'external:state', 'missing:state'] as const
+export const PUSH_CHANNELS = ['app:resume', 'game:state', 'game:log', 'session:changed', 'update:state', 'servers:state', 'world:link', 'join:link', 'friends:state', 'friends:open', 'external:state', 'missing:state'] as const
 export type PushChannel = (typeof PUSH_CHANNELS)[number]
 
 export const MAX_LOG_LINES = 2000
@@ -162,6 +166,12 @@ export const MAX_LOG_LINES = 2000
 const ownServerPayload = z.object({ id: z.string().regex(/^[A-Za-z0-9-]{1,64}$/) }).strict()
 const friendCodePayload = z.object({ code: z.string().regex(/^[2-9A-HJKMNP-Z]{8}$/) }).strict()
 const screenshotPayload = z.object({ id: z.uuid() }).strict()
+
+const joinLinkSchema = z.discriminatedUnion('kind', [
+  friendCodePayload.extend({ kind: z.literal('friend') }).strict(),
+  z.object({ kind: z.literal('world'), id: z.string().refine((id) => worldJoin(id) !== null) }).strict(),
+  externalTargetSchema.extend({ kind: z.literal('external') }).strict().refine(({ address }) => externalJoin(address) !== null),
+])
 
 /** Payload schemas, strict (unknown keys rejected). Channels not listed here take no payload. */
 export const ipcPayloadSchemas = {
@@ -190,6 +200,7 @@ export const ipcPayloadSchemas = {
   'configs:restore': configRestoreSchema,
   'game:playServer': z.object({ serverId: z.string().min(1).max(128) }).strict(),
   'world:play': seedWorldSchema,
+  'join:play': joinLinkSchema,
   'wardrobe:list': wardrobeListPayloadSchema,
   'wardrobe:texture': wardrobeTexturePayloadSchema,
   'wardrobe:select': wardrobeSelectPayloadSchema,
@@ -307,6 +318,13 @@ export interface LauncherBridge {
   world: {
     takeLink(): Promise<IpcResult<SeedWorldLink | null>>
     play(world: SeedWorld): Promise<IpcResult<void>>
+  }
+  /** Links that start the game on one server. */
+  join: {
+    /** The link that was opened last; `link: null` — it cannot be used. Null — nothing new. */
+    takeLink(): Promise<IpcResult<{ link: JoinLink | null } | null>>
+    /** What Play of this server does. A server the player does not have yet is added to the list first. */
+    play(link: JoinLink): Promise<IpcResult<void>>
   }
   game: {
     state(): Promise<IpcResult<GameState>>
@@ -453,6 +471,7 @@ export interface LauncherBridge {
     updateState(cb: (state: UpdateState) => void): Unsubscribe
     serversState(cb: (state: ServerListState) => void): Unsubscribe
     worldLink(cb: () => void): Unsubscribe
+    joinLink(cb: () => void): Unsubscribe
   }
 }
 

@@ -3,11 +3,13 @@ import { Globe, KeyRound, LoaderCircle, Moon, Play, SlidersHorizontal, Sun, Tras
 import type { PublicError } from '@shared/errors'
 import { EXTERNAL_STATUS_INTERVAL_MS, SERVER_NAME_MAX } from '@shared/externalServers'
 import type { ExternalServer, ExternalServersState } from '@shared/externalServers'
+import { externalJoin } from '@shared/joinLinks'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import { invoke } from '../bridge'
 import { t } from '../i18n/t'
 import { documentPollerEnv, startPolling } from '../lib/statusPoller'
 import { ErrorLine } from './ErrorLine'
+import { CopyJoinLink } from './JoinLinkMenu'
 import { StatusIcon } from './Status'
 import { ActionMenu, MenuItem } from './ui/ActionMenu'
 import { AddField } from './ui/AddField'
@@ -34,6 +36,8 @@ function Row({ server, locked, onPlay, onEdit, onRemove }: {
   const noteId = useId()
   const status = statusCopy[server.status]
   const label = t('servers.playOn', { name: server.name })
+  // None for a server on this computer: nobody else can get there by its address.
+  const link = externalJoin(server.address)
   return (
     <li className="server-row" aria-label={server.name}>
       <span className={`launcher-tile server-tile ${status.tone}`} aria-hidden>
@@ -53,6 +57,7 @@ function Row({ server, locked, onPlay, onEdit, onRemove }: {
         </div>
       </div>
       <ActionMenu compact label={t('friends.actions', { name: server.name })}>
+        {link && <CopyJoinLink link={link} />}
         <MenuItem onPick={onEdit}>
           <SlidersHorizontal size={16} aria-hidden />
           {t('friends.edit')}

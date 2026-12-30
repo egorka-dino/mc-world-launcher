@@ -33,6 +33,45 @@ describe('parseDeepLink', () => {
   })
 })
 
+describe('links to servers', () => {
+  it.each([
+    ['friends/join?code=ABCDEFGH&play=1', { kind: 'friend', code: 'ABCDEFGH' }],
+    ['play/world?id=1xY5LNIIVCy4zxt7', { kind: 'world', id: '1xY5LNIIVCy4zxt7' }],
+    ['play/server?address=play.example.com%3A25570', { kind: 'external', address: 'play.example.com:25570' }],
+    ['play/server?address=Play.Example.com:25565', { kind: 'external', address: 'play.example.com' }],
+  ])('%s joins', (link, expected) => {
+    expect(parseDeepLink(`mcworld-launcher://${link}`)).toEqual({ action: 'join', link: expected })
+  })
+
+  it.each([
+    'friends/join?code=nope&play=1', 'friends/join?code=ABCDEFGH&play=2', 'friends/join?code=ABCDEFGH&play=1&token=x', 'play/world?id=', 'play/world?id=..%2Fx', 'play/world?name=x',
+    'play/server?address=127.0.0.1:25570', 'play/server?address=2130706433', 'play/server?address=localhost', 'play/server?address=-x.example', 'play/server?address=a.example%20--demo',
+    'play/server?address=a.example&version=1.8.9', 'play/server?address=a.example&address=b.example', 'play/server?address=a.example:99999',
+  ])('%s cannot be used, and nothing of it is kept', (link) => {
+    expect(parseDeepLink(`mcworld-launcher://${link}`)).toEqual({ action: 'join', link: null })
+  })
+
+  it('the old invitation still only adds the server', () => {
+    expect(parseDeepLink('mcworld-launcher://friends/join?code=ABCD-EFGH')).toEqual({ action: 'friends', code: 'ABCDEFGH' })
+    expect(parseDeepLink('mcworld-launcher://friends')).toEqual({ action: 'friends', code: null })
+  })
+
+  it('a cold start keeps the link through a repeated event and gives it out once', () => {
+    let ready = false
+    const join = vi.fn(), friends = vi.fn(), log = vi.fn()
+    const h = createDeepLinkHandler({ ready: () => ready, reveal: vi.fn(), log, join, friends })
+    h.onUrl('mcworld-launcher://play/world?id=abc')
+    h.onUrl('mcworld-launcher://play/world?id=abc')
+    h.onUrl('mcworld-launcher://open')
+    ready = true
+    h.onReady()
+    h.onReady()
+    expect(join).toHaveBeenCalledExactlyOnceWith({ kind: 'world', id: 'abc' })
+    expect(friends).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledExactlyOnceWith('join')
+  })
+})
+
 describe('createDeepLinkHandler', () => {
   function make(ready: boolean) {
     const state = { ready }

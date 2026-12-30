@@ -464,6 +464,16 @@ No code for these exists in v0.1.
 
 - Scheme `mcworld-launcher` (PLAN-v0.2 D6), declared in `Info.plist` through electron-builder `protocols`. `src/main/deepLink.ts` (platform-free) parses it; in v0.2 every valid link means only "show and focus the launcher" (D7). macOS delivers it through `open-url`, registered before `ready`; the existing single-instance lock keeps one process. The URL never reaches the renderer, IPC, navigation, `openExternal` or the log.
 - A future Windows port adds `app.setAsDefaultProtocolClient` and the `second-instance` argv path; the parser does not change.
+- **Join links** start the game on one server without another click. One module, `src/shared/joinLinks.ts`, writes and reads them for the launcher and for the coordinator, which serves the HTTPS pages (messengers do not make custom schemes clickable):
+
+  | Server | Page | Launcher |
+  |---|---|---|
+  | own, friend's | `/j/<CODE>?play=1` | `mcworld-launcher://friends/join?code=<CODE>&play=1` |
+  | MC World | `/play/world/<id>` | `mcworld-launcher://play/world?id=<id>` |
+  | any other | `/play/server/<host[:port]>` | `mcworld-launcher://play/server?address=<host[:port]>` |
+
+  A link names a server and nothing else: unknown or repeated query keys make it invalid, and a loopback address is refused. The main process parses the URL and gives the renderer only the typed link; the log gets only its kind. `PlayScreen` waits for the settings, the nickname or account and the first check, then calls `join:play`. `src/core/services/JoinLinks.ts` picks the ordinary way to play (`playOwn`, `playFriend`, `playOnServer`, an external server), so waking, mods, versions, the question about unknown mods and the licence notice are the same as after a click on Play. The same link while it is already being opened does nothing; another one is refused with `ALREADY_RUNNING` before anything is added or downloaded.
+- **Order of release:** the coordinator first, then the launcher. Until the coordinator is deployed `/play/…` is a 404 and `/j/<CODE>?play=1` is an ordinary invitation. Old invitations (`/j/<CODE>`) still only add the server. A launcher without join links opens its window for `play/…` and adds the server for `friends/join`.
 
 ### 14.3 Updates
 

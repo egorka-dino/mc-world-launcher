@@ -15,6 +15,8 @@ import type { WardrobeKind } from '@shared/wardrobe'
 import type { Container } from './container'
 import type { FriendsService } from '@core/services/FriendsService'
 import type { ExternalServers } from '@core/services/ExternalServers'
+import type { JoinLinks } from '@core/services/JoinLinks'
+import type { JoinLink } from '@shared/joinLinks'
 import type { MissingMods } from '@core/services/MissingMods'
 import type { HostedConfig } from '@shared/friends'
 import type { AddonChange } from '@shared/addons'
@@ -55,6 +57,8 @@ export interface IpcDeps {
   /** Remember a Java the player chose in the native dialog (the only way a custom Java becomes runnable). */
   approveJava: (path: string) => void
   takeSeedWorldLink(): SeedWorldLink | null
+  takeJoinLink(): { link: JoinLink | null } | null
+  joinLinks: Pick<JoinLinks, 'play'>
   friends: FriendsService
   external: ExternalServers
   missingMods: MissingMods
@@ -192,6 +196,8 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
     'game:playServer': guarded('game:playServer', (p: { serverId: string }) => notWhileUpdating(() => d.controller.playOnServer(p.serverId))),
     'world:takeLink': plain(d.takeSeedWorldLink),
     'world:play': guarded('world:play', (world: SeedWorld) => notWhileUpdating(() => d.controller.playSeedWorld(world))),
+    'join:takeLink': plain(d.takeJoinLink),
+    'join:play': guarded('join:play', (link: JoinLink) => notWhileUpdating(() => d.joinLinks.play(link))),
     'servers:state': plain(() => d.servers.state()),
     'servers:refresh': plain(() => d.servers.refresh()),
     'servers:refreshStatuses': plain(() => d.servers.refreshStatuses()),

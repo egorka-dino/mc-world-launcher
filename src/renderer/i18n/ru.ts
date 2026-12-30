@@ -156,6 +156,10 @@ export const ru = {
   'friends.playOwn': 'Играть на своём сервере',
   'friends.copyLink': 'Скопировать приглашение',
   'friends.copied': 'Скопировано',
+  'join.copy': 'Скопировать ссылку на вход',
+  'join.copied': 'Ссылка на вход скопирована',
+  'join.noCode': 'Ссылка появится, когда ты запустишь сервер',
+  'copy.failed': 'Не получилось скопировать. Попробуй ещё раз.',
   'friends.edit': 'Настройки сервера',
   'friends.log': 'Журнал сервера',
   'friends.folder': 'Папка сервера',
@@ -630,5 +634,6 @@ export const errorsRu = {
   SERVER_ADDRESS_INVALID: ['Адрес не подходит', 'Пример: play.example.com или play.example.com:25565.', null],
   SERVER_EXISTS: ['Этот сервер уже есть', 'Найди его в списке серверов.', null],
   SERVER_MODS_FAILED: ['Не получилось скачать моды сервера', 'Проверь интернет и попробуй ещё раз.', 'Повторить'],
+  JOIN_LINK_INVALID: ['Ссылка на сервер не работает', 'Попроси прислать новую.', null],
   UNKNOWN: ['Что-то пошло не так', 'Скопируй диагностику и покажи взрослому.', 'Повторить'],
 } as const satisfies Record<ErrorCode, readonly [string, string, string | null]>

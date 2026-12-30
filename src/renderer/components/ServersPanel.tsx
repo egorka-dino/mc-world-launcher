@@ -2,10 +2,12 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CircleHelp, LoaderCircle, Moon, Play, RotateCw, Server, Sun, Sunrise, Sunset, Users, X } from 'lucide-react'
 import { minecraftVersionOf } from '@shared/servers'
+import { worldJoin } from '@shared/joinLinks'
 import { SERVERS_TABS } from '@shared/settings'
 import type { ServersTab } from '@shared/settings'
 import type { LauncherServer, ServerJoinState, ServerListState, ServerStatus } from '@shared/servers'
 import { t } from '../i18n/t'
+import { JoinLinkMenu } from './JoinLinkMenu'
 import { PlayerHead } from './PlayerHead'
 import { Status, StatusIcon } from './Status'
 import { Button, IconButton } from './ui/Button'
@@ -177,6 +179,7 @@ function ServerRow({
   const status = statusCopy[server.status]
   const serverVersion = minecraftVersionOf(server.version)
   // Play starts the server's version itself; only a version the launcher cannot install is worth a word.
+  const link = worldJoin(server.id)
   const unavailable = serverVersion !== null && serverVersion !== gameVersion && versions !== undefined && !versions.includes(serverVersion)
   return (
     <li className="server-row">
@@ -203,15 +206,20 @@ function ServerRow({
           )}
         </div>
       </div>
-      {join?.kind !== 'waking' && server.status === 'online' && server.players && (
-        <PlayerCount
-          players={server.players}
-          serverName={server.name}
-          names={names}
-          loading={namesLoading}
-          enabled={Boolean(namesEnabled)}
-          onRetry={onRefreshNames}
-        />
+      {join?.kind !== 'waking' && (
+        <div className="server-actions">
+          {server.status === 'online' && server.players && (
+            <PlayerCount
+              players={server.players}
+              serverName={server.name}
+              names={names}
+              loading={namesLoading}
+              enabled={Boolean(namesEnabled)}
+              onRetry={onRefreshNames}
+            />
+          )}
+          {link && <JoinLinkMenu name={server.name} link={link} />}
+        </div>
       )}
       <Button
         className={join?.kind === 'waking' ? 'server-cancel' : 'server-play'}

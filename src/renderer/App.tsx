@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Toaster } from 'sonner'
 import type { PublicError } from '@shared/errors'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
+import type { JoinLink } from '@shared/joinLinks'
 import type { GameState } from '@shared/lifecycle'
 import type { SeedWorldLink } from '@shared/seedWorld'
 import { invoke, launcherBridge, preview } from './bridge'
@@ -64,6 +65,7 @@ function Launcher({
   const { versions: releases } = useVersions(bridge, true, versionRevision)
 
   const [nickname, setNickname] = useState<{ draft: string; play: boolean; start?: (() => Promise<IpcResult<unknown>>) | undefined }>()
+  const [joinLink, setJoinLink] = useState<{ link: JoinLink | null }>()
   const [seedLink, setSeedLink] = useState<{ link: SeedWorldLink; revision: number }>()
   const seedLinkRevision = useRef(0)
   const [playFailure, setPlayFailure] = useState<{ game: GameState | undefined; error: PublicError }>()
@@ -120,6 +122,26 @@ function Launcher({
     }
   }, [bridge])
 
+  // A link to a server: the servers panel shows how the game on it is getting ready.
+  useEffect(() => {
+    let active = true
+    async function readLink() {
+      const result = await invoke(bridge.join.takeLink)
+      if (!active || !result.ok || !result.value) return
+      setNickname(undefined)
+      setJoinLink(result.value)
+      navigate('home')
+    }
+    const unsubscribe = bridge.on.joinLink(() => void readLink())
+    // Let StrictMode replay the effect before consuming the cold-start link.
+    const initial = setTimeout(() => void readLink(), 0)
+    return () => {
+      active = false
+      clearTimeout(initial)
+      unsubscribe()
+    }
+  }, [bridge, navigate])
+
   // A friends link (`mcworld-launcher://friends/...`) opens its screen.
   useEffect(() => bridge.on.friendsOpen(() => navigate('friends')), [bridge, navigate])
 
@@ -166,6 +188,8 @@ function Launcher({
         servers={servers}
         friends={friends}
         external={external}
+        joinLink={joinLink}
+        onJoinTaken={() => setJoinLink(undefined)}
         refreshServers={() => void refreshServers()}
         onOpenLogs={() => openLogs('launcher')}
         update={update}

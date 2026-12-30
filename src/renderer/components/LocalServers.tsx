@@ -3,6 +3,7 @@ import { CircleAlert, Link2, LoaderCircle, Play, Plus, Power, Server, Users } fr
 import type { PublicError } from '@shared/errors'
 import { softwareOf } from '@shared/friends'
 import type { FriendServer, FriendsState, HostedServerState } from '@shared/friends'
+import { friendJoin } from '@shared/joinLinks'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import { invoke } from '../bridge'
 import { errorCopy, t } from '../i18n/t'
@@ -10,6 +11,7 @@ import { ErrorLine } from './ErrorLine'
 import { typeLabel } from './HostedServerDialog'
 import { HostedStatus, activeHosted, friendStatus, hostedPlay, hostedPower, hostedTile } from './HostedParts'
 import { FriendModsIcon, FriendModsNote, preparesMods } from './ServerMods'
+import { JoinLinkMenu } from './JoinLinkMenu'
 import { StatusIcon } from './Status'
 import { AddField } from './ui/AddField'
 import { Button } from './ui/Button'
@@ -43,9 +45,12 @@ function OwnRow({ bridge, hosted, other, locked, onPower, onPlay }: {
           {hosted.status === 'preparing' && hosted.progress !== undefined && <span>{Math.round(hosted.progress * 100)}%</span>}
         </div>
       </div>
-      <Button className="server-action" title={power.label} aria-label={power.label} aria-pressed={power.pressed} disabled={power.disabled} onClick={() => onPower(power.toggle)}>
-        <Power size={15} strokeWidth={1.8} aria-hidden />
-      </Button>
+      <div className="server-actions">
+        <JoinLinkMenu name={hosted.name} link={hosted.code === null ? null : friendJoin(hosted.code)} />
+        <Button className="server-action" title={power.label} aria-label={power.label} aria-pressed={power.pressed} disabled={power.disabled} onClick={() => onPower(power.toggle)}>
+          <Power size={15} strokeWidth={1.8} aria-hidden />
+        </Button>
+      </div>
       <Button className="server-play" title={play.label} aria-label={play.label} disabled={locked || play.disabled} onClick={onPlay}>
         <Play size={15} strokeWidth={1.8} aria-hidden />
       </Button>
@@ -74,6 +79,7 @@ function FriendRow({ bridge, friend, locked, onPlay }: { bridge: LauncherBridge;
           <FriendModsIcon friend={friend} />
         </div>
       </div>
+      <JoinLinkMenu name={friend.name} link={friendJoin(friend.code)} />
       <Button className="server-play" title={label} aria-label={label} disabled={locked || connection.state === 'connecting'} onClick={onPlay}>
         <Play size={15} strokeWidth={1.8} aria-hidden />
       </Button>

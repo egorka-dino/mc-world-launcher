@@ -3,10 +3,11 @@
  * launcher and its friends' launchers so they can open a direct WebRTC connection; it never carries game traffic.
  * Hibernatable WebSockets keep idle rooms free: the host's keep-alive pings are answered without waking the object.
  */
-import { CODE_ALPHABET, CODE_LENGTH, PING, PONG, PROTOCOL_VERSION, formatInviteCode, normalizeInviteCode } from '../../src/shared/p2pProtocol'
+import { CODE_ALPHABET, CODE_LENGTH, PING, PONG, PROTOCOL_VERSION, normalizeInviteCode } from '../../src/shared/p2pProtocol'
 import { RoomCore } from './room'
 import type { LiveSocket, Result, RoomEnv, SocketMeta } from './room'
-import { joinPage } from './joinPage'
+import { invitePage, joinPage } from './joinPage'
+import { readJoinPage } from '../../src/shared/joinLinks'
 import { LINK_ACCOUNT_RE } from '../../src/shared/linkProtocol'
 import { AccountCore } from './account'
 import type { AccountEnv, AccountResult, LinkSocket, LinkSocketMeta } from './account'
@@ -43,6 +44,12 @@ const ROOM_TTL_MS = 30 * 24 * 3600 * 1000
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
+const html = (body: string, scripts = ''): Response => new Response(body, {
+  headers: {
+    'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
+    'content-security-policy': `default-src 'none'; ${scripts}style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`,
+  },
+})
 const reply = <T>(r: Result<T> | AccountResult<T>): Response => (r.ok ? json(r.value ?? {}) : json({ error: r.error }, r.status))
 
 function randomToken(): string {
@@ -75,12 +82,14 @@ export default {
     const url = new URL(req.url)
     const parts = url.pathname.split('/').filter(Boolean)
     if (url.pathname === '/' || url.pathname === '/v1') return json({ service: 'mcwl-coordinator', protocol: PROTOCOL_VERSION })
+    const link = readJoinPage(url)
+    if (link) {
+      const nonce = randomToken()
+      return html(joinPage(link, nonce), `script-src 'nonce-${nonce}'; `)
+    }
     if (parts[0] === 'j' && parts.length === 2) {
       const code = normalizeInviteCode(parts[1] ?? '')
-      if (!code) return new Response('Not found', { status: 404 })
-      return new Response(joinPage(formatInviteCode(code), `mcworld-launcher://friends/join?code=${code}`), {
-        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" },
-      })
+      return code ? html(invitePage(code)) : new Response('Not found', { status: 404 })
     }
     if (parts[0] === 'v1' && parts[1] === 'link') return launcherLink(req, env, url, parts)
     if (parts[0] === 'v1' && parts[1] === 'accounts') return siteLink(req, env, url, parts)
