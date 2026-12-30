@@ -9,7 +9,7 @@ import { invoke } from '../bridge'
 import { t } from '../i18n/t'
 import { documentPollerEnv, startPolling } from '../lib/statusPoller'
 import { ErrorLine } from './ErrorLine'
-import { CopyJoinLink } from './JoinLinkMenu'
+import { ShareMenu, directUrl } from './ShareMenu'
 import { StatusIcon } from './Status'
 import { ActionMenu, MenuItem } from './ui/ActionMenu'
 import { AddField } from './ui/AddField'
@@ -56,17 +56,19 @@ function Row({ server, locked, onPlay, onEdit, onRemove }: {
           {server.checksLicense && <StatusIcon icon={KeyRound} tone="warn" size={13} label={t('external.license')} />}
         </div>
       </div>
-      <ActionMenu compact label={t('friends.actions', { name: server.name })}>
-        {link && <CopyJoinLink link={link} />}
-        <MenuItem onPick={onEdit}>
-          <SlidersHorizontal size={16} aria-hidden />
-          {t('friends.edit')}
-        </MenuItem>
-        <MenuItem danger onPick={onRemove}>
-          <Trash2 size={16} aria-hidden />
-          {t('friends.delete')}
-        </MenuItem>
-      </ActionMenu>
+      <div className="server-actions">
+        {link && <ShareMenu name={server.name} url={directUrl(link)} />}
+        <ActionMenu compact label={t('friends.actions', { name: server.name })}>
+          <MenuItem onPick={onEdit}>
+            <SlidersHorizontal size={16} aria-hidden />
+            {t('friends.edit')}
+          </MenuItem>
+          <MenuItem danger onPick={onRemove}>
+            <Trash2 size={16} aria-hidden />
+            {t('friends.delete')}
+          </MenuItem>
+        </ActionMenu>
+      </div>
       <Button className="server-play" title={label} aria-label={label} aria-busy={server.joining} aria-describedby={server.refused ? noteId : undefined} disabled={locked || server.joining} onClick={onPlay}>
         {server.joining ? <LoaderCircle size={15} className="animate-spin" aria-hidden /> : <Play size={15} strokeWidth={1.8} aria-hidden />}
       </Button>

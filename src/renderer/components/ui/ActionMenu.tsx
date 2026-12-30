@@ -2,6 +2,7 @@ import { createContext, useContext, useId, useRef, useState } from 'react'
 import type { ComponentProps, KeyboardEvent, ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { Ellipsis } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { AnchoredPopover } from './AnchoredPopover'
 import { Button, IconButton } from './Button'
 
@@ -31,9 +32,12 @@ export function MenuItem({ onPick, disabled = false, danger = false, ...props }:
   )
 }
 
-/** The «⋯» button and its menu of `MenuItem`s. */
-export function ActionMenu({ label, compact = false, children }: {
+/** A button («⋯» unless given another icon) and its menu of `MenuItem`s. */
+export function ActionMenu({ label, menuLabel = label, icon: Icon = Ellipsis, compact = false, children }: {
   label: string
+  /** The name of the menu, when the button's own does not say what it is about. */
+  menuLabel?: string
+  icon?: LucideIcon
   /** In the servers panel: the size of its other buttons, and no tooltip that the edge of the list would cut. */
   compact?: boolean
   children: ReactNode
@@ -61,15 +65,15 @@ export function ActionMenu({ label, compact = false, children }: {
     <>
       {compact ? (
         <Button {...props} variant="ghost" className="server-action" title={label} aria-label={label}>
-          <Ellipsis size={15} aria-hidden />
+          <Icon size={15} aria-hidden />
         </Button>
       ) : (
         <IconButton {...props} className="hosted-action" label={label}>
-          <Ellipsis size={18} aria-hidden />
+          <Icon size={18} aria-hidden />
         </IconButton>
       )}
       {focus && (
-        <AnchoredPopover id={id} label={label} anchor={anchor} side="below-end" onDismiss={dismiss} menuFocus={focus}>
+        <AnchoredPopover id={id} label={menuLabel} anchor={anchor} side="below-end" onDismiss={dismiss} menuFocus={focus}>
           <CloseMenu value={() => dismiss(true)}>{children}</CloseMenu>
         </AnchoredPopover>
       )}

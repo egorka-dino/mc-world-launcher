@@ -1852,8 +1852,8 @@ button.workspace-option:hover:enabled {
 
 @media (max-width: 800px) {
   .ui-button.hosted-action {
-    width: 36px;
-    flex-basis: 36px;
+    width: 32px;
+    flex-basis: 32px;
   }
 }
 

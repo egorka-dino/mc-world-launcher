@@ -56,32 +56,56 @@ async function open(tab: 'world' | 'local' | 'external', start: { game?: GameSta
   return { user, play, onNeedNickname, taken, show: (next: typeof start) => { rerender(view(next)); return act(() => new Promise((r) => setTimeout(r, 5))) } }
 }
 
-describe('«Скопировать ссылку на вход»', () => {
-  it.each([
+describe('«Поделиться»', () => {
+  const rows = [
     ['world', 'Мир', `${HOME}/play/world/w1`],
-    ['local', 'Мобы и друзья', `${HOME}/j/W3KD8NQZ?play=1`],
+    // An own server is shared by its invitation, the others by the direct link.
+    ['local', 'Мобы и друзья', `${HOME}/j/W3KD8NQZ`],
     ['local', 'Сервер RedstoneCat', `${HOME}/j/K7QF2M9X?play=1`],
     ['external', 'Только лицензия', `${HOME}/play/server/vanilla.example:25570`],
-  ] as const)('%s: %s', async (tab, name, url) => {
+  ] as const
+  const rowOf = (name: string) => screen.getByText(name, { selector: 'p' }).closest('li')!
+
+  it.each(rows)('%s: %s copies the link and gives it to Telegram with the name', async (tab, name, url) => {
     const { user } = await open(tab)
-    await user.click(screen.getByRole('button', { name: `Действия: ${name}` }))
-    await user.click(screen.getByRole('menuitem', { name: 'Скопировать ссылку на вход' }))
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    const button = within(rowOf(name)).getByRole('button', { name: 'Поделиться' })
+    expect(button.title).toBe('Поделиться')
+    await user.click(button)
+    expect(within(screen.getByRole('menu', { name: `Поделиться: ${name}` })).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Скопировать ссылку', 'Поделиться в Telegram'])
+    await user.click(screen.getByRole('menuitem', { name: 'Скопировать ссылку' }))
     expect(write).toHaveBeenCalledExactlyOnceWith(url)
+    expect(opened).not.toHaveBeenCalled()
+    await user.click(button)
+    await user.click(screen.getByRole('menuitem', { name: 'Поделиться в Telegram' }))
+    const [address, ...rest] = opened.mock.calls[0]!
+    const to = new URL(String(address))
+    expect([to.origin + to.pathname, to.searchParams.get('url'), to.searchParams.get('text'), ...rest]).toEqual(['https://t.me/share/url', url, name, '_blank', 'noopener'])
+    opened.mockRestore()
   })
 
-  it('an own server without a code says when there will be a link', async () => {
-    const { user } = await open('local')
-    await user.click(screen.getByRole('button', { name: 'Действия: Старый мир' }))
-    const item = screen.getByRole('menuitem', { name: 'Ссылка появится, когда ты запустишь сервер' })
-    expect(item.getAttribute('aria-disabled')).toBe('true')
-    await user.click(item)
-    expect(write).not.toHaveBeenCalled()
+  it('works from the keyboard and returns the focus', async () => {
+    const { user } = await open('world')
+    const button = within(rowOf('Мир')).getByRole('button', { name: 'Поделиться' })
+    button.focus()
+    await user.keyboard('{Enter}')
+    expect(document.activeElement?.textContent).toBe('Скопировать ссылку')
+    await user.keyboard('{ArrowDown}')
+    expect(document.activeElement?.textContent).toBe('Поделиться в Telegram')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(button)
+    await user.keyboard('{Enter}{Enter}')
+    expect(write).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(button)
   })
 
-  it('there is none for a server on this computer', async () => {
-    const { user } = await open('external')
-    await user.click(screen.getByRole('button', { name: 'Действия: Свой' }))
-    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Настройки сервера', 'Убрать сервер'])
+  it.each([
+    ['an own server without a code', 'local', 'Старый мир'],
+    ['a server on this computer', 'external', 'Свой'],
+  ] as const)('there is no button for %s', async (_, tab, name) => {
+    await open(tab)
+    expect(within(rowOf(name)).queryByRole('button', { name: 'Поделиться' })).toBeNull()
   })
 })
 

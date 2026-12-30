@@ -16,7 +16,7 @@ import { ErrorLine } from '../components/ErrorLine'
 import { HostedServerDialog, typeLabel } from '../components/HostedServerDialog'
 import { HostedStatus, activeHosted, friendStatus, hostedPlay, hostedPower, hostedTile, isHostedBusy } from '../components/HostedParts'
 import { FriendModsIcon, FriendModsNote, preparesMods } from '../components/ServerMods'
-import { CopyJoinLink, JoinLinkMenu } from '../components/JoinLinkMenu'
+import { ShareMenu, directUrl } from '../components/ShareMenu'
 import { PlayerHead } from '../components/PlayerHead'
 import { StatusIcon } from '../components/Status'
 import { ActionMenu, MenuItem } from '../components/ui/ActionMenu'
@@ -94,7 +94,6 @@ function ServerActions({ hosted, busy, running, onSite, onEdit, onLog, onFolder,
 }) {
   return (
     <ActionMenu label={t('friends.actions', { name: hosted.name })}>
-      <CopyJoinLink link={hosted.code === null ? null : friendJoin(hosted.code)} />
       {hosted.site !== null && (
         <MenuItem role="menuitemcheckbox" aria-label={t('friends.site.label')} aria-checked={hosted.site} onPick={onSite}>
           <Globe size={16} aria-hidden />
@@ -195,6 +194,8 @@ function HostedServer({ bridge, hosted, host, other, gameLocked, perform, onEdit
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {/* First: a server without a code has no button, and the rest stays in its column. */}
+          {hosted.code && <ShareMenu compact={false} name={hosted.name} url={shareLink(hosted.code)} />}
           <div className="w-28 max-[800px]:w-26">
             {hosted.code && (
               <Button className="w-full font-mono" title={t('friends.copyLink')} onClick={() => void copyText(shareLink(hosted.code!))}>
@@ -305,6 +306,7 @@ function FriendRow({ bridge, friend, disabled, onPlay, onForget, onDisconnect }:
 }) {
   const c = friend.connection
   const status = friendStatus(friend)
+  const link = friendJoin(friend.code)
   return (
     <li className="server-row">
       <span className={`launcher-tile server-tile ${status.tone}`} aria-hidden>
@@ -332,7 +334,7 @@ function FriendRow({ bridge, friend, disabled, onPlay, onForget, onDisconnect }:
             <Unplug size={16} strokeWidth={1.8} aria-hidden />
           </IconButton>
         )}
-        <JoinLinkMenu name={friend.name} link={friendJoin(friend.code)} />
+        {link && <ShareMenu name={friend.name} url={directUrl(link)} />}
         <IconButton label={t('friends.remove')} onClick={onForget}>
           <X size={16} strokeWidth={1.8} aria-hidden />
         </IconButton>
