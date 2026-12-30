@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { Folder, SquareTerminal } from 'lucide-react'
 import { publicError } from '@shared/errors'
 import type { ErrorCode, PublicError } from '@shared/errors'
+import type { JoinLink } from '@shared/joinLinks'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import type { GameState, InstallStatus } from '@shared/lifecycle'
 import type { LauncherServer, ServerListState } from '@shared/servers'
@@ -70,6 +71,9 @@ interface PlayScreenProps {
   /** MC-World servers (item #61). */
   servers?: ServerListState | undefined
   refreshServers?(): void
+  /** A link to a server was opened (`link: null` — it cannot be used). Taken once, as soon as Play is possible. */
+  joinLink?: { link: JoinLink | null } | undefined
+  onJoinTaken?(): void
   /** Launcher update (v0.2); the banner shows only for a ready or manual update and only when nothing more urgent is shown. */
   update?: UpdateState | undefined
   updateDismissed?: boolean
@@ -121,6 +125,8 @@ export default function PlayScreen({
   refreshServers,
   friends,
   external,
+  joinLink,
+  onJoinTaken,
 }: PlayScreenProps) {
   const activeAccount = session?.accounts?.find((account) => account.id === session.activeAccountId)
   const [headRevision, setHeadRevision] = useState(0)
@@ -128,6 +134,8 @@ export default function PlayScreen({
   const draft = session?.nickname ?? ''
   const valid = usernameSchema.safeParse(draft).success
   const [localError, setLocalError] = useState<PublicError>()
+  /** What «Повторить» does about `localError`; without it the launcher looks at the game again. */
+  const [again, setAgain] = useState<JoinLink>()
   const [pending, setPending] = useState(false)
   const operation = useRef(false)
   // The saved tab, until the player opens another one.
@@ -182,6 +190,7 @@ export default function PlayScreen({
       setPending(true)
     }
     setLocalError(undefined)
+    setAgain(undefined)
     try {
       const result = await invoke(action)
       if (!result.ok) {
@@ -213,6 +222,29 @@ export default function PlayScreen({
     void perform(action)
   }
 
+  /** The same as Play of that server. Whether the game is busy the main process knows best: the link may be the one it is busy with. */
+  async function openLink(link: JoinLink | null) {
+    if (!link) return setLocalError(publicError('JOIN_LINK_INVALID'))
+    // Not saved: the player has not chosen this tab.
+    setTab(({ friend: 'local', world: 'world', external: 'external' } as const)[link.kind])
+    const action = () => bridge.join.play(link)
+    if (!valid) return onNeedNickname(draft, action)
+    await perform(action, !operation.current)
+    setAgain(link)
+  }
+
+  // At a cold start the link is here before the player and the game are known. A sign-in that has ended is asked for first.
+  const linkReady = Boolean(settings && session && game) && !accountBlocked && !(game?.kind === 'checking' && !game.thenPlay)
+  const takeLink = useEffectEvent((link: JoinLink | null) => {
+    onJoinTaken?.()
+    void openLink(link)
+  })
+  useEffect(() => {
+    if (!joinLink || !linkReady) return
+    const timer = setTimeout(() => takeLink(joinLink.link), 0)
+    return () => clearTimeout(timer)
+  }, [joinLink, linkReady])
+
   function openTab(next: ServersTab) {
     setTab(next)
     void updateSettings({ serversTab: next })
@@ -242,7 +274,8 @@ export default function PlayScreen({
         if (!picked.ok || picked.value === null) return picked
         return updateSettings({ gameDir: picked.value })
       })
-    } else if (lifecycleError || emptyManifest) void primary()
+    } else if (localError && again) void openLink(again)
+    else if (lifecycleError || emptyManifest) void primary()
     else void refresh()
   }
 

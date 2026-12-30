@@ -4,18 +4,19 @@ import {
   BadgeCheck, CircleAlert, Crown, Folder, Globe, GlobeLock, Link2, LoaderCircle, Play, Plus, Power, Puzzle, RotateCw, Server, SlidersHorizontal, SquareTerminal,
   Trash2, Unplug, Users, X,
 } from 'lucide-react'
-import { toast } from 'sonner'
 import type { PublicError } from '@shared/errors'
 import { MAX_HOSTED_SERVERS, describePath, shareLink, softwareOf } from '@shared/friends'
 import type { FriendServer, FriendsState, HostedPeer, HostedServerState } from '@shared/friends'
 import type { IpcResult, LauncherBridge } from '@shared/ipc'
 import { addonKind } from '@shared/addons'
+import { friendJoin } from '@shared/joinLinks'
 import { formatInviteCode } from '@shared/p2pProtocol'
 import { invoke } from '../bridge'
 import { ErrorLine } from '../components/ErrorLine'
 import { HostedServerDialog, typeLabel } from '../components/HostedServerDialog'
 import { HostedStatus, activeHosted, friendStatus, hostedPlay, hostedPower, hostedTile, isHostedBusy } from '../components/HostedParts'
 import { FriendModsIcon, FriendModsNote, preparesMods } from '../components/ServerMods'
+import { CopyJoinLink, JoinLinkMenu } from '../components/JoinLinkMenu'
 import { PlayerHead } from '../components/PlayerHead'
 import { StatusIcon } from '../components/Status'
 import { ActionMenu, MenuItem } from '../components/ui/ActionMenu'
@@ -23,16 +24,8 @@ import { AddField } from '../components/ui/AddField'
 import { Button, IconButton } from '../components/ui/Button'
 import { Overlay } from '../components/ui/Overlay'
 import { t } from '../i18n/t'
+import { copyText } from '../lib/copy'
 import { ServerAddonsScreen } from './ServerAddonsScreen'
-
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.success(t('friends.copied'))
-  } catch {
-    // the clipboard is unavailable: nothing to do
-  }
-}
 
 /** The rights of a player on this server. Only a nickname confirmed by MC World gets them: any other can be typed by anybody. */
 function OperatorButton({ nickname, operator, host, verified, playing, onChange }: {
@@ -101,6 +94,7 @@ function ServerActions({ hosted, busy, running, onSite, onEdit, onLog, onFolder,
 }) {
   return (
     <ActionMenu label={t('friends.actions', { name: hosted.name })}>
+      <CopyJoinLink link={hosted.code === null ? null : friendJoin(hosted.code)} />
       {hosted.site !== null && (
         <MenuItem role="menuitemcheckbox" aria-label={t('friends.site.label')} aria-checked={hosted.site} onPick={onSite}>
           <Globe size={16} aria-hidden />
@@ -338,6 +332,7 @@ function FriendRow({ bridge, friend, disabled, onPlay, onForget, onDisconnect }:
             <Unplug size={16} strokeWidth={1.8} aria-hidden />
           </IconButton>
         )}
+        <JoinLinkMenu name={friend.name} link={friendJoin(friend.code)} />
         <IconButton label={t('friends.remove')} onClick={onForget}>
           <X size={16} strokeWidth={1.8} aria-hidden />
         </IconButton>

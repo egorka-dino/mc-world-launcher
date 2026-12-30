@@ -61,6 +61,7 @@ export const ERROR_CODES = [
   'SERVER_ADDRESS_INVALID',
   'SERVER_EXISTS',
   'SERVER_MODS_FAILED',
+  'JOIN_LINK_INVALID',
   'UNKNOWN',
 ] as const
 
@@ -143,6 +144,7 @@ export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   SERVER_ADDRESS_INVALID: 'The text is not a server address',
   SERVER_EXISTS: 'The server is already in the list',
   SERVER_MODS_FAILED: 'The mods of the server could not be installed',
+  JOIN_LINK_INVALID: 'The link does not lead to a server',
   UNKNOWN: 'Unexpected error',
 }
 

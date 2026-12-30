@@ -418,6 +418,10 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
       takeLink: async () => ok(null),
       play: async () => primary(),
     },
+    join: {
+      takeLink: async () => ok(null),
+      play: async () => ok(undefined),
+    },
     servers: {
       state: async () => ok(serverState),
       cancelWake: async () => {
@@ -523,6 +527,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
       updateState: updates.subscribe,
       serversState: serverEvents.subscribe,
       worldLink: () => () => undefined,
+      joinLink: () => () => undefined,
     },
   }
 

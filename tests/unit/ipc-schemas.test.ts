@@ -22,6 +22,7 @@ const valid: Record<IpcPayloadChannel, unknown> = {
   'servers:players': { id: '336edf2f-5440-3042-a4c9-f112227e3de9' },
   'versions:list': { includeUnverified: false },
   'game:playServer': { serverId: 'srv-1' },
+  'join:play': { kind: 'external', address: 'play.example.com:25570' },
   'world:play': { seed: '-9223372036854775808', version: '26.3' },
   'java:validate': { path: '/Library/Java/bin/java' },
   'diag:recentLog': { lines: 100 },

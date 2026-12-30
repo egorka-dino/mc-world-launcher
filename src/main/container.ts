@@ -55,6 +55,7 @@ import { freePort, spawnServer } from '@adapters/hosting/serverProcess'
 import { HostedServerController } from '@core/services/HostedServer'
 import { FriendsService } from '@core/services/FriendsService'
 import { ExternalServers } from '@core/services/ExternalServers'
+import { JoinLinks } from '@core/services/JoinLinks'
 import { pingServer } from '@adapters/servers/serverPing'
 import type { NetPort } from '@core/services/FriendsService'
 import { LauncherLink } from '@core/services/LauncherLink'
@@ -146,6 +147,8 @@ export interface Container {
   friends: FriendsService
   /** Third-party servers. */
   external: ExternalServers
+  /** Links that start the game on one server. */
+  joinLinks: JoinLinks
   /** The mods a server has refused the game without. */
   missingMods: MissingMods
   /** The connection to the MC World site; it does nothing until `start`. */
@@ -554,6 +557,7 @@ export function createContainer(input: ContainerInput): Container {
     approveJava: (path) => approvedJava.approve(path),
     friends,
     external,
+    joinLinks: new JoinLinks({ game: controller, servers, friends, external, logger }),
     missingMods,
     link,
   }

@@ -1,8 +1,10 @@
 import { seedWorldSchema } from '@shared/seedWorld'
 import type { SeedWorldLink } from '@shared/seedWorld'
 import { normalizeInviteCode } from '@shared/p2pProtocol'
+import { LAUNCHER_SCHEME, readJoinUrl } from '@shared/joinLinks'
+import type { JoinLink } from '@shared/joinLinks'
 
-export const SCHEME = 'mcworld-launcher'
+export const SCHEME = LAUNCHER_SCHEME
 
 const MAX_LENGTH = 2048
 
@@ -11,6 +13,8 @@ export type DeepLinkAction =
   | ({ action: 'seed-world' } & SeedWorldLink)
   /** `mcworld-launcher://friends` opens the friends screen; `/join?code=` also adds a friend's server. */
   | { action: 'friends'; code: string | null }
+  /** Starts the game on one server; null — the link cannot be used. */
+  | { action: 'join'; link: JoinLink | null }
 
 export function parseDeepLink(raw: string): DeepLinkAction | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_LENGTH) return null
@@ -21,6 +25,8 @@ export function parseDeepLink(raw: string): DeepLinkAction | null {
     return null
   }
   if (url.protocol !== `${SCHEME}:`) return null
+  const link = readJoinUrl(url)
+  if (link !== undefined) return { action: 'join', link }
   if (url.hostname === 'friends') {
     const code = url.pathname === '/join' ? normalizeInviteCode(url.searchParams.get('code') ?? '') : null
     return { action: 'friends', code }
@@ -41,6 +47,8 @@ export interface DeepLinkDeps {
   ready(): boolean
   /** Show, restore if minimised and focus the main window; create it when it does not exist. Never throws. */
   reveal(): void
+  /** Queue the server for the window: it joins the way Play does, with the same questions and errors. */
+  join?(link: JoinLink | null): void
   /** Queue the validated data for display. Only the renderer's explicit action can launch the game. */
   showSeedWorld?(link: SeedWorldLink): void
   /** Friends servers: open the screen and, with a code, add that friend's server. */
@@ -55,6 +63,7 @@ export function createDeepLinkHandler(deps: DeepLinkDeps): { onUrl(raw: string):
     deps.log(action.action)
     deps.reveal()
     if (action.action === 'seed-world') deps.showSeedWorld?.({ world: action.world })
+    if (action.action === 'join') deps.join?.(action.link)
     if (action.action === 'friends') deps.friends?.(action.code)
   }
   return {

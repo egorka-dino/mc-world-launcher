@@ -12,6 +12,7 @@ import { errorCodeSchema, LauncherError } from '@shared/errors'
 import type { ErrorCode } from '@shared/errors'
 import { INVOKE_CHANNELS } from '@shared/ipc'
 import { DOWNLOAD_PAGE_URL } from '@shared/release'
+import type { JoinLink } from '@shared/joinLinks'
 import type { SeedWorldLink } from '@shared/seedWorld'
 import { createDeepLinkHandler, parseDeepLink } from './deepLink'
 import { createContainer } from './container'
@@ -56,6 +57,7 @@ let container: Container | null = null
 let ipcRegistered = false
 let updateService: UpdateService | null = null
 let seedWorldLink: SeedWorldLink | null = null
+let joinLink: { link: JoinLink | null } | null = null
 
 /** Dev only. The whole branch (and the variable name) is removed from production bundles. */
 function devFakeError(): ErrorCode | undefined {
@@ -246,6 +248,12 @@ function registerIpc(c: Container, update: UpdateService): void {
       seedWorldLink = null
       return link
     },
+    takeJoinLink: () => {
+      const link = joinLink
+      joinLink = null
+      return link
+    },
+    joinLinks: c.joinLinks,
     platform: {
       async pickJava() {
         const opts = {
@@ -342,6 +350,10 @@ const deepLinks = createDeepLinkHandler({
   showSeedWorld: (link) => {
     seedWorldLink = link
     mainWindow?.webContents.send('world:link')
+  },
+  join: (link) => {
+    joinLink = { link }
+    mainWindow?.webContents.send('join:link')
   },
   friends: (code) => {
     const c = container

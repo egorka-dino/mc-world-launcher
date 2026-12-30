@@ -64,6 +64,10 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       takeLink: () => call('world:takeLink'),
       play: (world) => call('world:play', world),
     },
+    join: {
+      takeLink: () => call('join:takeLink'),
+      play: (link) => call('join:play', link),
+    },
     game: {
       state: () => call('game:state'),
       primary: () => call('game:primary'),
@@ -161,6 +165,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       updateState: (cb) => subscribe('update:state', cb),
       serversState: (cb) => subscribe('servers:state', cb),
       worldLink: (cb) => subscribe('world:link', cb),
+      joinLink: (cb) => subscribe('join:link', cb),
     },
   }
 }

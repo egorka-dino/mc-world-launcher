@@ -37,6 +37,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     cancelWake: vi.fn(),
     serversRefresh: vi.fn(async () => ({ ...EMPTY_SERVER_LIST_STATE, source: 'network' as const })),
     serversRefreshStatuses: vi.fn(async () => undefined),
+    joinPlay: vi.fn(async () => undefined),
     external: {
       state: vi.fn(() => EMPTY_EXTERNAL_STATE), refresh: vi.fn(async () => EMPTY_EXTERNAL_STATE), add: vi.fn(async () => EMPTY_EXTERNAL_STATE),
       update: vi.fn(async () => EMPTY_EXTERNAL_STATE), remove: vi.fn(async () => EMPTY_EXTERNAL_STATE), play: vi.fn(async () => undefined),
@@ -94,6 +95,8 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
     redact: (s) => s.replaceAll('/Users/kid', '~'),
     approveJava: spies.approveJava,
     takeSeedWorldLink: () => null,
+    takeJoinLink: () => ({ link: { kind: 'friend', code: 'ABCDEFGH' } }),
+    joinLinks: { play: spies.joinPlay },
     friends: { state: () => ({ hosted: null, friends: [] }), serverDir: () => null } as unknown as FriendsService,
     external: spies.external as unknown as IpcDeps['external'],
     ...over,
@@ -107,6 +110,26 @@ describe('IPC handlers: no new game work while an update is handed over', () => 
     for (const c of ['game:primary', 'game:install', 'game:retry'] as const) expect(await handlers[c](undefined)).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
     expect(spies.primary).not.toHaveBeenCalled()
     expect(await handlers['game:stop'](undefined)).toMatchObject({ ok: true })
+  })
+})
+
+describe('IPC handlers: links to servers', () => {
+  it('hands the link over and starts only what a link may name', async () => {
+    const { handlers, spies } = deps()
+    expect(await handlers['join:takeLink'](undefined)).toEqual({ ok: true, value: { link: { kind: 'friend', code: 'ABCDEFGH' } } })
+    for (const bad of [
+      { kind: 'external', address: '127.0.0.1:25570' }, { kind: 'external', address: 'play.example.com', version: '1.8.9' }, { kind: 'world', id: '../x' },
+      { kind: 'friend', code: 'abc' }, { kind: 'own', id: 'srv' }, null,
+    ]) expect(await handlers['join:play'](bad), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } })
+    expect(spies.joinPlay).not.toHaveBeenCalled()
+    expect(await handlers['join:play']({ kind: 'world', id: '1xY5LNIIVCy4zxt7' })).toMatchObject({ ok: true })
+    expect(spies.joinPlay).toHaveBeenCalledExactlyOnceWith({ kind: 'world', id: '1xY5LNIIVCy4zxt7' })
+  })
+
+  it('starts nothing while an update is handed over', async () => {
+    const { handlers, spies } = deps({}, true)
+    expect(await handlers['join:play']({ kind: 'friend', code: 'ABCDEFGH' })).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
+    expect(spies.joinPlay).not.toHaveBeenCalled()
   })
 })
 
@@ -418,7 +441,7 @@ describe('preload bridge', () => {
     await b.session.get(); await b.session.setNickname('Steve')
     await b.session.selectAccount(null); await b.session.signIn(null); await b.session.cancelSignIn()
     await b.session.signOut('336edf2f-5440-3042-a4c9-f112227e3de9'); await b.session.recheck(); await b.session.openProfile()
-    await b.versions.list({ includeUnverified: false }); await b.game.state(); await b.game.primary(); await b.game.install(); await b.game.cancel()
+    await b.versions.list({ includeUnverified: false }); await b.join.takeLink(); await b.join.play({ kind: 'external', address: 'play.example.com' }); await b.game.state(); await b.game.primary(); await b.game.install(); await b.game.cancel()
     await b.mods.search({ kind: 'mod', version: '26.3', query: 'Sodium', offset: 0 })
     await b.mods.details({ kind: 'mod', version: '26.3', id: 'AANobbMI' })
     await b.mods.translations({ field: 'summary', items: [{ id: 'AANobbMI', text: 'Performance mod' }] })
@@ -481,7 +504,7 @@ describe('preload bridge', () => {
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'configs', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'missingMods', 'mods', 'on', 'plugins', 'screenshots', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'configs', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'join', 'missingMods', 'mods', 'on', 'plugins', 'screenshots', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 
@@ -489,7 +512,7 @@ describe('preload bridge', () => {
     const { ipc, listeners } = fakeIpc()
     const b = createBridge(ipc)
     const got: unknown[] = []
-    const offs = [b.on.resume(() => got.push('resume')), b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world')), b.on.friendsState((s) => got.push(s)), b.on.friendsOpen(() => got.push('friends')), b.on.externalState((s) => got.push(s)), b.on.missingMods((s) => got.push(s))]
+    const offs = [b.on.resume(() => got.push('resume')), b.on.gameState((s) => got.push(s)), b.on.gameLog((l) => got.push(l)), b.on.sessionChanged((s) => got.push(s)), b.on.updateState((s) => got.push(s)), b.on.serversState((s) => got.push(s)), b.on.worldLink(() => got.push('world')), b.on.joinLink(() => got.push('join')), b.on.friendsState((s) => got.push(s)), b.on.friendsOpen(() => got.push('friends')), b.on.externalState((s) => got.push(s)), b.on.missingMods((s) => got.push(s))]
     expect([...listeners.keys()].sort()).toEqual([...PUSH_CHANNELS].sort())
     for (const l of listeners.get('game:log')!) l({}, ['a'] as never)
     expect(got).toEqual([['a']])

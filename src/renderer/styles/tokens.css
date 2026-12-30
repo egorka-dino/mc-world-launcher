@@ -653,6 +653,11 @@ pre {
 .server-count[aria-expanded='true'] {
   background: var(--color-panel-3);
 }
+.server-actions {
+  display: flex;
+  grid-column: 3;
+  align-items: center;
+}
 .server-row .server-action {
   grid-column: 3;
   width: 28px;

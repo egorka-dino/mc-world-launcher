@@ -991,6 +991,9 @@ export class FriendsService {
     this.publish()
   }
 
+  /** The connection or the mods for a game on a friend's server are on their way. */
+  get gettingReady(): boolean { return this.preparing !== null }
+
   async playFriend(code: string, without: readonly string[] = []): Promise<void> {
     const friend = this.savedFriends().find((f) => f.code === code)
     if (!friend) throw new LauncherError('INVITE_NOT_FOUND')

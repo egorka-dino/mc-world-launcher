@@ -167,7 +167,9 @@ export class GameControllerImpl implements GameController {
     const session = this.d.session.get()
     const needsLogin = session.accounts?.some((account) => account.id === session.activeAccountId && account.needsLogin && !account.offlineFallback)
     if (!servers?.prepareJoin || session.nickname === null || needsLogin || this.fakeError) {
-      this.play(target, await version)
+      const own = await version
+      await this.checked()
+      this.play(target, own)
       return
     }
     const wake = new AbortController()
@@ -179,7 +181,10 @@ export class GameControllerImpl implements GameController {
     } finally {
       this.wake = undefined
     }
-    if (!wake.signal.aborted && (result === 'online' || result === 'fallback')) this.play(target, await version)
+    if (wake.signal.aborted || (result !== 'online' && result !== 'fallback')) return
+    const own = await version
+    await this.checked()
+    this.play(target, own)
   }
 
   /**

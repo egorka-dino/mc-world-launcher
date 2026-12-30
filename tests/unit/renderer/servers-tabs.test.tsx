@@ -173,7 +173,7 @@ describe('«Внешние»', () => {
   it('changes the name with the keyboard', async () => {
     const { user } = await open({ tab: 'external' })
     screen.getByRole('button', { name: 'Действия: Школьный сервер' }).focus()
-    await user.keyboard('{Enter}{Enter}')
+    await user.keyboard('{Enter}{ArrowDown}{Enter}')
     const dialog = within(screen.getByRole('dialog'))
     const name = dialog.getByRole('textbox')
     expect(dialog.getByRole<HTMLSelectElement>('combobox').selectedOptions[0]!.textContent).toBe('Автоматически (1.20.1)')
