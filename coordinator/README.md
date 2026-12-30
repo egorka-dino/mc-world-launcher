@@ -9,6 +9,8 @@ cd coordinator
 npx wrangler deploy        # deploys mcwl-coordinator to <account>.workers.dev
 ```
 
+Deploy it before the launcher release that copies new links: the pages come from this Worker.
+
 The same Worker links the MC World site with the launcher of the servers' owner: one more Durable Object (`Account`) per account
 keeps the list of servers and short-lived typed actions. An account is an opaque hash given by the site.
 
@@ -28,7 +30,10 @@ Protocol: `src/shared/p2pProtocol.ts`, `src/shared/linkProtocol.ts`. Account log
 | `POST /v1/rooms/:code/tickets` | guest | One-time ticket (60 s) bound to a nickname; with an MC World token the site decides the nickname |
 | `GET /v1/rooms/:code/host?token=` (WebSocket) | host | Signalling; `ping` keeps the room online |
 | `GET /v1/rooms/:code/guest?ticket=` (WebSocket) | guest | Redeems the ticket; signalling to the host |
-| `GET /j/:code` | browser | Share page with an "open in the launcher" button |
+| `GET /j/:code` | browser | Share page with an "open in the launcher" button; the launcher adds the server |
+| `GET /j/:code?play=1` | browser | Join page: opens the launcher by itself, which adds the server and joins it |
+| `GET /play/world/:id` | browser | The same for a server of MC World (its public id) |
+| `GET /play/server/:address` | browser | The same for any other Java server (`host` or `host:port`, no loopback) |
 | `POST /v1/link/tickets` | launcher (its MC World token) | One-time ticket (60 s); the site says whose token it is |
 | `GET /v1/link/socket?ticket=` (WebSocket) | launcher | List of servers, actions and their results |
 | `GET /v1/accounts/:account/servers` | site (`LAUNCHER_LINK_SECRET`) | Servers of the account and whether the launcher is connected |
