@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
+import { compileWindowsPlaytime } from '../../build/windows-playtime.mjs'
 import { BackgroundPlaytime } from '../../src/adapters/playtime/background'
 import { PLAYTIME_PROCESS_TAG } from '../../src/core/services/Playtime'
 
@@ -19,22 +20,9 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('
     const exit = once(game, 'exit')
     try {
       await once(game, 'spawn')
-      let stderr = ''
-      const trace = join(dir, 'observer-test.log')
-      let scriptWasPresent = false
-      const observer = new BackgroundPlaytime(dir, (file, args, options) => {
-        if (process.platform === 'win32') {
-          const script = Buffer.from(options.env?.['MCWL_PLAYTIME_SOURCE'] ?? '', 'base64').toString('utf8')
-          scriptWasPresent = script.includes('QueryUnbiasedInterruptTime')
-        }
-        const child = spawn(file, args, {
-          ...options, env: { ...process.env, ...options.env, MCWL_PLAYTIME_TEST_TRACE: trace },
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-        child.stderr.setEncoding('utf8').on('data', (text: string) => { stderr += text })
-        child.stdout.setEncoding('utf8').on('data', (text: string) => { stderr += text })
-        return child
-      })
+      const binary = join(dir, 'playtime-watch.exe')
+      if (process.platform === 'win32') compileWindowsPlaytime(binary)
+      const observer = new BackgroundPlaytime(dir, binary)
       if (scenario === 'exit') {
         const wrongId = randomUUID()
         const wrong = await observer.start(game.pid!, wrongId, 250, 5_000, 250)
@@ -53,12 +41,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('
       }
       const child = await observer.start(game.pid!, id, 250, 5_000, 250)
       expect(child?.pid).toBeGreaterThan(0)
-      if (process.platform === 'win32') expect(scriptWasPresent, 'the Windows observer script must be bundled').toBe(true)
-      await vi.waitFor(async () => {
+      await vi.waitFor(() => {
         const sample = observer.read(id).at(-1)
-        const evidence = await readFile(trace, 'utf8').catch(() => '')
         expect(sample ? sample.end - sample.start : 0,
-          `observer exit=${child?.exitCode}, ${sample ? 'readable checkpoint' : 'checkpoint unavailable'}\n${stderr}\n${evidence}`).toBeGreaterThanOrEqual(200)
+          `observer exit=${child?.exitCode}, ${sample ? 'readable checkpoint' : 'checkpoint unavailable'}`).toBeGreaterThanOrEqual(200)
       }, { timeout: 5_000, interval: 100 })
       const done = once(child!, 'exit')
       if (scenario === 'observer crash') {

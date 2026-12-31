@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { windowsObserverCommand } from '../src/adapters/playtime/windows.mjs'
+import { windowsObserverExecutable } from '../src/adapters/playtime/windows.mjs'
 import { buildManifest, signText, WINDOWS_INSTALLER, WINDOWS_MANIFEST_FILE } from './sign-update-manifest.mjs'
 
 const exec = promisify(execFile)
@@ -131,11 +131,10 @@ try {
   await writeFile(join(userData, 'running-game.json'), JSON.stringify({
     pid: java.pid, gameDir, javaPath: 'java.exe', versionId: '26.3', processStart: '', startedAt: initial, playtimeId,
   }))
-  const observerScript = await readFile(new URL('../src/adapters/playtime/watch.ps1', import.meta.url), 'utf8')
-  const [observerArgs, observerOptions] = windowsObserverCommand(observerScript, [java.pid, playtimeId, journal, 5000, 15000, 250], {
+  const observerExe = windowsObserverExecutable(join(installDir, 'resources', 'playtime-watch.exe'))
+  const observer = spawn(observerExe, [java.pid, playtimeId, journal, 5000, 15000, 250].map(String), {
     cwd: journals, env, windowsHide: true, stdio: 'ignore', detached: true,
   })
-  const observer = spawn(powerShell, observerArgs, observerOptions)
   children.push(observer)
   const observerExit = once(observer, 'exit')
   const endTime = async () => {

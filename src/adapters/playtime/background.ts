@@ -1,24 +1,33 @@
 import { spawn } from 'node:child_process'
-import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import { mkdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import type { ChildProcess } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { playtimeRangeSchema } from '@shared/playtime'
 import type { TimeRange } from '@shared/playtime'
 import type { PlaytimeBackground } from '@core/services/Playtime'
 import macScript from './watch.applescript.js?raw'
-import windowsScript from './watch.ps1?raw'
-import { windowsObserverCommand } from './windows.mjs'
+import { windowsObserverExecutable } from './windows.mjs'
 
 const ranges = z.array(playtimeRangeSchema)
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
-/** The system interpreter owns only its session file. It holds no handles to the installed app. */
+function windowsBinaryPath(): string {
+  const name = 'playtime-watch.exe'
+  if (process.resourcesPath) {
+    const packaged = join(process.resourcesPath, name)
+    if (existsSync(packaged)) return packaged
+  }
+  return join(dirname(fileURLToPath(import.meta.url)), name)
+}
+
+/** The observer owns only its session file. It holds no handles to the installed app. */
 export class BackgroundPlaytime implements PlaytimeBackground {
   constructor(
     private readonly dir: string,
-    private readonly spawnProcess: (file: string, args: string[], options: SpawnOptions) => ChildProcess = spawn,
+    private readonly windowsBinary = windowsBinaryPath(),
   ) {}
 
   read(id: string): TimeRange[] {
@@ -37,14 +46,13 @@ export class BackgroundPlaytime implements PlaytimeBackground {
     let exited = false
     try {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 })
-      const powershell = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
       const child = process.platform === 'darwin'
-        ? this.spawnProcess('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macScript, '--', ...args.map(String)], {
+        ? spawn('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macScript, '--', ...args.map(String)], {
             detached: true, stdio: 'ignore', cwd: this.dir, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' },
           })
-        : this.spawnProcess(powershell, ...windowsObserverCommand(windowsScript, args, {
+        : spawn(windowsObserverExecutable(this.windowsBinary), args.map(String), {
             detached: true, stdio: 'ignore', cwd: this.dir, windowsHide: true,
-          }))
+          })
       child.once('error', () => { exited = true })
       child.once('exit', () => { exited = true })
       child.unref()
@@ -57,4 +65,3 @@ export class BackgroundPlaytime implements PlaytimeBackground {
     }
   }
 }
-

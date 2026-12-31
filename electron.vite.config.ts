@@ -1,4 +1,5 @@
 import { cp } from 'node:fs/promises'
+import { compileWindowsPlaytime } from './build/windows-playtime.mjs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -37,6 +38,7 @@ export default defineConfig(({ mode }) => ({
       name: 'bundle-skin-mods',
       async writeBundle({ dir }) {
         await cp('resources/bundled/skin-mods', resolve(dir!, 'skin-mods'), { recursive: true })
+        if (process.platform === 'win32') compileWindowsPlaytime(resolve(dir!, 'playtime-watch.exe'))
       },
     }],
     // True only for the local update test build (`--mode e2e`); see src/main/update/feedUrl.ts.
