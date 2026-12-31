@@ -1,3 +1,5 @@
+import { serverAddress } from '@shared/serverAddress'
+import type { Playtime } from './Playtime'
 import { LauncherError } from '@shared/errors'
 import type { GameProcessHandle, GameProcessLauncher, Logger } from '../ports'
 import type { LaunchService, SettingsService } from './types'
@@ -11,6 +13,7 @@ export interface RunningGameRecord {
   gameDir: string
   /** OS process creation time, used with the command line to identify the game after a restart. */
   processStart: string
+  playtimeId?: string
 }
 
 export interface RunningGameRegistry {
@@ -20,7 +23,7 @@ export interface RunningGameRegistry {
 }
 
 /** Start time and command line of a live process; null when there is no such process. Rejects when the lookup itself failed. */
-export type ProcessInspector = (pid: number) => Promise<{ started: string; command: string } | null>
+export type ProcessInspector = (pid: number, includeLegacyStart?: boolean) => Promise<{ started: string; command: string; legacyStarted?: string } | null>
 
 function commandIncludesPath(command: string, path: string): boolean {
   if (!/^(?:[a-z]:[\\/]|\\\\)/i.test(path)) return command.includes(path)
@@ -39,6 +42,7 @@ export interface LaunchServiceDeps {
   registry?: RunningGameRegistry
   inspect?: ProcessInspector
   adopt?: (pid: number) => GameProcessHandle
+  playtime?: Playtime
   clock?: { now(): number }
 }
 
@@ -66,8 +70,14 @@ export class LaunchServiceImpl implements LaunchService {
         ...(req.fabricModsFile ? { fabricModsFile: req.fabricModsFile } : {}),
         ...(req.fabricModsFolder ? { fabricModsFolder: req.fabricModsFolder } : {}),
       })
+      const target = req.seedWorld
+        ? { kind: 'world' as const, name: `Сид ${req.seedWorld.seed}` }
+        : req.server
+          ? { kind: 'server' as const, name: req.serverName ?? serverAddress({ address: req.server.host, port: req.server.port }) }
+          : undefined
+      const playtimeId = this.d.playtime?.track(handle, req.playtimeVersion ?? req.versionId, target)
       this.track(handle)
-      void this.remember(handle, req.versionId, req.java.path, gameDir)
+      void this.remember(handle, req.versionId, req.java.path, gameDir, playtimeId)
       return handle
     } finally {
       this.starting = false
@@ -86,7 +96,7 @@ export class LaunchServiceImpl implements LaunchService {
     })
   }
 
-  private async remember(handle: GameProcessHandle, versionId: string, javaPath: string, gameDir: string): Promise<void> {
+  private async remember(handle: GameProcessHandle, versionId: string, javaPath: string, gameDir: string, playtimeId?: string): Promise<void> {
     const { registry, inspect } = this.d
     if (!registry || !inspect) return
     const info = await inspect(handle.pid).catch((e: unknown) => {
@@ -95,7 +105,7 @@ export class LaunchServiceImpl implements LaunchService {
       return null
     })
     if (this.handle !== handle) return // already gone
-    registry.save({ pid: handle.pid, startedAt: this.d.clock?.now() ?? Date.now(), versionId, javaPath, gameDir, processStart: info?.started ?? '' })
+    registry.save({ pid: handle.pid, startedAt: this.d.clock?.now() ?? Date.now(), versionId, javaPath, gameDir, processStart: info?.started ?? '', ...(info && playtimeId ? { playtimeId } : {}) })
   }
 
   /**
@@ -110,7 +120,7 @@ export class LaunchServiceImpl implements LaunchService {
     if (!record) return null
     let info: Awaited<ReturnType<ProcessInspector>>
     try {
-      info = await inspect(record.pid)
+      info = await inspect(record.pid, !record.processStart.startsWith('UTC:'))
     } catch (e) {
       // Could not check: keep the record so the next launcher start can try again, but do not take over an unverified pid.
       this.d.logger.warn('could not check the game left running by the previous launcher run', { pid: record.pid, error: String(e) })
@@ -121,12 +131,18 @@ export class LaunchServiceImpl implements LaunchService {
       commandIncludesPath(info.command, record.javaPath) &&
       info.command.includes('--gameDir') &&
       commandIncludesPath(info.command, record.gameDir) &&
-      (record.processStart === '' || info.started === record.processStart)
+      (record.processStart === '' || info.started === record.processStart || info.legacyStarted === record.processStart)
     if (!same) {
       registry.clear()
       return null
     }
     const handle = adopt(record.pid)
+    if (info && record.processStart && this.d.playtime) {
+      const playtimeId = this.d.playtime.track(handle, record.versionId, undefined, record.playtimeId, true)
+      if (playtimeId !== record.playtimeId || info.started !== record.processStart) {
+        registry.save({ ...record, playtimeId, processStart: info.started })
+      }
+    }
     this.track(handle)
     this.d.logger.info('took over a running game from the previous launcher run', { pid: record.pid, versionId: record.versionId })
     return { handle, record }

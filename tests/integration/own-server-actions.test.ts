@@ -55,7 +55,7 @@ describe('Play on an own server', () => {
     await m.friends.playOwn(m.id)
     await m.friends.playOwn(m.id) // the second press while it starts
     await m.until(() => m.plays.length > 0)
-    const target = [{ host: '127.0.0.1', port: m.server.state().port }, DEFAULT_HOSTED_CONFIG.version, { key: `own:${m.id}`, mods: [] }]
+    const target = [{ host: '127.0.0.1', port: m.server.state().port }, DEFAULT_HOSTED_CONFIG.version, { key: `own:${m.id}`, mods: [] }, 'Мир']
     expect(m.server.state().status).toBe('running')
     expect(m.plays).toEqual([target])
     await m.friends.playOwn(m.id)

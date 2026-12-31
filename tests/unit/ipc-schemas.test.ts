@@ -21,6 +21,7 @@ const valid: Record<IpcPayloadChannel, unknown> = {
   'session:signOut': { id: '336edf2f-5440-3042-a4c9-f112227e3de9' },
   'servers:players': { id: '336edf2f-5440-3042-a4c9-f112227e3de9' },
   'versions:list': { includeUnverified: false },
+  'playtime:intervals': { start: 0, end: 100 },
   'game:playServer': { serverId: 'srv-1' },
   'join:play': { kind: 'external', address: 'play.example.com:25570' },
   'world:play': { seed: '-9223372036854775808', version: '26.3' },

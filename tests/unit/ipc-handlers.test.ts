@@ -57,6 +57,7 @@ function deps(over: Partial<IpcDeps> = {}, applying = false) {
   const d: IpcDeps = {
     appInfo: { version: '0.1.0', platform: 'darwin', arch: 'arm64', totalMemoryMb: 16384 },
     settings, session, diagnostics, controller,
+    playtime: { intervals: () => [] },
     listResourcePacks: async () => [{ id: 'workshop', name: 'Пак Мастерской' }],
     mods: {
       search: async () => ({ items: [], next: null }),
@@ -450,6 +451,7 @@ describe('preload bridge', () => {
     const settings = { kind: 'server', id: 'srv-1' } as const
     await b.plugins.list('server-mod', '26.3')
     await b.configs.list(settings); await b.configs.read(settings, 'config/a.yml'); await b.configs.save(settings, 'config/a.yml', 'r', 'a: 1', false); await b.configs.restore(settings, 'config/a.yml', 'r')
+    await b.playtime.intervals({ start: 0, end: 100 })
     await b.game.stop(); await b.game.retry(); await b.game.refresh(); await b.java.detect(); await b.java.validate('/x'); await b.dialog.pickJava()
     await b.dialog.pickGameDir(); await b.shell.openGameDir(); await b.shell.openLogsDir(); await b.diag.collect(); await b.diag.recentLog({ lines: 5 })
     await b.update.state(); await b.update.check(); await b.update.apply()
@@ -504,7 +506,7 @@ describe('preload bridge', () => {
 
   it('exposes only the bridge namespaces and no ipcRenderer', () => {
     const b = createBridge(fakeIpc().ipc)
-    expect(Object.keys(b).sort()).toEqual(['app', 'configs', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'join', 'missingMods', 'mods', 'on', 'plugins', 'screenshots', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
+    expect(Object.keys(b).sort()).toEqual(['app', 'configs', 'diag', 'dialog', 'external', 'friends', 'game', 'java', 'join', 'missingMods', 'mods', 'on', 'playtime', 'plugins', 'screenshots', 'servers', 'session', 'settings', 'shell', 'update', 'versions', 'wardrobe', 'world'])
     expect(JSON.stringify(Object.keys(b))).not.toMatch(/ipc/i)
   })
 

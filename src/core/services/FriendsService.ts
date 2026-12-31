@@ -60,7 +60,7 @@ export interface FriendsDeps {
   /** Runs `use` with the selected MC World account's access token; null when no account is selected. */
   withAccountToken<T>(use: (token: string) => Promise<T>): Promise<T> | null
   /** Starts the game and joins the server at `target` (installs that version first when needed). */
-  play(target: JoinTarget, version: string, mods: JoinMods): Promise<void>
+  play(target: JoinTarget, version: string, mods: JoinMods, serverName: string): Promise<void>
   /** The mods a friend's server needs in this game. */
   mods: Pick<JoinModsPort, 'compare' | 'install'>
   /** The player's own mods from the MC World catalog get the version that is first there now, unless a game works with them. Never rejects. */
@@ -836,7 +836,8 @@ export class FriendsService {
   private async join(id: string, port: number): Promise<void> {
     this.playingOn = null
     const own = await this.running
-    await this.d.play({ host: '127.0.0.1', port }, this.saved(id).config.version, { key: `own:${id}`, mods: [], ...(own.length ? { own } : {}) })
+    const server = this.saved(id)
+    await this.d.play({ host: '127.0.0.1', port }, server.config.version, { key: `own:${id}`, mods: [], ...(own.length ? { own } : {}) }, server.name)
   }
 
   // --- friends' servers -------------------------------------------------------------------------------------------
@@ -1009,7 +1010,7 @@ export class FriendsService {
       const port = await this.connect(code)
       if (abort.signal.aborted) return
       this.playingOn = code
-      await this.d.play({ host: '127.0.0.1', port }, friend.version, { key: `friend:${code}`, mods, ...(friend.type === 'fabric' ? { updated: true as const } : {}) }).catch((e: unknown) => {
+      await this.d.play({ host: '127.0.0.1', port }, friend.version, { key: `friend:${code}`, mods, ...(friend.type === 'fabric' ? { updated: true as const } : {}) }, friend.name).catch((e: unknown) => {
         this.playingOn = null
         throw e
       })

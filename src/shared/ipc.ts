@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { playtimeRangeSchema } from './playtime'
+import type { PlaytimeInterval, TimeRange } from './playtime'
 import type { PublicError } from './errors'
 import type { Screenshot, ScreenshotSize, TelegramShareResult } from './screenshots'
 import type { JavaProbe } from './java'
@@ -79,6 +81,7 @@ export const INVOKE_CHANNELS = [
   'configs:read',
   'configs:save',
   'configs:restore',
+  'playtime:intervals',
   'game:state',
   'game:primary',
   'game:install',
@@ -198,6 +201,7 @@ export const ipcPayloadSchemas = {
   'configs:read': configReadSchema,
   'configs:save': configSaveSchema,
   'configs:restore': configRestoreSchema,
+  'playtime:intervals': playtimeRangeSchema,
   'game:playServer': z.object({ serverId: z.string().min(1).max(128) }).strict(),
   'world:play': seedWorldSchema,
   'join:play': joinLinkSchema,
@@ -326,6 +330,7 @@ export interface LauncherBridge {
     /** What Play of this server does. A server the player does not have yet is added to the list first. */
     play(link: JoinLink): Promise<IpcResult<void>>
   }
+  playtime: { intervals(range: TimeRange): Promise<IpcResult<PlaytimeInterval[]>> }
   game: {
     state(): Promise<IpcResult<GameState>>
     /** "Установить и играть" / "Играть": install if needed, then launch. */

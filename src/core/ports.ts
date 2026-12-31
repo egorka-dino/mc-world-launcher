@@ -160,6 +160,10 @@ export interface LaunchRequest {
 export interface GameProcessHandle {
   pid: number
   onOutput(cb: (stream: 'stdout' | 'stderr', line: string) => void): void
+  /** Liveness check for a process adopted without a ChildProcess. */
+  isAlive?(): boolean
+  /** Actual child exit, before its output pipes finish draining. */
+  onProcessExit?(cb: () => void): void
   onExit(cb: (code: number | null, signal: string | null) => void): void
   kill(signal?: 'SIGTERM' | 'SIGKILL'): void
 }

@@ -395,6 +395,7 @@ export function createFakeBridge(initial: GameState = { kind: 'idle', install: '
         })
       },
     },
+    playtime: { intervals: async () => ({ ok: true, value: [] }) },
     game: {
       state: async () => ok(game),
       refresh: async () => dispatch({ type: 'CHECK' }),

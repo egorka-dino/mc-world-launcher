@@ -237,6 +237,7 @@ function registerIpc(c: Container, update: UpdateService): void {
     servers: c.servers,
     controller: c.controller,
     diagnostics: c.diagnostics,
+    playtime: c.playtime,
     update,
     redact: c.redact,
     approveJava: c.approveJava,
@@ -385,6 +386,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', (_event, argv) => {
     if (!handleDeepLinkArgs(argv)) revealMainWindow()
   })
+  app.on('will-quit', () => container?.playtime.checkpoint())
   app.on('window-all-closed', () => app.quit())
   // A downloaded update is installed when the launcher quits (no relaunch). One controlled path: pause the quit once, let the
   // handoff (marker written, helper started or failed) finish, then quit for real. Later before-quit events pass straight through.
@@ -420,6 +422,8 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     const store = createElectronStore()
     const c = buildContainer(store)
+    powerMonitor.on('suspend', () => c.playtime.suspend())
+    powerMonitor.on('resume', () => c.playtime.resume())
     await c.session.accounts?.restoreAccountKeys().catch(() => c.logger.warn('could not migrate saved accounts'))
     const adopted = await c.controller.adoptRunning()
     container = c

@@ -81,6 +81,7 @@ export class GameControllerImpl implements GameController {
   private watched: { version: string; gameDir: string; java: string }
   /** Server of the last play request; kept for "Повторить"/"Играть" after an error, replaced by every new request. */
   private join: JoinTarget | undefined
+  private serverName: string | undefined
   /** What this server needs in the game; goes and stays together with `join`. */
   private joinMods: JoinMods | undefined
   /** The version of the latest started game. */
@@ -169,7 +170,7 @@ export class GameControllerImpl implements GameController {
     if (!servers?.prepareJoin || session.nickname === null || needsLogin || this.fakeError) {
       const own = await version
       await this.checked()
-      this.play(target, own)
+      this.play(target, own, undefined, server.name)
       return
     }
     const wake = new AbortController()
@@ -184,20 +185,20 @@ export class GameControllerImpl implements GameController {
     if (wake.signal.aborted || (result !== 'online' && result !== 'fallback')) return
     const own = await version
     await this.checked()
-    this.play(target, own)
+    this.play(target, own, undefined, server.name)
   }
 
   /**
    * Start the game and join `target` (a friend's server through the launcher's local port, or the player's own hosted server).
    * The game runs `version`; the selected version is not changed for it. `mods` — what this server needs, for this game only.
    */
-  async playAt(target: JoinTarget, version: string, mods?: JoinMods): Promise<void> {
+  async playAt(target: JoinTarget, version: string, mods?: JoinMods, serverName?: string): Promise<void> {
     if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
     await this.checked()
-    if (version === this.d.settings.get().selectedVersion) return this.play(target, undefined, mods)
+    if (version === this.d.settings.get().selectedVersion) return this.play(target, undefined, mods, serverName)
     const available = (await this.d.versionAvailable?.(version).catch(() => false)) ?? false
     if (!available) throw new LauncherError('INVALID_INPUT', { details: `version ${version} is not available` })
-    this.play(target, version, mods)
+    this.play(target, version, mods, serverName)
   }
 
   /** The server's Minecraft version when it differs from the selected one and can be installed; otherwise none (selected). */
@@ -213,9 +214,10 @@ export class GameControllerImpl implements GameController {
     this.wake?.abort()
   }
 
-  private play(target: JoinTarget | undefined, version?: string, mods?: JoinMods): void {
+  private play(target: JoinTarget | undefined, version?: string, mods?: JoinMods, serverName?: string): void {
     if (this.isBusy()) throw new LauncherError('ALREADY_RUNNING')
     this.join = target
+    this.serverName = serverName
     this.joinMods = mods ?? (target && { key: serverAddress({ address: target.host, port: target.port }), mods: [] })
     this.playVersion = version
     if (this.fakeError) {
@@ -445,7 +447,8 @@ export class GameControllerImpl implements GameController {
       this.d.brokenMod?.starting(!world)
       const server = this.join
       const handle = await this.d.launch.start({
-        versionId: profile.versionId, java, session, server,
+        versionId: profile.versionId, playtimeVersion: id, java, session, server,
+        ...(server && this.serverName ? { serverName: this.serverName } : {}),
         ...(world ? { seedWorld: world } : {}),
         ...(profile.modsFile ? { fabricModsFile: profile.modsFile } : {}),
         ...(profile.modsFolder ? { fabricModsFolder: profile.modsFolder } : {}),

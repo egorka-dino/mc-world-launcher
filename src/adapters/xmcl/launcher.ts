@@ -53,6 +53,12 @@ export function buildLaunchOptions(req: LaunchRequest, platform: string = proces
  * LAUNCH_FAILED), splits stdout/stderr into lines (partial chunks, `\r\n`) and assembles the game's log4j XML events.
  */
 export function attachGameProcess(child: ChildProcess): Promise<GameProcessHandle> {
+  let processExited = false
+  const processExits: (() => void)[] = []
+  child.once('exit', () => {
+    processExited = true
+    for (const cb of processExits.splice(0)) cb()
+  })
   const outputs: ((stream: 'stdout' | 'stderr', line: string) => void)[] = []
   const exits: ((code: number | null, signal: string | null) => void)[] = []
   const buffered: { stream: 'stdout' | 'stderr'; line: string }[] = []
@@ -82,6 +88,10 @@ export function attachGameProcess(child: ChildProcess): Promise<GameProcessHandl
         onOutput(cb) {
           outputs.push(cb)
           for (const b of buffered.splice(0)) cb(b.stream, b.line) // lines that arrived before the first listener
+        },
+        onProcessExit(cb) {
+          if (processExited) cb()
+          else processExits.push(cb)
         },
         onExit(cb) {
           exits.push(cb)

@@ -23,7 +23,8 @@ export class FileRunningGameRegistry implements RunningGameRegistry {
     try {
       const r = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<RunningGameRecord>
       return typeof r.pid === 'number' && typeof r.javaPath === 'string' && typeof r.gameDir === 'string' && typeof r.versionId === 'string'
-        ? { pid: r.pid, startedAt: Number(r.startedAt ?? 0), versionId: r.versionId, javaPath: r.javaPath, gameDir: r.gameDir, processStart: String(r.processStart ?? '') }
+        ? { pid: r.pid, startedAt: Number(r.startedAt ?? 0), versionId: r.versionId, javaPath: r.javaPath, gameDir: r.gameDir, processStart: String(r.processStart ?? ''),
+            ...(typeof r.playtimeId === 'string' ? { playtimeId: r.playtimeId } : {}) }
         : null
     } catch {
       return null
@@ -35,9 +36,9 @@ export class FileRunningGameRegistry implements RunningGameRegistry {
   }
 }
 
-const ps = (pid: number, column: 'lstart' | 'command'): Promise<string | null> =>
+const ps = (pid: number, column: 'lstart' | 'command', utc = false): Promise<string | null> =>
   new Promise((resolve) => {
-    execFile('ps', ['-p', String(pid), '-o', `${column}=`], { timeout: 5000 }, (err, stdout) => resolve(err ? null : stdout.trim() || null))
+    execFile('ps', ['-p', String(pid), '-o', `${column}=`], { timeout: 5000, ...(utc ? { env: { ...process.env, TZ: 'UTC0', LC_ALL: 'C' } } : {}) }, (err, stdout) => resolve(err ? null : stdout.trim() || null))
   })
 
 /**
@@ -74,10 +75,10 @@ const inspectWindowsProcess = (pid: number, timeoutMs: number): Promise<{ starte
  * failure is rethrown, so the caller can tell "not running" from "could not check".
  */
 export function retryingInspector(inner: ProcessInspector, delaysMs: readonly number[], sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): ProcessInspector {
-  return async (pid) => {
+  return async (pid, includeLegacyStart) => {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await inner(pid)
+        return await inner(pid, includeLegacyStart)
       } catch (e) {
         const delay = delaysMs[attempt]
         if (delay === undefined) throw e
@@ -87,11 +88,14 @@ export function retryingInspector(inner: ProcessInspector, delaysMs: readonly nu
   }
 }
 
-const inspectOnce: ProcessInspector = async (pid) => {
+const inspectOnce: ProcessInspector = async (pid, includeLegacyStart) => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null
   if (process.platform === 'win32') return inspectWindowsProcess(pid, 20_000)
-  const [started, command] = await Promise.all([ps(pid, 'lstart'), ps(pid, 'command')])
-  return started && command ? { started, command } : null
+  // ps formats lstart in the current time zone. Keep new process identities stable across zone changes.
+  const [started, command, legacyStarted] = await Promise.all([
+    ps(pid, 'lstart', true), ps(pid, 'command'), includeLegacyStart ? ps(pid, 'lstart') : null,
+  ])
+  return started && command ? { started: `UTC:${started}`, command, ...(legacyStarted ? { legacyStarted } : {}) } : null
 }
 
 /** Identity of a live process: its start time and command line. Null: no such process. Rejects: could not be checked. */
@@ -122,6 +126,7 @@ export function adoptGameProcess(pid: number, pollMs = 500, alive: (pid: number)
   timer.unref()
   return {
     pid,
+    isAlive: () => !gone && alive(pid),
     onOutput() {
       /* the pipes belonged to the previous launcher process */
     },
