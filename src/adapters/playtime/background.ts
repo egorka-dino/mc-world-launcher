@@ -9,6 +9,7 @@ import type { TimeRange } from '@shared/playtime'
 import type { PlaytimeBackground } from '@core/services/Playtime'
 import macScript from './watch.applescript.js?raw'
 import windowsScript from './watch.ps1?raw'
+import { windowsObserverCommand } from './windows.mjs'
 
 const ranges = z.array(playtimeRangeSchema)
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
@@ -41,14 +42,9 @@ export class BackgroundPlaytime implements PlaytimeBackground {
         ? this.spawnProcess('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macScript, '--', ...args.map(String)], {
             detached: true, stdio: 'ignore', cwd: this.dir, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' },
           })
-        : this.spawnProcess(powershell, ['-NoProfile', '-NonInteractive', '-Command', windowsCommand], {
+        : this.spawnProcess(powershell, ...windowsObserverCommand(windowsScript, args, {
             detached: true, stdio: 'ignore', cwd: this.dir, windowsHide: true,
-            env: {
-              ...process.env,
-              MCWL_PLAYTIME_ARGS: Buffer.from(JSON.stringify(args), 'utf8').toString('base64'),
-              MCWL_PLAYTIME_SOURCE: Buffer.from(windowsScript, 'utf8').toString('base64'),
-            },
-          })
+          }))
       child.once('error', () => { exited = true })
       child.once('exit', () => { exited = true })
       child.unref()
@@ -62,9 +58,3 @@ export class BackgroundPlaytime implements PlaytimeBackground {
   }
 }
 
-// Keep the command line short and independent of quoting or newlines in the trusted, bundled script.
-const windowsCommand = [
-  "$ErrorActionPreference = 'Stop'",
-  '$settings = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:MCWL_PLAYTIME_ARGS)))',
-  '& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:MCWL_PLAYTIME_SOURCE))))',
-].join('; ')
