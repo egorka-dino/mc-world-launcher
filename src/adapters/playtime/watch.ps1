@@ -5,7 +5,7 @@ $game = [Diagnostics.Process]::GetProcessById([int]$gamePid)
 try {
     # Acquire and retain the handle before checking the command line. It remains bound to this process even after exit.
     $null = $game.Handle
-    $identity = Get-CimInstance Win32_Process -Filter "ProcessId = $gamePid"
+    $identity = Get-CimInstance Win32_Process -Filter "ProcessId = $gamePid" -OperationTimeoutSec 10
     $tag = [regex]::Escape("-Dmcworld.playtime.id=$id")
     if (!$identity -or $game.HasExited -or $identity.CommandLine -cnotmatch "(^|[\s\x22])$tag([\s\x22]|$)") { return }
 
@@ -47,11 +47,11 @@ public static class PlaytimeClock {
             } finally { $stream.Dispose() }
             if ([IO.File]::Exists($file)) { [IO.File]::Replace($tmp, $file, [NullString]::Value) }
             else { [IO.File]::Move($tmp, $file) }
-        } catch [IO.IOException] {
+        } catch [IO.IOException], [UnauthorizedAccessException] {
             # For example, an antivirus may briefly lock the destination. Retry on the next checkpoint.
         } finally {
             if ([IO.File]::Exists($tmp)) {
-                try { [IO.File]::Delete($tmp) } catch [IO.IOException] {}
+                try { [IO.File]::Delete($tmp) } catch [IO.IOException], [UnauthorizedAccessException] {}
             }
         }
     } while (!$game.WaitForExit([int]$checkpoint))
