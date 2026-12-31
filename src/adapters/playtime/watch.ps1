@@ -2,8 +2,11 @@
 $ErrorActionPreference = 'Stop'
 $gamePid, $id, $file, $checkpoint, $maxGap, $tolerance = $settings
 function trace($message) {
-    if ($env:MCWL_PLAYTIME_TEST_TRACE -eq '1') { [Console]::Error.WriteLine($message) }
+    if ($env:MCWL_PLAYTIME_TEST_TRACE) {
+        [IO.File]::AppendAllText($env:MCWL_PLAYTIME_TEST_TRACE, "$message`n")
+    }
 }
+trace 'Watcher executing.'
 $game = [Diagnostics.Process]::GetProcessById([int]$gamePid)
 try {
     # Acquire and retain the handle before checking the command line. It remains bound to this process even after exit.

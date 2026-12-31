@@ -133,7 +133,7 @@ try {
   const observerScript = await readFile(new URL('../src/adapters/playtime/watch.ps1', import.meta.url), 'utf8')
   const args = Buffer.from(JSON.stringify([java.pid, playtimeId, journal, 5000, 15000, 250]), 'utf8').toString('base64')
   const prelude = `$settings = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${args}')))\n`
-  const observer = start(powerShell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(prelude + observerScript, 'utf16le').toString('base64')])
+  const observer = start(powerShell, ['-NoProfile', '-NonInteractive', '-Command', prelude + observerScript])
   const observerExit = once(observer, 'exit')
   const endTime = async () => {
     const data = await readFile(journal, 'utf8').then(JSON.parse).catch(() => [])

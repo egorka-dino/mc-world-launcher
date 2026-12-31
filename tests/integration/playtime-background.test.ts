@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -20,9 +20,10 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('
     try {
       await once(game, 'spawn')
       let stderr = ''
+      const trace = join(dir, 'observer-test.log')
       const observer = new BackgroundPlaytime(dir, (file, args, options) => {
         const child = spawn(file, args, {
-          ...options, env: { ...process.env, ...options.env, MCWL_PLAYTIME_TEST_TRACE: '1' },
+          ...options, env: { ...process.env, ...options.env, MCWL_PLAYTIME_TEST_TRACE: trace },
           stdio: ['ignore', 'pipe', 'pipe'],
         })
         child.stderr.setEncoding('utf8').on('data', (text: string) => { stderr += text })
@@ -47,10 +48,11 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('
       }
       const child = await observer.start(game.pid!, id, 250, 5_000, 250)
       expect(child?.pid).toBeGreaterThan(0)
-      await vi.waitFor(() => {
+      await vi.waitFor(async () => {
         const sample = observer.read(id).at(-1)
+        const evidence = await readFile(trace, 'utf8').catch(() => '')
         expect(sample ? sample.end - sample.start : 0,
-          `observer exit=${child?.exitCode}, ${sample ? 'readable checkpoint' : 'checkpoint unavailable'}\n${stderr}`).toBeGreaterThanOrEqual(200)
+          `observer exit=${child?.exitCode}, ${sample ? 'readable checkpoint' : 'checkpoint unavailable'}\n${stderr}\n${evidence}`).toBeGreaterThanOrEqual(200)
       }, { timeout: 5_000, interval: 100 })
       const done = once(child!, 'exit')
       if (scenario === 'observer crash') {
