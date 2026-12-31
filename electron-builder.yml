@@ -11,6 +11,7 @@ asar: true
 # sources, tests, scripts, docs and the build config stay out.
 files:
   - out/**
+  - '!out/main/playtime-watch.exe'
   - package.json
   - '!**/*.map'
   - '!**/{README,CHANGELOG,LICENSE}*'
@@ -40,6 +41,9 @@ mac:
   # Notarization runs only when APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID are set (CI secrets) and the
   # app was signed; otherwise electron-builder skips it.
 win:
+  extraResources:
+    - from: out/main/playtime-watch.exe
+      to: playtime-watch.exe
   icon: resources/icon.png
   target:
     - target: nsis

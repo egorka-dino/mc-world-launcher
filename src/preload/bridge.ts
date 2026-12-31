@@ -68,6 +68,7 @@ export function createBridge(ipc: IpcRendererLike): LauncherBridge {
       takeLink: () => call('join:takeLink'),
       play: (link) => call('join:play', link),
     },
+    playtime: { intervals: (range) => call('playtime:intervals', range) },
     game: {
       state: () => call('game:state'),
       primary: () => call('game:primary'),

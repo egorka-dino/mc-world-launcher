@@ -140,7 +140,7 @@ pnpm dev          # лаунчер с горячей перезагрузкой
 | `pnpm test` | все тесты, без интернета |
 | `pnpm test:network` | тесты с реальными серверами Mojang |
 | `pnpm build` | сборка в `out/` |
-| `pnpm dist:win` | установщик NSIS для Windows x64 в `dist/MC-World-Launcher-windows-x64-setup.exe` |
+| `pnpm dist:win` (на Windows) | установщик NSIS для Windows x64 в `dist/MC-World-Launcher-windows-x64-setup.exe` |
 | `pnpm dist:mac` | универсальные `dmg` и `zip` (arm64 + Intel) в `dist/` с именами `MC-World-Launcher-mac-universal.*` и `latest-mac.yml`; подписаны ad-hoc, без Developer ID |
 | `pnpm dist:mac:signed` | то же, но с подписью, если в связке ключей есть Developer ID |
 | `pnpm dist:mac:dir` | только папка с приложением (без dmg и zip), для быстрой проверки |
@@ -158,7 +158,7 @@ pnpm dev          # лаунчер с горячей перезагрузкой
 
 ## Сборка и релиз
 
-`pnpm dist:mac` собирает универсальное приложение и кладёт в `dist/` файлы `MC-World-Launcher-mac-universal.dmg`, `MC-World-Launcher-mac-universal.zip` и `latest-mac.yml`. `pnpm dist:win` собирает установщик `MC-World-Launcher-windows-x64-setup.exe` и `latest.yml`. CI добавляет к релизу манифесты `update-manifest.json` для macOS и `update-manifest-windows.json` для Windows, каждый со своей подписью `.sig`. Ссылка `…/releases/latest/download/<имя>` всегда ведёт на свежий выпуск. Без Developer ID приложение macOS подписывается ad-hoc (`build/adhoc-sign.cjs`). Подпись и нотаризация включаются в GitHub Actions, только если заданы секреты `CSC_LINK`, `CSC_KEY_PASSWORD` и `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
+`pnpm dist:mac` собирает универсальное приложение и кладёт в `dist/` файлы `MC-World-Launcher-mac-universal.dmg`, `MC-World-Launcher-mac-universal.zip` и `latest-mac.yml`. `pnpm dist:win` запускается на Windows и собирает установщик `MC-World-Launcher-windows-x64-setup.exe` и `latest.yml`. CI добавляет к релизу манифесты `update-manifest.json` для macOS и `update-manifest-windows.json` для Windows, каждый со своей подписью `.sig`. Ссылка `…/releases/latest/download/<имя>` всегда ведёт на свежий выпуск. Без Developer ID приложение macOS подписывается ad-hoc (`build/adhoc-sign.cjs`). Подпись и нотаризация включаются в GitHub Actions, только если заданы секреты `CSC_LINK`, `CSC_KEY_PASSWORD` и `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
 
 Выпустить версию:
 

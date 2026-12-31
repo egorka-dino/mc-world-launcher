@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { Version, launch } from '@xmcl/core'
 import type { LaunchOption, ResolvedVersion } from '@xmcl/core'
+import { PLAYTIME_PROCESS_TAG } from '@core/services/Playtime'
 import { LauncherError } from '@shared/errors'
 import type { GameProcessHandle, GameProcessLauncher, LaunchRequest, Logger } from '@core/ports'
 import type { LauncherJoins } from '../servers/launcherJoins'
@@ -40,8 +41,11 @@ export function buildLaunchOptions(req: LaunchRequest, platform: string = proces
     userType: req.session.userType,
     launcherName: LAUNCHER_NAME,
     launcherBrand: LAUNCHER_BRAND,
-    ...(req.fabricModsFile ? {
-      extraJVMArgs: [`-Dfabric.addMods=@${req.fabricModsFile}`, ...(req.fabricModsFolder ? [`-Dfabric.modsFolder=${req.fabricModsFolder}`] : [])],
+    ...(req.playtimeId || req.fabricModsFile ? {
+      extraJVMArgs: [
+        ...(req.playtimeId ? [PLAYTIME_PROCESS_TAG + req.playtimeId] : []),
+        ...(req.fabricModsFile ? [`-Dfabric.addMods=@${req.fabricModsFile}`, ...(req.fabricModsFolder ? [`-Dfabric.modsFolder=${req.fabricModsFolder}`] : [])] : []),
+      ],
     } : {}),
     // On Windows a non-detached child belongs to a job that ends when the launcher exits.
     extraExecOption: { detached: platform === 'win32', windowsHide: true },
@@ -53,6 +57,12 @@ export function buildLaunchOptions(req: LaunchRequest, platform: string = proces
  * LAUNCH_FAILED), splits stdout/stderr into lines (partial chunks, `\r\n`) and assembles the game's log4j XML events.
  */
 export function attachGameProcess(child: ChildProcess): Promise<GameProcessHandle> {
+  let processExited = false
+  const processExits: (() => void)[] = []
+  child.once('exit', () => {
+    processExited = true
+    for (const cb of processExits.splice(0)) cb()
+  })
   const outputs: ((stream: 'stdout' | 'stderr', line: string) => void)[] = []
   const exits: ((code: number | null, signal: string | null) => void)[] = []
   const buffered: { stream: 'stdout' | 'stderr'; line: string }[] = []
@@ -82,6 +92,10 @@ export function attachGameProcess(child: ChildProcess): Promise<GameProcessHandl
         onOutput(cb) {
           outputs.push(cb)
           for (const b of buffered.splice(0)) cb(b.stream, b.line) // lines that arrived before the first listener
+        },
+        onProcessExit(cb) {
+          if (processExited) cb()
+          else processExits.push(cb)
         },
         onExit(cb) {
           exits.push(cb)

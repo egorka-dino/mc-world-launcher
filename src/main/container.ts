@@ -24,6 +24,9 @@ import { ApprovedJava } from '@core/services/ApprovedJava'
 import { DiagnosticsServiceImpl } from '@core/services/DiagnosticsService'
 import { InstallationServiceImpl } from '@core/services/InstallationService'
 import { JavaServiceImpl } from '@core/services/JavaService'
+import { Playtime } from '@core/services/Playtime'
+import { FilePlaytimeStore } from '../adapters/playtime'
+import { BackgroundPlaytime } from '../adapters/playtime/background'
 import { LaunchServiceImpl } from '@core/services/LaunchService'
 import { McWorldAccounts } from '@core/services/McWorldAccounts'
 import { ProfileServiceImpl } from '@core/services/ProfileService'
@@ -139,6 +142,7 @@ export interface Container {
   versions: VersionService
   java: JavaService
   servers: ServerService
+  playtime: Playtime
   diagnostics: DiagnosticsService
   controller: GameControllerImpl
   /** Call with a path that came out of the native file dialog (and nothing else). */
@@ -232,7 +236,13 @@ export function createContainer(input: ContainerInput): Container {
     logger,
   })
 
+  const playtime = new Playtime(
+    new FilePlaytimeStore(join(paths.userData, 'playtime.json')),
+    undefined,
+    new BackgroundPlaytime(join(paths.userData, 'playtime-sessions')),
+  )
   const launch = new LaunchServiceImpl({
+    playtime,
     launcher: new XmclGameLauncher({ logger, redact, joins: new LauncherJoins({
       origin: new URL(input.serversUrl ?? SERVERS_URL).origin,
       version: input.appVersion,
@@ -434,7 +444,7 @@ export function createContainer(input: ContainerInput): Container {
       const id = accounts?.selected
       return accounts && id ? accounts.forSelected(id, use) : null
     },
-    play: (target, version, needed) => controller.playAt(target, version, needed),
+    play: (target, version, needed, serverName) => controller.playAt(target, version, needed, serverName),
     onGameStopped: (cb) => {
       let running = false
       return controller.subscribe((s) => {
@@ -553,6 +563,7 @@ export function createContainer(input: ContainerInput): Container {
     java,
     servers,
     diagnostics,
+    playtime,
     controller,
     approveJava: (path) => approvedJava.approve(path),
     friends,

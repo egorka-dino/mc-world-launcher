@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises'
+import type { Playtime } from '@core/services/Playtime'
 import type { ZodType } from 'zod'
 import { LauncherError, toPublicError } from '@shared/errors'
 import type { PublicError } from '@shared/errors'
@@ -49,6 +50,7 @@ export interface IpcDeps {
   java: JavaService
   servers: ServerService
   controller: GameController
+  playtime: Pick<Playtime, 'intervals'>
   diagnostics: DiagnosticsService
   update: UpdateController
   platform: PlatformApi
@@ -166,6 +168,7 @@ export function createIpcHandlers(d: IpcDeps): IpcHandlers {
       // The controller knows the real install status of the selected version; other versions stay `unknown`.
       return { ...list, items: list.items.map((i) => (i.id === selected && state.kind === 'idle' && !state.seedWorld && !state.serverVersion ? { ...i, install: state.install } : i)) }
     }),
+    'playtime:intervals': guarded('playtime:intervals', (range: IpcPayload<'playtime:intervals'>) => d.playtime.intervals(range)),
     'game:state': plain(() => d.controller.state()),
     'mods:search': guarded('mods:search', (p: ModSearch) => d.mods.search(p)),
     'mods:details': guarded('mods:details', (p: ModDetailsRequest) => d.mods.details(p)),

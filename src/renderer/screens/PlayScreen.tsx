@@ -28,6 +28,7 @@ import { BuildsScreen } from './BuildsScreen'
 import { CatalogScreen } from './CatalogScreen'
 import { WardrobeScreen } from './WardrobeScreen'
 import { FriendsScreen } from './FriendsScreen'
+import { PlaytimeScreen } from './PlaytimeScreen'
 import { ScreenshotsScreen } from './ScreenshotsScreen'
 import type { FriendsState } from '@shared/friends'
 import type { ExternalServersState } from '@shared/externalServers'
@@ -298,7 +299,7 @@ export default function PlayScreen({
   const launchLocked = pending || waking || !(state?.kind === 'idle' || state?.kind === 'error')
   const noVersions = Boolean(versions && versions.items.length === 0)
   const showLog = Boolean(logScreen)
-  const fullStage = showLog || destination === 'screenshots'
+  const fullStage = showLog || destination === 'screenshots' || destination === 'playtime'
   const banner = updateBannerState(update)
   const missingMods = useMissingMods(bridge)
   const [moved, setMoved] = useState(0)
@@ -339,6 +340,8 @@ export default function PlayScreen({
             <FriendsScreen bridge={bridge} friends={friends} gameLocked={launchLocked || accountBlocked} onNeedNickname={(start) => onNeedNickname(draft, start)} />
           ) : destination === 'screenshots' ? (
             <ScreenshotsScreen key={settings?.gameDir} gallery={bridge.screenshots} />
+          ) : destination === 'playtime' ? (
+            <PlaytimeScreen playtime={bridge.playtime} />
           ) : destination === 'catalog' ? (
             <CatalogScreen key={JSON.stringify([settings?.gameDir, selected])} bridge={bridge} version={selected} locked={launchLocked} moveFrom={offer?.from} moved={moved} onMove={(from) => setMoving({ from, version: selected })} onChanged={() => void look()} />
           ) : (

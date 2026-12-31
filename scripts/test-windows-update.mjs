@@ -1,14 +1,15 @@
 // Upgrades a packaged --mode e2e fixture to the production installer on a disposable Windows runner.
 import { execFile, spawn } from 'node:child_process'
-import { generateKeyPairSync } from 'node:crypto'
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { access, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { windowsObserverExecutable } from '../src/adapters/playtime/windows.mjs'
 import { buildManifest, signText, WINDOWS_INSTALLER, WINDOWS_MANIFEST_FILE } from './sign-update-manifest.mjs'
 
 const exec = promisify(execFile)
@@ -115,8 +116,33 @@ try {
   const javaSource = join(scratch, 'KeepRunning.java')
   const javaReady = join(scratch, 'java.ready')
   await writeFile(javaSource, 'class KeepRunning { public static void main(String[] args) throws Exception { java.nio.file.Files.createFile(java.nio.file.Path.of(args[0])); Thread.sleep(300000); } }')
-  const java = start('java.exe', [javaSource, javaReady])
+  const playtimeId = randomUUID()
+  const gameDir = join(scratch, 'game')
+  const java = start('java.exe', [`-Dmcworld.playtime.id=${playtimeId}`, javaSource, javaReady, '--gameDir', gameDir])
   await waitFor('the Java fixture', () => access(javaReady).then(() => true, () => false), 20_000)
+  // Use the production observer script against the real JVM. It runs from the data directory, outside the installed app.
+  const journals = join(userData, 'playtime-sessions')
+  await mkdir(journals, { recursive: true })
+  const journal = join(journals, playtimeId + '.json')
+  const initial = Date.now()
+  await writeFile(join(userData, 'playtime.json'), JSON.stringify({ schema: 1, sessions: [
+    { id: playtimeId, version: '26.3', intervals: [{ start: initial, end: initial }] },
+  ] }))
+  await writeFile(join(userData, 'running-game.json'), JSON.stringify({
+    pid: java.pid, gameDir, javaPath: 'java.exe', versionId: '26.3', processStart: '', startedAt: initial, playtimeId,
+  }))
+  const observerExe = windowsObserverExecutable(join(installDir, 'resources', 'playtime-watch.exe'))
+  const observer = spawn(observerExe, [java.pid, playtimeId, journal, 5000, 15000, 250].map(String), {
+    cwd: journals, env, windowsHide: true, stdio: 'ignore', detached: true,
+  })
+  children.push(observer)
+  const observerExit = once(observer, 'exit')
+  const endTime = async () => {
+    const data = await readFile(journal, 'utf8').then(JSON.parse).catch(() => [])
+    return data.at(-1)?.end ?? 0
+  }
+  const firstEnd = await waitFor('the first background playtime checkpoint', endTime, 25_000)
+
 
   mode = 'valid'
   const since = (await logText()).length
@@ -137,9 +163,25 @@ try {
   const updated = start(launcher)
   await logEvent(since, 'launcher starting', (data) => data.version === newVersion)
   await logEvent(since, 'Windows update started successfully', (data) => data.version === newVersion)
+  await logEvent(since, 'took over a running game from the previous launcher run', (data) => data.pid === java.pid)
   if (java.exitCode !== null || java.signalCode !== null) throw new Error('The Java process did not survive the update')
   console.log(`Java fixture PID ${java.pid} survived the Windows update and next launch`)
   await stopFixture(updated)
+
+  // Neither the JVM nor its live observer may hold the installation directory open.
+  const updatedAt = Math.max(firstEnd, await endTime())
+  const afterUpdate = await waitFor('the background checkpoint after update', async () => {
+    const value = await endTime()
+    return value > updatedAt && value
+  }, 25_000)
+  const uninstaller = join(installDir, 'Uninstall MC World Launcher.exe')
+  await exec(uninstaller, ['/S', '/currentuser'], { timeout: 120_000, windowsHide: true })
+  await waitFor('NSIS to remove the launcher executable', () => access(launcher).then(() => false, () => true))
+  await waitFor('the background checkpoint after uninstall', async () => (await endTime()) > afterUpdate, 25_000)
+  if (java.exitCode !== null || java.signalCode !== null || observer.exitCode !== null) {
+    throw new Error('Java or the observer stopped during uninstall')
+  }
+
 
   // The explicit "restart and update" path must start the new version without a separate user launch.
   await exec(join(oldDir, WINDOWS_INSTALLER), ['/S', '/currentuser'], { timeout: 120_000, windowsHide: true })
@@ -150,9 +192,12 @@ try {
   await logEvent(restartSince, 'launcher starting', (data) => data.version === newVersion)
   await logEvent(restartSince, 'Windows update started successfully', (data) => data.version === newVersion)
   if (java.exitCode !== null || java.signalCode !== null) throw new Error('The Java process did not survive the update restart')
+  await stopFixture(java)
+  const observerStopped = await Promise.race([observerExit.then(() => true), sleep(12_000, false, { ref: false })])
+  if (!observerStopped) throw new Error('The playtime observer did not exit with the Java fixture')
 } finally {
   console.log(await logText())
-  for (const child of children) child.kill()
+  for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill()
   feedServer.close()
   feedServer.closeAllConnections()
 }
