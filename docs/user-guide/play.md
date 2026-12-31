@@ -1,6 +1,6 @@
 ---
 verified: 2026-12-31
-source: egorka-dino/mc-world-launcher@db13c166975c886cdb74162b0aa8e5f437722a95
+source: egorka-dino/mc-world-launcher@08e56ca4eaa0d26974a37c89197842dd4e888f08
 ---
 
 # Как запустить Minecraft в первый раз?
