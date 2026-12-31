@@ -1,19 +1,34 @@
 # The launcher puts only base64 JSON arguments ahead of this script, and invokes Windows PowerShell with no profile.
 $ErrorActionPreference = 'Stop'
 $gamePid, $id, $file, $checkpoint, $maxGap, $tolerance = $settings
+function trace($message) {
+    if ($env:MCWL_PLAYTIME_TEST_TRACE -eq '1') { [Console]::Error.WriteLine($message) }
+}
 $game = [Diagnostics.Process]::GetProcessById([int]$gamePid)
 try {
     # Acquire and retain the handle before checking the command line. It remains bound to this process even after exit.
     $null = $game.Handle
     $identity = Get-CimInstance Win32_Process -Filter "ProcessId = $gamePid" -OperationTimeoutSec 10
     $tag = [regex]::Escape("-Dmcworld.playtime.id=$id")
-    if (!$identity -or $game.HasExited -or $identity.CommandLine -cnotmatch "(^|[\s\x22])$tag([\s\x22]|$)") { return }
+    if (!$identity -or $game.HasExited -or $identity.CommandLine -cnotmatch "(^|[\s\x22])$tag([\s\x22]|$)") {
+        trace "Process identity did not match (lookup=$([bool]$identity), exited=$($game.HasExited))."
+        return
+    }
+    trace 'Process identity confirmed.'
 
     Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
 public static class PlaytimeClock {
     [DllImport("kernel32.dll")]
     public static extern bool QueryUnbiasedInterruptTime(out ulong time);
+
+    // Rename within the same directory, replacing the destination without truncating it.
+    [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool MoveFileEx(string source, string destination, int flags);
+    public static bool ReplaceCheckpoint(string source, string destination) {
+        const int replaceExisting = 1, writeThrough = 8;
+        return MoveFileEx(source, destination, replaceExisting | writeThrough);
+    }
 }
 '@
 
@@ -45,10 +60,14 @@ public static class PlaytimeClock {
                 $stream.Write($bytes, 0, $bytes.Length)
                 $stream.Flush($true)
             } finally { $stream.Dispose() }
-            if ([IO.File]::Exists($file)) { [IO.File]::Replace($tmp, $file, [NullString]::Value) }
-            else { [IO.File]::Move($tmp, $file) }
+            if (![PlaytimeClock]::ReplaceCheckpoint($tmp, $file)) {
+                trace "Could not replace the checkpoint (Win32 $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))."
+            } else {
+                trace "Checkpoint saved (wall delta $wallDelta, awake delta $awakeDelta)."
+            }
         } catch [IO.IOException], [UnauthorizedAccessException] {
             # For example, an antivirus may briefly lock the destination. Retry on the next checkpoint.
+            trace $_.Exception.GetType().Name
         } finally {
             if ([IO.File]::Exists($tmp)) {
                 try { [IO.File]::Delete($tmp) } catch [IO.IOException], [UnauthorizedAccessException] {}

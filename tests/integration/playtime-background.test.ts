@@ -21,8 +21,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('
       await once(game, 'spawn')
       let stderr = ''
       const observer = new BackgroundPlaytime(dir, (file, args, options) => {
-        const child = spawn(file, args, { ...options, stdio: ['ignore', 'ignore', 'pipe'] })
+        const child = spawn(file, args, {
+          ...options, env: { ...process.env, ...options.env, MCWL_PLAYTIME_TEST_TRACE: '1' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
         child.stderr.setEncoding('utf8').on('data', (text: string) => { stderr += text })
+        child.stdout.setEncoding('utf8').on('data', (text: string) => { stderr += text })
         return child
       })
       if (scenario === 'exit') {
@@ -45,7 +49,8 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('
       expect(child?.pid).toBeGreaterThan(0)
       await vi.waitFor(() => {
         const sample = observer.read(id).at(-1)
-        expect(sample ? sample.end - sample.start : 0, stderr).toBeGreaterThanOrEqual(200)
+        expect(sample ? sample.end - sample.start : 0,
+          `observer exit=${child?.exitCode}, ${sample ? 'readable checkpoint' : 'checkpoint unavailable'}\n${stderr}`).toBeGreaterThanOrEqual(200)
       }, { timeout: 5_000, interval: 100 })
       const done = once(child!, 'exit')
       if (scenario === 'observer crash') {
