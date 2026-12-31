@@ -41,14 +41,18 @@ export function PlaytimeScreen({ playtime }: { playtime: LauncherBridge['playtim
       const recent = shiftDay(current, -6)
       const currentRange = localDay(current)
       const older = selected && selected < recent ? localDay(selected) : undefined
-      const results = await Promise.all([
+      const [recentResult, olderResult] = await Promise.all([
         invoke(() => playtime.intervals({ start: localDay(recent).start, end: currentRange.end })),
-        ...(older ? [invoke(() => playtime.intervals(older))] : []),
+        older && invoke(() => playtime.intervals(older)),
       ])
       if (cancelled) return
       setToday(current)
-      setFailed(results.some((result) => !result.ok))
-      if (results.every((result) => result.ok)) setSnapshot({ selected, intervals: results.flatMap((result) => result.value) })
+      if (!recentResult.ok || (olderResult && !olderResult.ok)) {
+        setFailed(true)
+      } else {
+        setFailed(false)
+        setSnapshot({ selected, intervals: [...recentResult.value, ...(olderResult?.value ?? [])] })
+      }
     }
     void refresh()
     const timer = setInterval(() => void refresh(), 5_000)
