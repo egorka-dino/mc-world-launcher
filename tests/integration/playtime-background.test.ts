@@ -21,7 +21,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('
       await once(game, 'spawn')
       let stderr = ''
       const trace = join(dir, 'observer-test.log')
+      let scriptWasPresent = false
       const observer = new BackgroundPlaytime(dir, (file, args, options) => {
+        if (process.platform === 'win32') {
+          const script = Buffer.from(options.env?.['MCWL_PLAYTIME_SOURCE'] ?? '', 'base64').toString('utf8')
+          scriptWasPresent = script.includes('QueryUnbiasedInterruptTime')
+        }
         const child = spawn(file, args, {
           ...options, env: { ...process.env, ...options.env, MCWL_PLAYTIME_TEST_TRACE: trace },
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -48,6 +53,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('
       }
       const child = await observer.start(game.pid!, id, 250, 5_000, 250)
       expect(child?.pid).toBeGreaterThan(0)
+      if (process.platform === 'win32') expect(scriptWasPresent, 'the Windows observer script must be bundled').toBe(true)
       await vi.waitFor(async () => {
         const sample = observer.read(id).at(-1)
         const evidence = await readFile(trace, 'utf8').catch(() => '')

@@ -41,8 +41,13 @@ export class BackgroundPlaytime implements PlaytimeBackground {
         ? this.spawnProcess('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macScript, '--', ...args.map(String)], {
             detached: true, stdio: 'ignore', cwd: this.dir, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' },
           })
-        : this.spawnProcess(powershell, ['-NoProfile', '-NonInteractive', '-Command', windowsCommand(args)], {
+        : this.spawnProcess(powershell, ['-NoProfile', '-NonInteractive', '-Command', windowsCommand], {
             detached: true, stdio: 'ignore', cwd: this.dir, windowsHide: true,
+            env: {
+              ...process.env,
+              MCWL_PLAYTIME_ARGS: Buffer.from(JSON.stringify(args), 'utf8').toString('base64'),
+              MCWL_PLAYTIME_SOURCE: Buffer.from(windowsScript, 'utf8').toString('base64'),
+            },
           })
       child.once('error', () => { exited = true })
       child.once('exit', () => { exited = true })
@@ -57,8 +62,9 @@ export class BackgroundPlaytime implements PlaytimeBackground {
   }
 }
 
-function windowsCommand(args: (string | number)[]): string {
-  const values = Buffer.from(JSON.stringify(args), 'utf8').toString('base64')
-  const prelude = `$settings = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${values}')))\n`
-  return prelude + windowsScript
-}
+// Keep the command line short and independent of quoting or newlines in the trusted, bundled script.
+const windowsCommand = [
+  "$ErrorActionPreference = 'Stop'",
+  '$settings = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:MCWL_PLAYTIME_ARGS)))',
+  '& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:MCWL_PLAYTIME_SOURCE))))',
+].join('; ')
