@@ -330,6 +330,7 @@ function openMainWindow(c: Container): void {
     c.controller.cancelWake()
     c.session.accounts?.cancelSignIn()
     mainWindow = null
+    if (process.platform === 'darwin') app.dock?.hide()
     // The hidden network window would keep `window-all-closed` from firing.
     app.quit()
   })
@@ -401,7 +402,10 @@ if (!app.requestSingleInstanceLock()) {
       serverStopping = true
       event.preventDefault()
       container?.link.stop()
-      void friends.shutdown().finally(() => {
+      void Promise.all([
+        friends.shutdown(),
+        container?.playtime.observersReady(),
+      ]).finally(() => {
         netWindow.close()
         app.quit()
       })

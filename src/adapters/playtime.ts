@@ -6,12 +6,15 @@ import type { PlaytimeStore } from '@core/services/Playtime'
 
 /** Private local history. No diagnostics, sync or network dependency. */
 export class FilePlaytimeStore implements PlaytimeStore {
+  private preservePrevious = false
+
   constructor(private readonly file: string) {}
 
   load(): ReturnType<PlaytimeStore['load']> {
     try {
       return playtimeFileSchema.parse(JSON.parse(readFileSync(this.file, 'utf8')))
-    } catch {
+    } catch (error) {
+      this.preservePrevious = (error as NodeJS.ErrnoException).code !== 'ENOENT'
       return { schema: 1, sessions: [] }
     }
   }
@@ -27,6 +30,14 @@ export class FilePlaytimeStore implements PlaytimeStore {
         fsyncSync(fd)
       } finally {
         closeSync(fd)
+      }
+      if (this.preservePrevious) {
+        try {
+          renameSync(this.file, `${this.file}.backup-${randomUUID()}`)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+        this.preservePrevious = false
       }
       renameSync(tmp, this.file)
       return true

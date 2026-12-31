@@ -144,6 +144,7 @@ export interface JavaRuntimeInstaller {
 }
 
 export interface LaunchRequest {
+  playtimeId?: string
   gameDir: string
   versionId: string
   javaPath: string

@@ -26,6 +26,7 @@ import { InstallationServiceImpl } from '@core/services/InstallationService'
 import { JavaServiceImpl } from '@core/services/JavaService'
 import { Playtime } from '@core/services/Playtime'
 import { FilePlaytimeStore } from '../adapters/playtime'
+import { BackgroundPlaytime } from '../adapters/playtime/background'
 import { LaunchServiceImpl } from '@core/services/LaunchService'
 import { McWorldAccounts } from '@core/services/McWorldAccounts'
 import { ProfileServiceImpl } from '@core/services/ProfileService'
@@ -235,7 +236,11 @@ export function createContainer(input: ContainerInput): Container {
     logger,
   })
 
-  const playtime = new Playtime(new FilePlaytimeStore(join(paths.userData, 'playtime.json')))
+  const playtime = new Playtime(
+    new FilePlaytimeStore(join(paths.userData, 'playtime.json')),
+    undefined,
+    new BackgroundPlaytime(join(paths.userData, 'playtime-sessions')),
+  )
   const launch = new LaunchServiceImpl({
     playtime,
     launcher: new XmclGameLauncher({ logger, redact, joins: new LauncherJoins({

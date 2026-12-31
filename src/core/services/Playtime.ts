@@ -6,7 +6,7 @@ import type { PlaytimeInterval, PlaytimeTarget, TimeRange } from '@shared/playti
 
 const CHECKPOINT_MS = 5_000
 const MAX_GAP_MS = 15_000
-const CLOCK_TOLERANCE_MS = 1_000
+const CLOCK_TOLERANCE_MS = 250
 
 const sessionSchema = z.strictObject({
   id: z.string().min(1),
@@ -21,6 +21,13 @@ export const playtimeFileSchema = z.strictObject({
   schema: z.literal(1),
   sessions: z.array(sessionSchema),
 })
+
+export const PLAYTIME_PROCESS_TAG = '-Dmcworld.playtime.id='
+
+export interface PlaytimeBackground {
+  read(id: string): TimeRange[]
+  start(pid: number, id: string, checkpoint: number, maxGap: number, tolerance: number): Promise<unknown>
+}
 
 export interface PlaytimeStore {
   load(): z.infer<typeof playtimeFileSchema>
@@ -41,6 +48,7 @@ interface ActiveGame {
 
 export class Playtime {
   private readonly history: ReturnType<PlaytimeStore['load']>
+  private readonly observersStarting = new Set<Promise<void>>()
   private readonly active = new Set<ActiveGame>()
   private timer: ReturnType<typeof setInterval> | undefined
   private suspended = false
@@ -49,13 +57,14 @@ export class Playtime {
   constructor(
     private readonly store: PlaytimeStore,
     private readonly sample: () => Sample = () => ({ wall: Date.now(), monotonic: performance.now() }),
+    private readonly background?: PlaytimeBackground,
   ) {
     this.history = store.load()
   }
 
   track(handle: GameProcessHandle, version: string, target?: PlaytimeTarget, recoveredId?: string, adopted = false): string {
     const existing = recoveredId && this.history.sessions.find(({ id }) => id === recoveredId)
-    const session: Session = existing || { id: randomUUID(), version, ...(target ? { target } : {}), intervals: [] }
+    const session: Session = existing || { id: recoveredId ?? randomUUID(), version, ...(target ? { target } : {}), intervals: [] }
     if (!existing) this.history.sessions.push(session)
     const game: ActiveGame = { session, handle }
     this.active.add(game)
@@ -75,6 +84,18 @@ export class Playtime {
     if (handle.onProcessExit) handle.onProcessExit(onExit)
     else handle.onExit(onExit)
     return session.id
+  }
+
+  startObserver(pid: number, id: string): void {
+    if (!this.background) return
+    const starting = this.background.start(pid, id, CHECKPOINT_MS, MAX_GAP_MS, CLOCK_TOLERANCE_MS)
+      .then(() => undefined, () => undefined)
+      .finally(() => this.observersStarting.delete(starting))
+    this.observersStarting.add(starting)
+  }
+
+  async observersReady(): Promise<void> {
+    await Promise.all(this.observersStarting)
   }
 
   private advance(game: ActiveGame, now: Sample): void {
@@ -120,10 +141,18 @@ export class Playtime {
 
   intervals(range: TimeRange): PlaytimeInterval[] {
     this.checkpoint()
-    return this.history.sessions.flatMap(({ id, version, target, intervals }) => intervals.flatMap((interval) => {
-      const clipped = clipPlaytime(interval, range)
-      return clipped ? [{ ...clipped, sessionId: id, version, ...(target ? { target } : {}) }] : []
-    }))
+    return this.history.sessions.flatMap(({ id, version, target, intervals }) => {
+      const confirmed = [...intervals, ...(this.background?.read(id) ?? [])]
+      const merged: TimeRange[] = []
+      for (const interval of confirmed.sort((a, b) => a.start - b.start)) {
+        const clipped = clipPlaytime(interval, range)
+        if (!clipped) continue
+        const previous = merged.at(-1)
+        if (previous && clipped.start <= previous.end) previous.end = Math.max(previous.end, clipped.end)
+        else merged.push(clipped)
+      }
+      return merged.map((interval) => ({ ...interval, sessionId: id, version, ...(target ? { target } : {}) }))
+    })
   }
 
   private flush(): void {

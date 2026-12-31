@@ -164,9 +164,35 @@ describe('local playtime', () => {
     afterUpdate.track(game, '26.3')
     elapse(5_000)
     expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ schema: 1, sessions: [{ version: '26.3' }] })
-    expect(readdirSync(dir)).toEqual(['playtime.json'])
+    const backups = readdirSync(dir).filter((name) => name.startsWith('playtime.json.backup-'))
+    expect(backups).toHaveLength(1)
+    expect(readFileSync(join(dir, backups[0]!), 'utf8')).toBe('{broken JSON')
     expect(totalPlaytime(reopen().intervals(range))).toBe(5_000)
     game.kill()
+  })
+
+  it('merges background samples after closing the launcher without duplicating intervals on reopen', async () => {
+    const { file } = testHistory()
+    const base = new FilePlaytimeStore(file)
+    const disk = [{ start: origin + 2_000, end: origin + 47_000 }]
+    const start = vi.fn(async () => undefined)
+    const background = { start, read: () => disk }
+    let elapsed = 0
+    const playtime = new Playtime(base, () => ({ wall: origin + elapsed, monotonic: elapsed }), background)
+    const game = child()
+    const id = playtime.track(game, '26.3')
+    playtime.startObserver(game.pid, id)
+    await playtime.observersReady()
+    elapsed = 3_000
+    game.kill()
+    const reopened = new Playtime(base, () => ({ wall: origin + 33_000, monotonic: 0 }), background)
+    const adopted = child()
+    reopened.track(adopted, '26.3', undefined, id, true)
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(reopened.intervals(range)).toEqual([
+      { start: origin, end: origin + 47_000, version: '26.3', sessionId: id },
+    ])
+    adopted.kill()
   })
 
   it('keeps the game independent from failed writes and retries when storage is back', () => {

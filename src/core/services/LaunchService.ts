@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto'
 import { serverAddress } from '@shared/serverAddress'
+import { PLAYTIME_PROCESS_TAG } from './Playtime'
 import type { Playtime } from './Playtime'
 import { LauncherError } from '@shared/errors'
 import type { GameProcessHandle, GameProcessLauncher, Logger } from '../ports'
@@ -63,8 +65,10 @@ export class LaunchServiceImpl implements LaunchService {
     this.starting = true
     try {
       const { gameDir, memoryMb } = this.d.settings.get()
+      const playtimeId = this.d.playtime && randomUUID()
       const handle = await this.d.launcher.start({
         gameDir, versionId: req.versionId, javaPath: req.java.path, memoryMb, session: req.session,
+        ...(playtimeId ? { playtimeId } : {}),
         ...(req.server ? { server: req.server } : {}),
         ...(req.seedWorld ? { seedWorld: req.seedWorld } : {}),
         ...(req.fabricModsFile ? { fabricModsFile: req.fabricModsFile } : {}),
@@ -75,8 +79,16 @@ export class LaunchServiceImpl implements LaunchService {
         : req.server
           ? { kind: 'server' as const, name: req.serverName ?? serverAddress({ address: req.server.host, port: req.server.port }) }
           : undefined
-      const playtimeId = this.d.playtime?.track(handle, req.playtimeVersion ?? req.versionId, target)
       this.track(handle)
+      if (playtimeId && this.d.playtime) {
+        this.d.playtime.track(handle, req.playtimeVersion ?? req.versionId, target, playtimeId)
+        if (this.handle === handle) {
+          this.d.playtime.startObserver(handle.pid, playtimeId)
+          // The nonce proves identity even if the launcher closes before the OS start-time lookup finishes.
+          this.d.registry?.save({ pid: handle.pid, versionId: req.versionId, javaPath: req.java.path, gameDir,
+            startedAt: this.d.clock?.now() ?? Date.now(), processStart: '', playtimeId })
+        }
+      }
       void this.remember(handle, req.versionId, req.java.path, gameDir, playtimeId)
       return handle
     } finally {
@@ -105,7 +117,7 @@ export class LaunchServiceImpl implements LaunchService {
       return null
     })
     if (this.handle !== handle) return // already gone
-    registry.save({ pid: handle.pid, startedAt: this.d.clock?.now() ?? Date.now(), versionId, javaPath, gameDir, processStart: info?.started ?? '', ...(info && playtimeId ? { playtimeId } : {}) })
+    registry.save({ pid: handle.pid, startedAt: this.d.clock?.now() ?? Date.now(), versionId, javaPath, gameDir, processStart: info?.started ?? '', ...(playtimeId ? { playtimeId } : {}) })
   }
 
   /**
@@ -131,7 +143,9 @@ export class LaunchServiceImpl implements LaunchService {
       commandIncludesPath(info.command, record.javaPath) &&
       info.command.includes('--gameDir') &&
       commandIncludesPath(info.command, record.gameDir) &&
-      (record.processStart === '' || info.started === record.processStart || info.legacyStarted === record.processStart)
+      (record.processStart === ''
+        ? (!record.playtimeId || info.command.includes(PLAYTIME_PROCESS_TAG + record.playtimeId))
+        : (info.started === record.processStart || info.legacyStarted === record.processStart))
     if (!same) {
       registry.clear()
       return null
