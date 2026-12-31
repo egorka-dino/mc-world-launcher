@@ -19,7 +19,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('
     const exit = once(game, 'exit')
     try {
       await once(game, 'spawn')
-      const observer = new BackgroundPlaytime(dir)
+      let stderr = ''
+      const observer = new BackgroundPlaytime(dir, (file, args, options) => {
+        const child = spawn(file, args, { ...options, stdio: ['ignore', 'ignore', 'pipe'] })
+        child.stderr.setEncoding('utf8').on('data', (text: string) => { stderr += text })
+        return child
+      })
       if (scenario === 'exit') {
         const wrongId = randomUUID()
         const wrong = await observer.start(game.pid!, wrongId, 250, 5_000, 250)
@@ -40,7 +45,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('
       expect(child?.pid).toBeGreaterThan(0)
       await vi.waitFor(() => {
         const sample = observer.read(id).at(-1)
-        expect(sample && sample.end - sample.start).toBeGreaterThanOrEqual(200)
+        expect(sample ? sample.end - sample.start : 0, stderr).toBeGreaterThanOrEqual(200)
       }, { timeout: 5_000, interval: 100 })
       const done = once(child!, 'exit')
       if (scenario === 'observer crash') {

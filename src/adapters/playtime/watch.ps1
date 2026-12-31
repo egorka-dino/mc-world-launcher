@@ -23,7 +23,7 @@ public static class PlaytimeClock {
     do {
         if ($game.HasExited) { break }
         $wall = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        $ticks = 0UL
+        $ticks = [uint64]0
         if (![PlaytimeClock]::QueryUnbiasedInterruptTime([ref]$ticks)) { break }
         $awake = [long][Math]::Floor($ticks / 10000)
         $wallDelta = $wall - $previousWall

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
+import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -15,7 +15,10 @@ const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
 /** The system interpreter owns only its session file. It holds no handles to the installed app. */
 export class BackgroundPlaytime implements PlaytimeBackground {
-  constructor(private readonly dir: string) {}
+  constructor(
+    private readonly dir: string,
+    private readonly spawnProcess: (file: string, args: string[], options: SpawnOptions) => ChildProcess = spawn,
+  ) {}
 
   read(id: string): TimeRange[] {
     if (!UUID.test(id)) return []
@@ -35,10 +38,10 @@ export class BackgroundPlaytime implements PlaytimeBackground {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 })
       const powershell = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
       const child = process.platform === 'darwin'
-        ? spawn('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macScript, '--', ...args.map(String)], {
+        ? this.spawnProcess('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macScript, '--', ...args.map(String)], {
             detached: true, stdio: 'ignore', cwd: this.dir, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' },
           })
-        : spawn(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodeWindows(args)], {
+        : this.spawnProcess(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodeWindows(args)], {
             detached: true, stdio: 'ignore', cwd: this.dir, windowsHide: true,
           })
       child.once('error', () => { exited = true })
